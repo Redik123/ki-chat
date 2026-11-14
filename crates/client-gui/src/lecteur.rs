@@ -215,6 +215,8 @@ impl Lecteur {
         self.ouvert = Some(Ouvert { nom, url: url.to_string(), genre, recu, contenu: Contenu::Chargement });
     }
 
+    /// Pour l'outil de test, qui dit à Claude ce qui est ouvert.
+    #[cfg(all(debug_assertions, windows))]
     pub(crate) fn est_ouvert(&self) -> bool {
         self.ouvert.is_some()
     }

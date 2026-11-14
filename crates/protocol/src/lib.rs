@@ -607,7 +607,14 @@ pub enum ClientMsg {
     /// plusieurs temps : `ClaudeMessage` (sa question, retenue),
     /// `ClaudeEtape` (ce que Claude fait), puis `ClaudeMessage` (sa réponse)
     /// ou `ClaudeErreur`.
-    ClaudeDemander { texte: String },
+    ClaudeDemander {
+        texte: String,
+        /// La mise en forme que ce client affiche (voir
+        /// [`MISE_EN_FORME`]) : Claude n'écrit que ce qui se lira. Un client
+        /// d'avant ne l'envoie pas : 0, la mise en forme simple.
+        #[serde(default)]
+        mise_en_forme: u8,
+    },
     /// Relire une conversation avec Claude : la sienne (`de` absent), ou
     /// celle d'un membre — pour le propriétaire du serveur, et lui seul.
     ClaudeHistorique {
@@ -627,6 +634,11 @@ pub enum ClientMsg {
     /// Keepalive.
     Ping,
 }
+
+/// La mise en forme que ce client sait afficher, pour Claude : 0 = la
+/// simple (gras, italique, code, blocs de code), 1 = celle de la 0.2.0
+/// (tableaux, titres, listes, citations, spoilers, liens nommés, graphiques).
+pub const MISE_EN_FORME: u8 = 1;
 
 /// La longueur maximale d'une question à Claude, en caractères.
 pub const CLAUDE_QUESTION_MAX: usize = 4_000;
@@ -5485,6 +5497,26 @@ mod tests {
         let sale = JeuStatut { nom: "Jeu\u{0}".repeat(40), ..JeuStatut::default() }.nettoyer();
         assert!(!sale.nom.contains('\u{0}'));
         assert!(sale.nom.chars().count() <= MAX_JEU_TEXTE + 1);
+    }
+
+    /// Une question à Claude d'un ki-chat d'avant la 0.2.0 n'a pas de
+    /// `mise_en_forme` : elle se lit, avec la mise en forme simple. Celle
+    /// d'un ki-chat 0.2.0 garde son niveau.
+    #[test]
+    fn une_question_a_claude_d_un_client_d_avant_se_lit() {
+        let neuve = ClientMsg::ClaudeDemander { texte: "salut".into(), mise_en_forme: MISE_EN_FORME };
+        let json = serde_json::to_string(&neuve).unwrap();
+        assert!(json.contains("\"mise_en_forme\":1"), "{json}");
+        assert!(matches!(
+            serde_json::from_str::<ClientMsg>(&json).unwrap(),
+            ClientMsg::ClaudeDemander { mise_en_forme: MISE_EN_FORME, .. }
+        ));
+        let d_avant = json.replace(",\"mise_en_forme\":1", "");
+        assert!(!d_avant.contains("mise_en_forme"), "{d_avant}");
+        match serde_json::from_str::<ClientMsg>(&d_avant).unwrap() {
+            ClientMsg::ClaudeDemander { texte, mise_en_forme } => assert_eq!((texte.as_str(), mise_en_forme), ("salut", 0)),
+            autre => panic!("{autre:?}"),
+        }
     }
 
     #[test]

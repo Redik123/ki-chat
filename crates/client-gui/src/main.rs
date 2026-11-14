@@ -86,6 +86,7 @@ mod diag;
 mod diffusion_ui;
 mod fil;
 mod formats;
+mod graphique;
 mod lanceur;
 mod membres;
 mod musique;

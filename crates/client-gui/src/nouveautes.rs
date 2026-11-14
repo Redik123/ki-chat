@@ -56,6 +56,11 @@ const NOUVEAUTES: &[(&str, &[Ligne])] = &[
                  se met en forme tout seul.",
             ),
             ligne(
+                "Des graphiques, et Claude qui s'en sert",
+                "Un bloc de code « graphique » se dessine en barres ou en courbe, les valeurs au survol. Claude en \
+                 trace quand un écart ou une tendance se lit mieux dessiné, et il répond en tableaux, listes et titres.",
+            ),
+            ligne(
                 "Sous la souris, les gestes d'un message",
                 "Réagir — avec n'importe quel emoji —, répondre, modifier le sien, et le reste du menu. L'heure dit la \
                  date en entier, et un bouton te ramène en bas quand tu as remonté le fil.",

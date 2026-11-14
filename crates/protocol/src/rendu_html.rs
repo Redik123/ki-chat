@@ -60,6 +60,13 @@ pub fn html(texte: &str, membres: &[&str], moi: Option<&str>) -> String {
                 en_ligne(&mut h, ligne);
                 h.push_str("</div>");
             }
+            // Un graphique se lit ici en tableau : ses valeurs, une ligne
+            // par étiquette — le dessin est pour l'appli PC.
+            Bloc::Code { langue: Some(langue), code } if langue.eq_ignore_ascii_case("graphique") && markup::graphique(code).is_some() => {
+                if let Some(g) = markup::graphique(code) {
+                    graphique(&mut h, &g);
+                }
+            }
             Bloc::Code { langue, code } => {
                 h.push_str("<pre class=\"m-code\">");
                 if let Some(langue) = langue {
@@ -114,6 +121,35 @@ fn tableau(h: &mut String, t: &markup::Tableau<'_>) {
         rangee(h, "td", ligne);
     }
     h.push_str("</tbody></table></div>");
+}
+
+fn graphique(h: &mut String, g: &markup::Graphique) {
+    h.push_str("<div class=\"m-graphique\"><div class=\"m-graphique-titre\">");
+    echapper(h, if g.titre.is_empty() { "Graphique" } else { &g.titre });
+    if !g.unite.is_empty() {
+        h.push_str(" (");
+        echapper(h, &g.unite);
+        h.push(')');
+    }
+    h.push_str("</div><div class=\"m-tableau\"><table><thead><tr><th></th>");
+    for s in &g.series {
+        h.push_str("<th class=\"m-droite\">");
+        echapper(h, &s.nom);
+        h.push_str("</th>");
+    }
+    h.push_str("</tr></thead><tbody>");
+    for (i, etiquette) in g.x.iter().enumerate() {
+        h.push_str("<tr><td>");
+        echapper(h, etiquette);
+        h.push_str("</td>");
+        for s in &g.series {
+            h.push_str("<td class=\"m-droite\">");
+            echapper(h, &markup::nombre_lisible(s.valeurs[i]));
+            h.push_str("</td>");
+        }
+        h.push_str("</tr>");
+    }
+    h.push_str("</tbody></table></div></div>");
 }
 
 fn en_ligne(h: &mut String, fragments: &[Fragment<'_>]) {
@@ -253,6 +289,19 @@ mod tests {
         std::fs::write(fichier, page.join("\n<!-- message -->\n")).expect("le fichier d'essai s'écrit");
     }
 
+    #[test]
+    fn un_graphique_se_lit_en_tableau() {
+        let h = rendu("```graphique\n{\"type\": \"barres\", \"titre\": \"Victoires\", \"unite\": \"parties\", \"x\": [\"drion\", \"Kevin\"], \"series\": [{\"nom\": \"semaine\", \"valeurs\": [12, 3.5]}]}\n```");
+        assert_eq!(
+            h,
+            "<div class=\"m-graphique\"><div class=\"m-graphique-titre\">Victoires (parties)</div><div class=\"m-tableau\">\
+             <table><thead><tr><th></th><th class=\"m-droite\">semaine</th></tr></thead><tbody><tr><td>drion</td>\
+             <td class=\"m-droite\">12</td></tr><tr><td>Kevin</td><td class=\"m-droite\">3,5</td></tr></tbody></table></div></div>"
+        );
+        // Mal formé : un bloc de code, comme les autres.
+        assert!(rendu("```graphique\n{pas du json}\n```").starts_with("<pre class=\"m-code\">"));
+    }
+
     /// Rien de ce qu'un message contient ne devient une balise ni ne sort
     /// d'un attribut — où qu'il soit : texte, marque, code, lien, pseudo,
     /// case de tableau, langue d'un bloc.
@@ -270,6 +319,7 @@ mod tests {
             "```html\n<script>alert(1)</script>\n```",
             "| <th> | b |\n|---|---|\n| <td onclick=alert(1)> | </table><script> |",
             "@<script>",
+            "```graphique\n{\"type\": \"barres\", \"titre\": \"<script>alert(1)</script>\", \"unite\": \"\\\"><b>\", \"x\": [\"<img onerror=x>\"], \"series\": [{\"nom\": \"</table>\", \"valeurs\": [1]}]}\n```",
             "&lt;script&gt; &amp; \"guillemets\" 'apostrophes'",
         ];
         for piege in pieges {
@@ -280,6 +330,7 @@ mod tests {
                 let balise = &reste[debut..];
                 let connue = [
                     "<div class=\"m-ligne\">", "<div class=\"m-titre t", "<div class=\"m-puce\">", "<div class=\"m-tableau\">", "</div>",
+                    "<div class=\"m-graphique\">", "<div class=\"m-graphique-titre\">",
                     "<span class=\"m-marque\">", "<span class=\"spoiler\">", "<span class=\"mention", "<span class=\"m-langue\">", "<span>",
                     "</span>", "<blockquote>", "</blockquote>", "<pre class=\"m-code\">", "</pre>", "<code>", "</code>", "<b>", "</b>",
                     "<i>", "</i>", "<s>", "</s>", "<u>", "</u>", "<br>", "<a href=\"http", "</a>", "<table>", "</table>", "<thead>",

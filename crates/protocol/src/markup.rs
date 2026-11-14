@@ -338,7 +338,7 @@ pub fn decouper<'a>(texte: &'a str, membres: &[&str], moi: Option<&str>) -> Vec<
 /// non « n'importe quel mot » : « ```oui » suivi d'une ligne est un bloc qui
 /// commence par « oui », pas un bloc écrit en oui.
 const LANGAGES: &[&str] = &[
-    "bash", "bat", "c", "c#", "c++", "cmd", "cpp", "cs", "csharp", "css", "diff", "go", "html", "ini", "java",
+    "bash", "bat", "c", "c#", "c++", "cmd", "cpp", "cs", "csharp", "css", "diff", "go", "graphique", "html", "ini", "java",
     "javascript", "js", "json", "kotlin", "kt", "log", "lua", "markdown", "md", "php", "powershell", "ps1", "py",
     "python", "rb", "rs", "ruby", "rust", "sh", "sql", "swift", "text", "toml", "ts", "txt", "typescript", "xml",
     "yaml", "yml",
@@ -711,6 +711,99 @@ fn rogner_ponctuation(lien: &str) -> &str {
     &lien[..fin]
 }
 
+/// Un graphique : un bloc de code dont le langage est `graphique`, et qui
+/// contient un objet JSON —
+///
+/// ```text
+/// {"type": "barres", "titre": "Victoires", "unite": "", "x": ["drion", "Kevin"],
+///  "series": [{"nom": "cette semaine", "valeurs": [12, 3]}]}
+/// ```
+///
+/// C'est Claude qui en écrit, quand une tendance ou un écart se lit mieux
+/// dessinés ; un membre peut aussi. Ce qui ne se lit pas comme un graphique
+/// reste un bloc de code : rien ne se perd.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Graphique {
+    pub genre: GenreGraphique,
+    pub titre: String,
+    /// Ce que mesurent les valeurs : « % », « kills »… Vide si rien.
+    pub unite: String,
+    /// Une étiquette par position : les joueurs, les jours.
+    pub x: Vec<String>,
+    pub series: Vec<Serie>,
+}
+
+/// Barres pour comparer, courbe pour une évolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GenreGraphique {
+    Barres,
+    Courbe,
+}
+
+/// Une série : son nom, et une valeur par étiquette.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Serie {
+    pub nom: String,
+    pub valeurs: Vec<f64>,
+}
+
+/// Au-delà, les couleurs ne se distinguent plus : six séries au plus.
+pub const SERIES_MAX: usize = 6;
+/// Au-delà, les étiquettes ne se lisent plus.
+pub const POINTS_MAX: usize = 60;
+
+/// Le graphique que décrit le contenu d'un bloc `graphique`, s'il est bien
+/// formé et tient dans les bornes.
+pub fn graphique(code: &str) -> Option<Graphique> {
+    #[derive(serde::Deserialize)]
+    struct Brut {
+        #[serde(rename = "type")]
+        genre: String,
+        #[serde(default)]
+        titre: String,
+        #[serde(default)]
+        unite: String,
+        x: Vec<String>,
+        series: Vec<SerieBrute>,
+    }
+    #[derive(serde::Deserialize)]
+    struct SerieBrute {
+        #[serde(default)]
+        nom: String,
+        valeurs: Vec<f64>,
+    }
+    let borne = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    let brut: Brut = serde_json::from_str(code.trim()).ok()?;
+    let genre = match brut.genre.trim().to_lowercase().as_str() {
+        "barres" | "barre" | "bar" | "bars" => GenreGraphique::Barres,
+        "courbe" | "courbes" | "ligne" | "line" => GenreGraphique::Courbe,
+        _ => return None,
+    };
+    let points = brut.x.len();
+    let bien_forme = (1..=POINTS_MAX).contains(&points)
+        && (1..=SERIES_MAX).contains(&brut.series.len())
+        && brut.series.iter().all(|s| s.valeurs.len() == points && s.valeurs.iter().all(|v| v.is_finite()));
+    if !bien_forme {
+        return None;
+    }
+    Some(Graphique {
+        genre,
+        titre: borne(&brut.titre, 120),
+        unite: borne(&brut.unite, 20),
+        x: brut.x.iter().map(|e| borne(e, 40)).collect(),
+        series: brut.series.into_iter().map(|s| Serie { nom: borne(&s.nom, 40), valeurs: s.valeurs }).collect(),
+    })
+}
+
+/// Un nombre comme on l'écrit : « 12 », « 1,45 », « -0,5 ».
+pub fn nombre_lisible(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        return format!("{}", v as i64);
+    }
+    let texte = format!("{v:.2}");
+    texte.trim_end_matches('0').trim_end_matches('.').replace('.', ",")
+}
+
 /// Les adresses d'un message, dans l'ordre : ses liens nus et ceux qu'il
 /// nomme. Pas celles qui sont citées dans du code, ni cachées dans un
 /// spoiler : qui montre une image sous un lien les lit ici, et une image
@@ -856,6 +949,52 @@ mod tests {
     fn un_bloc_jamais_referme_prend_ce_qui_suit() {
         let blocs = decouper("regarde ```du code", &[], None);
         assert_eq!(blocs.last(), Some(&Bloc::Code { langue: None, code: "du code" }));
+    }
+
+    #[test]
+    fn un_graphique_se_lit() {
+        let g = graphique(
+            r#"{"type": "barres", "titre": "Victoires", "x": ["drion", "Kevin"],
+                "series": [{"nom": "semaine", "valeurs": [12, 3.5]}, {"nom": "mois", "valeurs": [40, 9]}]}"#,
+        )
+        .expect("un graphique bien formé");
+        assert_eq!(g.genre, GenreGraphique::Barres);
+        assert_eq!((g.titre.as_str(), g.unite.as_str()), ("Victoires", ""));
+        assert_eq!(g.x, ["drion", "Kevin"]);
+        assert_eq!(g.series[0].valeurs, [12.0, 3.5]);
+        // Le bloc garde son langage : c'est lui qui dit « graphique ».
+        let blocs = decouper("```graphique\n{}\n```", &[], None);
+        assert_eq!(blocs, vec![Bloc::Code { langue: Some("graphique"), code: "{}" }]);
+        assert_eq!(graphique(r#"{"type": "courbe", "x": ["a"], "series": [{"valeurs": [1]}]}"#).map(|g| g.genre), Some(GenreGraphique::Courbe));
+    }
+
+    /// Ce qui ne se dessine pas reste un bloc de code : un JSON abîmé, un
+    /// type inconnu, des valeurs qui ne tombent pas sur les étiquettes, trop
+    /// de séries ou de points.
+    #[test]
+    fn un_graphique_mal_forme_reste_du_code() {
+        let serie = |n: usize| format!(r#"{{"nom": "s", "valeurs": [{}]}}"#, vec!["1"; n].join(","));
+        let x = |n: usize| format!("[{}]", vec!["\"a\""; n].join(","));
+        for code in [
+            "pas du json".to_string(),
+            r#"{"type": "camembert", "x": ["a"], "series": [{"valeurs": [1]}]}"#.to_string(),
+            r#"{"type": "barres", "x": ["a", "b"], "series": [{"valeurs": [1]}]}"#.to_string(),
+            r#"{"type": "barres", "x": [], "series": []}"#.to_string(),
+            r#"{"type": "barres", "x": ["a"], "series": [{"valeurs": [null]}]}"#.to_string(),
+            format!(r#"{{"type": "barres", "x": {}, "series": [{}]}}"#, x(61), serie(61)),
+            format!(r#"{{"type": "barres", "x": {}, "series": [{}]}}"#, x(1), vec![serie(1); 7].join(",")),
+        ] {
+            assert_eq!(graphique(&code), None, "{code}");
+        }
+    }
+
+    #[test]
+    fn un_nombre_se_lit() {
+        assert_eq!(nombre_lisible(12.0), "12");
+        assert_eq!(nombre_lisible(1.45), "1,45");
+        assert_eq!(nombre_lisible(-0.5), "-0,5");
+        assert_eq!(nombre_lisible(2.0 / 3.0), "0,67");
+        assert_eq!(nombre_lisible(1.10), "1,1");
     }
 
     #[test]

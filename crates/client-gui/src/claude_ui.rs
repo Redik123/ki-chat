@@ -530,7 +530,9 @@ impl KiApp {
             }
         }
         if let Some(texte) = question {
-            self.send(ClientMsg::ClaudeDemander { texte });
+            // Le serveur dit à Claude ce que ce ki-chat sait afficher :
+            // tableaux, titres, graphiques.
+            self.send(ClientMsg::ClaudeDemander { texte, mise_en_forme: ki_protocol::MISE_EN_FORME });
         }
         if fermer {
             self.claude.ouvert = false;

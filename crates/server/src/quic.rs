@@ -3678,10 +3678,10 @@ fn handle_msg(
         // lecture et les plafonds sont dans `claude` ; ici, seulement qui a
         // le droit de demander quoi. Tout écrit sur le disque : pool
         // bloquant.
-        ClientMsg::ClaudeDemander { texte } => {
+        ClientMsg::ClaudeDemander { texte, mise_en_forme } => {
             let state = state.clone();
             let pseudo = username.to_string();
-            tokio::task::spawn_blocking(move || crate::claude::demander(&state, user_id, pseudo, texte));
+            tokio::task::spawn_blocking(move || crate::claude::demander(&state, user_id, pseudo, texte, mise_en_forme));
         }
         ClientMsg::ClaudeHistorique { de } => {
             let cible = de.unwrap_or(user_id);

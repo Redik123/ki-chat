@@ -569,6 +569,10 @@ button.occupant[aria-expanded="true"] { background: var(--releve); color: var(--
 .texte tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.02); }
 .texte .m-droite { text-align: right; }
 .texte .m-centre { text-align: center; }
+/* Un graphique de ki-chat se lit ici en tableau, sous son titre. */
+.texte .m-graphique { margin: 4px 0; }
+.texte .m-graphique-titre { font-weight: 600; margin-bottom: 2px; }
+.texte .m-graphique .m-tableau { margin: 0; }
 
 .reponse {
   margin: 2px 0 0;

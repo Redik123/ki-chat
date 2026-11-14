@@ -674,6 +674,14 @@ pub(crate) fn message_body(
         let mut i = 0;
         while i < blocs.len() {
             match &blocs[i] {
+                markup::Bloc::Code { langue: Some(langue), code } if langue.eq_ignore_ascii_case("graphique") => {
+                    // Un graphique mal formé reste un bloc de code : rien ne
+                    // se perd, et son auteur voit ce qui cloche.
+                    match markup::graphique(code) {
+                        Some(g) => crate::graphique::dessiner(ui, &g, (cle, i)),
+                        None => bloc_de_code(ui, Some(langue), code, (cle, i)),
+                    }
+                }
                 markup::Bloc::Code { langue, code } => bloc_de_code(ui, *langue, code, (cle, i)),
                 markup::Bloc::Ligne(frags) => ligne(ui, frags, Habit::ORDINAIRE, ou(i)),
                 markup::Bloc::Citation(_) => {
@@ -881,7 +889,7 @@ const BOUTON_COPIER: f32 = 24.0;
 /// après le clic, le temps de dire que c'est fait. Il ne déplace rien : à
 /// droite du bloc s'il y a la place, sinon dans son coin, par-dessus ce
 /// qu'il couvre.
-fn copier_au_survol(ui: &mut egui::Ui, cadre: egui::Rect, id: egui::Id, bulle: &str, contenu: impl FnOnce() -> String) {
+pub(crate) fn copier_au_survol(ui: &mut egui::Ui, cadre: egui::Rect, id: egui::Id, bulle: &str, contenu: impl FnOnce() -> String) {
     const BOUTON: f32 = BOUTON_COPIER;
     let maintenant = ui.input(|i| i.time);
     let copie_le = ui.data(|d| d.get_temp::<f64>(id));

@@ -141,6 +141,10 @@
   .msg .texte tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.02); }
   .msg .texte .m-droite { text-align: right; }
   .msg .texte .m-centre { text-align: center; }
+  /* Un graphique de ki-chat se lit ici en tableau, sous son titre. */
+  .msg .texte .m-graphique { margin: 4px 0; }
+  .msg .texte .m-graphique-titre { font-weight: 600; margin-bottom: 2px; }
+  .msg .texte .m-graphique .m-tableau { margin: 0; }
   /* Un spoiler : un pavé opaque tant qu'on ne l'a pas touché. */
   .msg .texte .spoiler { background: var(--releve); border-radius: 4px; padding: 0 3px; }
   .msg .texte .spoiler:not(.vu) { background: var(--actif); color: transparent; user-select: none; -webkit-user-select: none; }
