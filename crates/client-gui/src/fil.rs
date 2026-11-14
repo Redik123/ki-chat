@@ -78,6 +78,9 @@ pub(crate) struct MenuMessage {
     /// Ouvert d'un clic gauche, à l'image même : ce clic-là n'est pas un
     /// clic ailleurs, il ne le referme pas.
     pub(crate) neuf: bool,
+    /// « Un autre emoji » : le sélecteur complet, déplié sous les dix
+    /// réactions d'un clic.
+    pub(crate) tous_les_emojis: bool,
 }
 
 pub(crate) enum MessageAction {
@@ -355,6 +358,32 @@ pub(crate) fn message_block(
         }
     }
     action
+}
+
+/// Ce que dit le bouton qui redescend : combien de messages sont arrivés.
+fn libelle_redescendre(arrives: u32) -> String {
+    match arrives {
+        0 => "Revenir en bas".to_string(),
+        1 => "1 nouveau message".to_string(),
+        n => format!("{n} nouveaux messages"),
+    }
+}
+
+/// Au bas du fil, par-dessus lui : redescendre d'un clic. Dit combien de
+/// messages sont arrivés pendant qu'on relisait le passé. Rend vrai au clic.
+fn bouton_redescendre(ui: &mut egui::Ui, fil: egui::Rect, arrives: u32) -> bool {
+    const HAUTEUR: f32 = 34.0;
+    let libelle = libelle_redescendre(arrives);
+    let place = egui::Rect::from_center_size(
+        egui::pos2(fil.center().x, fil.bottom() - espace::L - HAUTEUR / 2.0),
+        Vec2::new(fil.width().min(320.0), HAUTEUR),
+    );
+    let mut ui = ui.new_child(
+        egui::UiBuilder::new().max_rect(place).layout(egui::Layout::top_down(egui::Align::Center)),
+    );
+    let bouton = ui::Bouton::new(&libelle).icone(Icon::ArrowDown);
+    let bouton = if arrives > 0 { bouton.principal() } else { bouton };
+    bouton.show(&mut ui).on_hover_text("Échap fait la même chose").clicked()
 }
 
 /// La hauteur de la première ligne d'un message groupé, marge du haut
@@ -1275,10 +1304,24 @@ impl KiApp {
         if let Some((message, action)) = demande {
             match action {
                 MessageAction::Menu(pos) => {
-                    self.menu_message = Some(MenuMessage { message, pos, confirmer: false, reactions_seules: false, neuf: true });
+                    self.menu_message = Some(MenuMessage {
+                        message,
+                        pos,
+                        confirmer: false,
+                        reactions_seules: false,
+                        neuf: true,
+                        tous_les_emojis: false,
+                    });
                 }
                 MessageAction::Reactions(pos) => {
-                    self.menu_message = Some(MenuMessage { message, pos, confirmer: false, reactions_seules: true, neuf: true });
+                    self.menu_message = Some(MenuMessage {
+                        message,
+                        pos,
+                        confirmer: false,
+                        reactions_seules: true,
+                        neuf: true,
+                        tous_les_emojis: false,
+                    });
                 }
                 MessageAction::Repondre => {
                     if let Some(msg) = self.message_du_fil(message) {
@@ -1308,6 +1351,17 @@ impl KiApp {
         let fond = (sortie.hauteur_contenu - sortie.rect.height()).max(0.0);
         let etait_en_bas = self.fil_en_bas;
         self.fil_en_bas = sortie.decalage >= fond - 8.0;
+        // Remonté dans le passé : de quoi redescendre d'un clic — dès que
+        // des messages sont arrivés depuis, ou qu'on est à plus d'un écran
+        // du bas. Pas après un saut au milieu du passé : le pied du fil a
+        // alors son propre retour au présent.
+        if !self.fil_en_bas && !retour {
+            let arrives = self.session.current.and_then(|c| self.session.non_lus.get(&c)).map_or(0, |n| n.nb);
+            let loin = fond - sortie.decalage > sortie.rect.height();
+            if (arrives > 0 || loin) && bouton_redescendre(ui, sortie.rect, arrives) {
+                self.fil_au_bas = true;
+            }
+        }
         // Redescendu en bas, fenêtre au premier plan : ce qui est arrivé
         // pendant qu'on relisait le passé est sous les yeux maintenant. Sans
         // ça, la pastille posée sur le salon courant restait jusqu'au message
@@ -1381,7 +1435,7 @@ impl KiApp {
             .fixed_pos(menu.pos)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(232.0);
+                    ui.set_width(if menu.tous_les_emojis { ki_ui::selecteur_emoji::LARGEUR } else { 232.0 });
                     if !menu.reactions_seules {
                         ui.label(Texte::Corps.gras(ui, &msg.username));
                         ki_ui::emoji::label_tronque(
@@ -1415,7 +1469,33 @@ impl KiApp {
                                 fermer = true;
                             }
                         }
+                        // Les dix ne suffisent pas toujours : le serveur
+                        // accepte n'importe quel emoji.
+                        let bulle = if menu.tous_les_emojis { "Replier" } else { "Un autre emoji" };
+                        if ui::Bouton::icone_seule(Icon::Plus).bulle(bulle).show(ui).clicked() {
+                            if let Some(m) = self.menu_message.as_mut() {
+                                m.tous_les_emojis = !m.tous_les_emojis;
+                            }
+                        }
                     });
+                    if menu.tous_les_emojis {
+                        ui.add_space(espace::XS);
+                        if let Some(choisi) = ki_ui::selecteur_emoji::panneau(ui) {
+                            match ki_protocol::clean_emoji(&choisi) {
+                                Some(emoji) => {
+                                    let deja = msg
+                                        .reactions
+                                        .iter()
+                                        .any(|r| r.emoji == emoji && self.session.my_id.is_some_and(|me| r.users.contains(&me)));
+                                    self.send(ClientMsg::React { message: menu.message, emoji, on: !deja });
+                                    fermer = true;
+                                }
+                                // Certains emoji composés dépassent ce que le
+                                // serveur prend pour une réaction.
+                                None => self.info = Some("cet emoji ne peut pas servir de réaction".into()),
+                            }
+                        }
+                    }
                     if menu.reactions_seules {
                         return;
                     }
@@ -1464,5 +1544,17 @@ impl KiApp {
         if fermer || ailleurs || prendre_echap(ctx) {
             self.menu_message = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn le_bouton_qui_redescend_compte_ce_qui_est_arrive() {
+        assert_eq!(libelle_redescendre(0), "Revenir en bas");
+        assert_eq!(libelle_redescendre(1), "1 nouveau message");
+        assert_eq!(libelle_redescendre(12), "12 nouveaux messages");
     }
 }

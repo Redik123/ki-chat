@@ -26,6 +26,8 @@ const CASE: f32 = 36.0;
 const RANGEES_VISIBLES: f32 = 7.0;
 /// Combien de récents on garde : deux rangées.
 const RECENTS: usize = 2 * COLONNES;
+/// La largeur du panneau : à qui veut le loger dans son propre cadre.
+pub const LARGEUR: f32 = COLONNES as f32 * CASE;
 /// Combien de résultats de recherche on montre au plus.
 const RESULTATS: usize = 12 * COLONNES;
 
@@ -84,7 +86,7 @@ pub fn panneau(ui: &mut Ui) -> Option<String> {
     }
     etat.derniere_image = image;
     let teinte = teinte_de(memoire.teinte);
-    let largeur = COLONNES as f32 * CASE;
+    let largeur = LARGEUR;
     ui.set_width(largeur);
     ui.spacing_mut().item_spacing = Vec2::new(espace::S, espace::S);
     let mut choisi: Option<&'static Emoji> = None;
