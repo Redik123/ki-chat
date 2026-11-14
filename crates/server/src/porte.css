@@ -537,6 +537,39 @@ button.occupant[aria-expanded="true"] { background: var(--releve); color: var(--
   color: var(--texte);
 }
 
+/* Les blocs d'un message, rendus par le serveur (`ki_protocol::rendu_html`,
+   classes en `m-`) : une ligne, une citation, une liste, un titre, du code,
+   un tableau. */
+.texte .m-ligne { min-height: 1.3em; }
+.texte a { color: #62a8ff; }
+.texte code { font-family: var(--mono); font-size: 13px; background: var(--releve); padding: 1px 5px; border-radius: 5px; }
+.texte .mention { color: var(--accent); font-weight: 600; }
+.texte .spoiler { background: var(--releve); border-radius: 4px; padding: 0 3px; cursor: pointer; }
+.texte .spoiler:not(.vu) { background: var(--actif); color: transparent; user-select: none; -webkit-user-select: none; }
+.texte blockquote { margin: 3px 0; padding-left: 9px; border-left: 3px solid var(--actif); color: var(--texte-dim); }
+.texte .m-puce { display: flex; }
+.texte .m-puce .m-marque { flex: none; color: var(--texte-dim); padding: 0 7px 0 5px; }
+.texte .m-titre { font-weight: 700; margin: 2px 0; }
+.texte .m-titre.t1 { font-size: 19px; }
+.texte .m-titre.t2 { font-size: 16.5px; }
+.texte pre.m-code {
+  margin: 4px 0; padding: 7px 10px;
+  background: var(--releve); border: 1px solid var(--bord); border-radius: 8px;
+  overflow-x: auto; white-space: pre; font-family: var(--mono); font-size: 13px;
+}
+.texte pre.m-code code { background: none; padding: 0; }
+.texte pre.m-code .m-langue { display: block; color: var(--texte-faible); font-size: 10.5px; font-family: var(--police); margin-bottom: 3px; }
+.texte .m-tableau { margin: 4px 0; display: inline-block; max-width: 100%; overflow-x: auto; border: 1px solid var(--bord); border-radius: 8px; vertical-align: top; }
+.texte table { border-collapse: collapse; white-space: nowrap; }
+.texte th {
+  color: var(--texte-faible); font-size: 10.5px; font-weight: 400; text-transform: uppercase; text-align: left;
+  padding: 6px 10px; border-bottom: 1px solid var(--bord-doux);
+}
+.texte td { padding: 5px 10px; }
+.texte tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.02); }
+.texte .m-droite { text-align: right; }
+.texte .m-centre { text-align: center; }
+
 .reponse {
   margin: 2px 0 0;
   padding-left: 10px;

@@ -604,9 +604,9 @@
       corps.appendChild(rep);
     }
 
-    var texte = document.createElement('p');
+    var texte = document.createElement(typeof m.html === 'string' ? 'div' : 'p');
     texte.className = 'texte';
-    texte.textContent = borner(m.text, MAX_TEXTE);
+    poserTexte(texte, m);
     corps.appendChild(texte);
 
     var reactions = document.createElement('div');
@@ -647,10 +647,26 @@
     if (enBas) defilerEnBas();
   }
 
+  // Le corps d'un message. Le serveur l'a mis en forme (`html`) avec le
+  // découpage des applis — gras, spoilers, citations, listes, blocs de
+  // code, tableaux — et a échappé tout ce qui vient du message : on le pose
+  // tel quel. Sans ce champ, le texte brut, comme avant.
+  function poserTexte(noeud, m) {
+    if (typeof m.html !== 'string') {
+      noeud.textContent = borner(m.text, MAX_TEXTE);
+      return;
+    }
+    noeud.innerHTML = m.html;
+    // Un spoiler se dévoile d'un clic, et se recouvre d'un autre.
+    Array.prototype.forEach.call(noeud.querySelectorAll('.spoiler'), function (s) {
+      s.addEventListener('click', function () { s.classList.toggle('vu'); });
+    });
+  }
+
   function modifierMessage(msg) {
     var e = msg.message && messages.get(cle(msg.message));
     if (!e) return;
-    e.li.querySelector('.texte').textContent = borner(msg.text, MAX_TEXTE);
+    poserTexte(e.li.querySelector('.texte'), msg);
     e.li.querySelector('.modifie').textContent = '(modifié)';
   }
 

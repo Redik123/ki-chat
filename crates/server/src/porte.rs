@@ -1979,6 +1979,36 @@ fn texte_de(line: &Line) -> String {
     String::from_utf8_lossy(sans_fin).into_owned()
 }
 
+/// Une ligne pour la page, ses messages mis en forme.
+///
+/// La page ne découpe rien elle-même : elle affiche le HTML rendu ici par
+/// `ki_protocol::rendu_html`, le même découpage que les applis — sans quoi
+/// un spoiler s'y lirait en clair entre ses barres, et un tableau en lignes
+/// de tirets. Ce rendu échappe tout ce qui vient du message ; la page n'a
+/// donc rien d'autre à faire que de le poser.
+///
+/// Trois sortes de lignes portent le texte d'un message. Les autres passent
+/// telles quelles, sans être relues.
+fn texte_pour_la_page(line: &Line) -> String {
+    const AVEC_TEXTE: [&str; 3] = ["{\"type\":\"chat\"", "{\"type\":\"history\"", "{\"type\":\"message_edited\""];
+    let texte = texte_de(line);
+    if !AVEC_TEXTE.iter().any(|debut| texte.starts_with(debut)) {
+        return texte;
+    }
+    let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&texte) else { return texte };
+    let mettre_en_forme = |message: &mut serde_json::Value| {
+        let html = message.get("text").and_then(|t| t.as_str()).map(|t| ki_protocol::rendu_html::html(t, &[], None));
+        if let Some(html) = html {
+            message["html"] = html.into();
+        }
+    };
+    match json.get_mut("messages").and_then(|m| m.as_array_mut()) {
+        Some(messages) => messages.iter_mut().for_each(mettre_en_forme),
+        None => mettre_en_forme(&mut json),
+    }
+    json.to_string()
+}
+
 type Sortie = futures_util::stream::SplitSink<WebSocket, Message>;
 type Entree = futures_util::stream::SplitStream<WebSocket>;
 
@@ -2042,7 +2072,7 @@ async fn session(
         tokio::select! {
             ligne = rx.recv() => match ligne {
                 Some(ligne) => {
-                    if !ecrire(&mut sink, Message::Text(texte_de(&ligne).into())).await {
+                    if !ecrire(&mut sink, Message::Text(texte_pour_la_page(&ligne).into())).await {
                         break;
                     }
                 }
@@ -2124,7 +2154,7 @@ async fn fermer_proprement(sink: &mut Sortie, stream: &mut Entree) {
 /// Écrit un message à la page, directement.
 async fn dire(sink: &mut Sortie, msg: &ServerMsg) {
     if let Some(line) = encode(msg) {
-        ecrire(sink, Message::Text(texte_de(&line).into())).await;
+        ecrire(sink, Message::Text(texte_pour_la_page(&line).into())).await;
     }
 }
 
@@ -2291,6 +2321,53 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     use tokio_tungstenite::tungstenite::Message as Trame;
+
+    /// Les messages partent à la page mis en forme — un spoiler caché, rien
+    /// de ce qu'on a écrit qui devienne une balise — et le reste passe tel
+    /// quel.
+    #[test]
+    fn la_page_recoit_les_messages_mis_en_forme() {
+        let ligne = |msg: &ServerMsg| encode(msg).expect("la ligne s'écrit");
+        let lu = |line: &Line| serde_json::from_str::<serde_json::Value>(&texte_pour_la_page(line)).expect("du JSON");
+        let message = |text: &str| ki_protocol::ChatRecord {
+            user_id: 7,
+            username: "Kevin".into(),
+            text: text.into(),
+            ts: 42,
+            reply_to: None,
+            reactions: Vec::new(),
+            edited: false,
+        };
+
+        let chat = lu(&ligne(&ServerMsg::Chat {
+            user_id: 7,
+            username: "Kevin".into(),
+            text: "||la fin|| <script>alert(1)</script>".into(),
+            ts: 42,
+            reply_to: None,
+            channel: 1,
+        }));
+        assert_eq!(chat["text"], "||la fin|| <script>alert(1)</script>", "le texte d'origine reste");
+        assert_eq!(
+            chat["html"],
+            "<div class=\"m-ligne\"><span class=\"spoiler\">la fin</span> &lt;script&gt;alert(1)&lt;/script&gt;</div>"
+        );
+
+        let historique = lu(&ligne(&ServerMsg::History { messages: vec![message("**un**"), message("deux")] }));
+        assert_eq!(historique["messages"][0]["html"], "<div class=\"m-ligne\"><b>un</b></div>");
+        assert_eq!(historique["messages"][1]["html"], "<div class=\"m-ligne\">deux</div>");
+
+        let modifie = lu(&ligne(&ServerMsg::MessageEdited {
+            channel: 1,
+            message: ki_protocol::MsgRef { user_id: 7, ts: 42 },
+            text: "~~avant~~ après".into(),
+        }));
+        assert_eq!(modifie["html"], "<div class=\"m-ligne\"><s>avant</s> après</div>");
+
+        // Une ligne sans texte de message n'est pas touchée, à l'octet près.
+        let info = ligne(&ServerMsg::Info { message: "{\"type\":\"chat\"} **pas un message**".into() });
+        assert_eq!(texte_pour_la_page(&info), texte_de(&info));
+    }
 
     type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -2617,6 +2694,8 @@ mod tests {
         assert_eq!(echo["username"], "Kevin (web)");
         assert_eq!(echo["user_id"], invite_id);
         assert_eq!(echo["text"], "salut tout le monde");
+        // La page reçoit le message mis en forme : elle n'a qu'à le poser.
+        assert_eq!(echo["html"], "<div class=\"m-ligne\">salut tout le monde</div>");
         let dernier = state.history.recent(salon, 1).pop().unwrap();
         assert_eq!((dernier.user_id, dernier.username.as_str()), (invite_id, "Kevin (web)"));
 

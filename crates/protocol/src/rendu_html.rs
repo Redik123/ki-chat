@@ -1,5 +1,5 @@
-//! Le corps d'un message en HTML, pour les clients qui l'affichent dans une
-//! page — l'appli mobile.
+//! Le corps d'un message en HTML, pour ce qui l'affiche dans une page :
+//! l'appli mobile, et la page des invités, que le serveur sert.
 //!
 //! Le découpage est celui de [`crate::markup`], le même que sur PC : ce qui
 //! est du gras, un spoiler ou un tableau l'est partout. Ici on ne fait

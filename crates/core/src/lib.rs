@@ -16,6 +16,9 @@ pub mod etat;
 pub mod flux;
 pub mod fmp4;
 pub mod maj;
-pub mod markup;
 pub mod net;
-pub mod rendu_html;
+
+// Le découpage d'un message et son rendu en HTML vivent avec le protocole :
+// le serveur les lit aussi, pour la page des invités. Les clients les
+// trouvent ici, comme avant.
+pub use ki_protocol::{markup, rendu_html};
