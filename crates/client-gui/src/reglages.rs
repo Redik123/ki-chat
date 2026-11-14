@@ -51,6 +51,9 @@ pub(crate) fn echelle_voisine(actuelle: u32, plus: bool) -> u32 {
 pub(crate) struct Reglages {
     /// La taille de l'interface, en pour cent (voir [`ECHELLES`]).
     pub(crate) echelle: u32,
+    /// Les réglages s'ouvrent en page, à la place du chat — comme la page
+    /// VALORANT —, ou dans une fenêtre posée dessus. En page d'origine.
+    pub(crate) en_page: bool,
     /// Événements coupés individuellement dans les réglages.
     pub(crate) sfx_muted: HashSet<String>,
     pub(crate) sfx_on: bool,
@@ -93,6 +96,7 @@ impl Reglages {
     pub(crate) fn load(get: impl Fn(&str, &str) -> String) -> Self {
         Self {
             echelle: get("echelle", "100").parse().unwrap_or(100).clamp(ECHELLES[0], ECHELLES[ECHELLES.len() - 1]),
+            en_page: get("reglages_en_page", "on") == "on",
             sfx_muted: liste(&get("sfx_muted", "")).collect(),
             sfx_on: get("sfx_on", "on") == "on",
             sfx_volume: get("sfx_volume", "0.6").parse().unwrap_or(0.6),
@@ -120,6 +124,7 @@ impl Reglages {
         coupes.sort_unstable();
         storage.set_string("sfx_muted", coupes.join(","));
         storage.set_string("echelle", self.echelle.to_string());
+        storage.set_string("reglages_en_page", on_off(self.en_page));
         storage.set_string("sfx_on", on_off(self.sfx_on));
         storage.set_string("sfx_volume", format!("{}", self.sfx_volume));
         storage.set_string("notif", self.notif.cle().into());
@@ -183,12 +188,12 @@ mod tests {
         assert!(r.comptes_tus.is_empty() && !r.journal_parties && !r.journal_propose);
     }
 
-    /// Ce qui se sauve se relit tel quel : quatorze clés, et aucune qui reste
+    /// Ce qui se sauve se relit tel quel : quinze clés, et aucune qui reste
     /// à sa valeur d'origine sans que le test le voie.
     #[test]
     fn ce_qui_se_sauve_se_relit_tel_quel() {
         let origine = sauver(&lire(&EnMemoire::default()));
-        assert_eq!(origine.0.len(), 14, "une clé de plus ou de moins : mettre ce test à jour");
+        assert_eq!(origine.0.len(), 15, "une clé de plus ou de moins : mettre ce test à jour");
 
         let mut r = lire(&EnMemoire::default());
         r.sfx_muted = HashSet::from(["poke".to_string(), "join".to_string()]);
@@ -205,6 +210,7 @@ mod tests {
         r.comptes_tus = vec!["a1b2".into(), "c3d4".into()];
         r.journal_parties = true;
         r.journal_propose = true;
+        r.en_page = false;
         let range = sauver(&r);
         for (cle, valeur) in &range.0 {
             assert_ne!(Some(valeur), origine.0.get(cle), "« {cle} » n'a pas été changée par ce test");

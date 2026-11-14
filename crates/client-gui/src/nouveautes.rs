@@ -88,6 +88,15 @@ const NOUVEAUTES: &[(&str, &[Ligne])] = &[
         ],
     ),
     (
+        "Les réglages",
+        &[a_essayer(
+            "Ils s'ouvrent en page",
+            "À la place du chat, rangés par familles dans une colonne, comme la page VALORANT. Tu préfères la \
+             fenêtre d'avant ? Réglages → Sons & notifications.",
+            Action::Reglages,
+        )],
+    ),
+    (
         "Deux écrans",
         &[a_essayer(
             "La page VALORANT, la carte tactique et les cartes se détachent",

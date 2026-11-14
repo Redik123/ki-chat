@@ -3496,10 +3496,23 @@ impl KiApp {
         self.previews.set_agent(self.http_agent());
         self.previews.mount(ctx);
 
+        // Le spectre de l'égaliseur : la page le demande à chaque image où
+        // elle se montre ; le moteur n'en dépose que tant qu'on le regarde.
+        // Remis à zéro avant tout : les réglages se dessinent au centre ou
+        // dans leur fenêtre, et le demandent l'un comme l'autre.
+        self.vocal.analyse_voulue = ki_voice::ANALYSE_AUCUNE;
+
         self.voice_bar(ui, voice);
         self.sidebar(ui, voice);
-        self.roster_panel(ui, voice);
-        if self.valo_au_centre() {
+        // Les réglages en page prennent la place de la liste des membres
+        // aussi : ils se lisent en colonne, et elle les écrasait.
+        let reglages_en_page = self.show_settings && self.reglages.en_page;
+        if !reglages_en_page {
+            self.roster_panel(ui, voice);
+        }
+        if reglages_en_page {
+            self.reglages_panel(ui, voice);
+        } else if self.valo_au_centre() {
             self.valo_panel(ui);
         } else if self.claude.ouvert && self.claude.servi {
             self.claude_panel(ui);
@@ -3521,10 +3534,7 @@ impl KiApp {
         self.atelier_window(ctx);
         self.overlay_en_jeu(ctx, voice);
 
-        // Le spectre de l'égaliseur : la page le demande à chaque image où
-        // elle se montre ; le moteur n'en dépose que tant qu'on le regarde.
-        self.vocal.analyse_voulue = ki_voice::ANALYSE_AUCUNE;
-        if self.show_settings {
+        if self.show_settings && !self.reglages.en_page {
             self.settings_window(ctx, voice);
         }
         if self.vocal.analyse_voulue != self.vocal.analyse_actuelle {

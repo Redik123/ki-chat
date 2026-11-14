@@ -4,7 +4,7 @@
 use ki_ui::typo::Texte;
 use eframe::egui::{self, RichText, Vec2};
 use ki_protocol::{ClientMsg, IconChange};
-use ki_ui::jetons::{espace, texte};
+use ki_ui::jetons::{espace, marge, texte};
 
 use crate::{
     jeux, partage, prefs, sfx, sound_dirs, theme, ui, update, valo_catalogue, Apercu, KiApp, Notif,
@@ -35,6 +35,13 @@ pub(crate) enum Onglet {
 }
 
 impl Onglet {
+    /// Les onglets par familles : la colonne de la page.
+    const FAMILLES: [(&'static str, &'static [Onglet]); 3] = [
+        ("La voix", &[Onglet::Audio, Onglet::Casque, Onglet::Reseau]),
+        ("Partager", &[Onglet::Diffusion, Onglet::Clips]),
+        ("ki-chat", &[Onglet::Jeu, Onglet::Sons, Onglet::Beta, Onglet::Aide]),
+    ];
+
     const TOUS: [Onglet; 9] = [
         Onglet::Audio,
         Onglet::Casque,
@@ -46,6 +53,21 @@ impl Onglet {
         Onglet::Beta,
         Onglet::Aide,
     ];
+
+    /// Son icône, dans la colonne de la page.
+    fn icone(self) -> Icon {
+        match self {
+            Onglet::Audio => Icon::Mic,
+            Onglet::Casque => Icon::Headphones,
+            Onglet::Reseau => Icon::Sliders,
+            Onglet::Diffusion => Icon::Screen,
+            Onglet::Jeu => Icon::Target,
+            Onglet::Clips => Icon::Film,
+            Onglet::Sons => Icon::Volume,
+            Onglet::Beta => Icon::Star,
+            Onglet::Aide => Icon::Info,
+        }
+    }
 
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -86,6 +108,38 @@ impl Onglet {
     }
 }
 
+/// Une ligne de la colonne des onglets : son icône et son nom, éclairée au
+/// survol, et marquée d'un trait d'accent quand c'est l'onglet ouvert.
+fn ligne_d_onglet(ui: &mut egui::Ui, icone: Icon, libelle: &str, ouvert: bool) -> egui::Response {
+    let (rect, reponse) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let fond = if ouvert {
+            theme::alpha(theme::ACCENT, 28)
+        } else if reponse.hovered() {
+            theme::BG_HOVER
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        painter.rect_filled(rect, egui::CornerRadius::same(ki_ui::jetons::rayon::M), fond);
+        if ouvert {
+            let trait_ = egui::Rect::from_min_size(rect.left_top() + egui::vec2(0.0, 8.0), egui::vec2(3.0, rect.height() - 16.0));
+            painter.rect_filled(trait_, egui::CornerRadius::same(2), theme::ACCENT);
+        }
+        let couleur = if ouvert || reponse.hovered() { TEXT } else { TEXT_DIM };
+        let case = egui::Rect::from_center_size(egui::pos2(rect.left() + 22.0, rect.center().y), egui::Vec2::splat(18.0));
+        crate::icons::draw(painter, case, icone, if ouvert { theme::ACCENT } else { couleur });
+        painter.text(
+            egui::pos2(rect.left() + 42.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            libelle,
+            egui::FontId::proportional(texte::CORPS),
+            couleur,
+        );
+    }
+    reponse.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// Ce que l'interface demande pour les réglages, exécuté par la logique.
 pub(crate) enum DemandeReglages {
     /// Écrire l'export dans ce fichier.
@@ -105,25 +159,34 @@ impl KiApp {
         tab.needs().iter().any(|p| self.can(*p))
     }
 
-    /// Fenêtre de réglages, en onglets : audio (périphériques, micro,
-    /// suppression de bruit, sortie), réseau & qualité, diffusion d'écran,
-    /// overlay, sons, aide & diagnostics.
-    pub(crate) fn settings_window(&mut self, ctx: &egui::Context, voice: &VoiceSnapshot) {
-        let mut restart = false;
-        let mut apply = false;
-        let mut open = true;
-        let engine_up = voice.engine_up;
-        let stats = &voice.stats;
+    /// Ce que les réglages font tourner tant qu'ils sont ouverts, en page
+    /// comme en fenêtre : la calibration, et la décision de parole même hors
+    /// salon, micro coupé compris — pour que les jauges vivent sans émettre.
+    fn tenir_les_reglages(&mut self, voice: &VoiceSnapshot) {
         // La calibration mesure là où la porte et le seuil jugent : avant le
         // gain automatique, qui ramènerait tout bruit « vivant » vers la cible.
-        let niveau = stats.niveau_decision;
-        self.tick_calibration(niveau);
-        // Réglages ouverts : la décision de parole tourne même hors salon,
-        // micro coupé compris — pour que les jauges vivent sans émettre.
+        self.tick_calibration(voice.stats.niveau_decision);
         if let Some(e) = self.link.engine.lock().unwrap().as_ref() {
             e.set_decision_demandee(true);
         }
+    }
 
+    /// Ce qu'un clic dans les réglages demande au moteur vocal : réappliquer
+    /// les réglages, ou le relancer.
+    fn appliquer_les_reglages(&mut self, apply: bool, restart: bool) {
+        if apply {
+            self.apply_audio_settings();
+        }
+        if restart {
+            self.link.restart_voice(self.voice_prefs());
+        }
+    }
+
+    /// Les réglages dans une fenêtre posée sur le chat, en onglets.
+    pub(crate) fn settings_window(&mut self, ctx: &egui::Context, voice: &VoiceSnapshot) {
+        self.tenir_les_reglages(voice);
+        let mut open = true;
+        let (mut apply, mut restart) = (false, false);
         // Hauteur d'ouverture : large sur un grand écran, sans jamais
         // déborder d'un petit. L'utilisateur peut ensuite redimensionner,
         // et egui retient la taille d'une session à l'autre.
@@ -139,796 +202,875 @@ impl KiApp {
                 let onglets: Vec<_> = Onglet::TOUS.into_iter().map(|o| (o, o.label())).collect();
                 ui::onglets(ui, &mut self.reglages_onglet, &onglets);
                 ui.add_space(espace::M);
-                let onglet = self.reglages_onglet;
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if onglet == Onglet::Audio {
-                            self.onglet_audio(ui, voice, &mut apply, &mut restart);
-                        }
-                        if onglet == Onglet::Casque {
-                            self.onglet_casque(ui, voice, &mut apply, &mut restart);
-                        }
-                        if onglet == Onglet::Beta {
-                            self.onglet_beta(ui);
-                        }
-                        if onglet == Onglet::Aide {
-                            self.reglages_a_emporter(ui);
-                            // --- Journal audio ---
-                            // Ce que l'audio a vécu (ouvertures, pertes, replis,
-                            // réouvertures) : les bugs « au lancement d'un jeu »
-                            // varient d'un casque à l'autre, et ce journal
-                            // remplace la divination — on se le fait copier-coller.
-                            ui.add_space(espace::M);
-                            let label = if self.show_audio_journal {
-                                "Masquer le journal audio"
-                            } else {
-                                "Journal audio"
-                            };
-                            if ui::Bouton::new(label).icone(Icon::Info).show(ui).clicked() {
-                                self.show_audio_journal = !self.show_audio_journal;
-                            }
-                            if self.show_audio_journal {
-                                let events = ki_voice::journal_snapshot();
-                                if events.is_empty() {
-                                    ui::hint(ui, "rien à signaler pour l'instant");
-                                } else {
-                                    if ui::Bouton::new("Copier le journal").icone(Icon::Copy).show(ui).clicked() {
-                                        let text: String = events
-                                            .iter()
-                                            .map(|(ts, m)| {
-                                                format!("{} {m}\n", format_time_secs(*ts))
-                                            })
-                                            .collect();
-                                        ctx.copy_text(text);
-                                        self.info = Some("journal audio copié".into());
-                                    }
-                                    ui.add_space(espace::XS);
-                                    // Les plus récents d'abord : c'est eux qu'on
-                                    // vient voir quand ça vient de buguer.
-                                    for (ts, msg) in events.iter().rev().take(12) {
-                                        ui.horizontal_wrapped(|ui| {
-                                            ui.label(
-                                                Texte::Aide.riche_ton(ui, Ton::Discret, format_time_secs(*ts)).monospace(),
-                                            );
-                                            ui.label(
-                                                Texte::Aide.riche_ton(ui, Ton::Neutre, msg.as_str()),
-                                            );
-                                        });
-                                    }
-                                    if events.len() > 12 {
-                                        ui::hint(
-                                            ui,
-                                            "le bouton copie l'intégralité du journal",
-                                        );
-                                    }
-                                }
-                            }
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    (apply, restart) = self.corps_des_reglages(ui, voice);
+                });
+            });
+        self.appliquer_les_reglages(apply, restart);
+        if !open {
+            self.close_settings();
+        }
+    }
 
-                            // --- Diagnostic partagé ---
-                            // Le journal ci-dessus se copie à la main ; ici, il
-                            // part tout seul vers le serveur — pour que l'admin
-                            // (et l'assistant qui débogue avec lui) lise ce qui
-                            // s'est passé sans rien demander à personne. Opt-in,
-                            // et technique seulement : jamais les messages, jamais
-                            // l'audio.
-                            ui.add_space(espace::M);
-                            ui.checkbox(
-                                &mut self.diag.partage,
-                                "Partager mes diagnostics avec l'admin du serveur",
-                            )
-                            .on_hover_text(
-                                "envoie toutes les 10 minutes le journal technique \
-                                 (périphériques, pertes, réouvertures, diffusion), la \
-                                 version et le rapport du docteur au serveur du groupe. \
-                                 Jamais tes messages, jamais ta voix. Décochable à tout \
-                                 moment.",
+    /// Les réglages en page, à la place du chat : les onglets dans une
+    /// colonne à gauche, rangés par familles, et l'onglet choisi en grand.
+    /// « Fermer » ou Échap ramènent au chat.
+    pub(crate) fn reglages_panel(&mut self, ui: &mut egui::Ui, voice: &VoiceSnapshot) {
+        /// La largeur de la colonne des onglets.
+        const COLONNE: f32 = 236.0;
+        /// La largeur au-delà de laquelle le contenu ne s'étire plus : les
+        /// réglages se lisent en colonne, pas sur toute la largeur d'un
+        /// grand écran.
+        const LARGEUR_MAX: f32 = 760.0;
+        self.tenir_les_reglages(voice);
+        let ctx = ui.ctx().clone();
+        let mut fermer = false;
+        let mut ouvrir = None;
+        let (mut apply, mut restart) = (false, false);
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE)).show(ui, |ui| {
+            egui::Panel::left("reglages-onglets")
+                .resizable(false)
+                .default_size(COLONNE)
+                .frame(egui::Frame::NONE.fill(theme::BG_SIDE).inner_margin(marge::symetrique(espace::M, espace::XL)))
+                .show(ui, |ui| {
+                    ui.label(Texte::TitrePage.riche(ui, "Réglages"));
+                    ui.add_space(espace::L);
+                    for (famille, onglets) in Onglet::FAMILLES {
+                        ui::section_label(ui, famille);
+                        for onglet in onglets.iter() {
+                            if ligne_d_onglet(ui, onglet.icone(), onglet.label(), self.reglages_onglet == *onglet).clicked() {
+                                self.reglages_onglet = *onglet;
+                            }
+                        }
+                        ui.add_space(espace::M);
+                    }
+                    ui.separator();
+                    ui.add_space(espace::S);
+                    if ligne_d_onglet(ui, Icon::User, "Mon compte", false).clicked() {
+                        ouvrir = Some(crate::registre::Action::Compte);
+                    }
+                    if ligne_d_onglet(ui, Icon::Key, "Raccourcis clavier", false).clicked() {
+                        ouvrir = Some(crate::registre::Action::Raccourcis);
+                    }
+                });
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.inner_margin(marge::symetrique(espace::XXL, espace::XL)))
+                .show(ui, |ui| {
+                    // `set_max_width` ne borne pas à la place offerte : elle
+                    // l'agrandirait, et le contenu sortirait de la fenêtre.
+                    ui.set_max_width(ui.available_width().min(LARGEUR_MAX));
+                    ui.horizontal(|ui| {
+                        ui.label(Texte::TitrePage.riche(ui, self.reglages_onglet.label()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui::Bouton::new("Fermer").icone(Icon::Close).show(ui).on_hover_text("retour au chat (Échap)").clicked() {
+                                fermer = true;
+                            }
+                        });
+                    });
+                    ui.add_space(espace::L);
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        (apply, restart) = self.corps_des_reglages(ui, voice);
+                    });
+                });
+        });
+        self.appliquer_les_reglages(apply, restart);
+        if let Some(action) = ouvrir {
+            self.faire(&ctx, action);
+        }
+        // Échap ramène au chat — sauf quand quelque chose est posé dessus,
+        // ou qu'on écrit : c'est alors à lui de la prendre.
+        let devant = ki_ui::fenetre::une_est_ouverte(&ctx) || egui::Popup::is_any_open(&ctx) || ctx.egui_wants_keyboard_input();
+        if fermer || (!devant && crate::prendre_echap(&ctx)) {
+            self.close_settings();
+        }
+    }
+
+    /// Le contenu de l'onglet choisi, le même en page et en fenêtre. Rend
+    /// ce qu'il faut demander ensuite au moteur vocal : réappliquer les
+    /// réglages, le relancer.
+    fn corps_des_reglages(&mut self, ui: &mut egui::Ui, voice: &VoiceSnapshot) -> (bool, bool) {
+        let ctx = &ui.ctx().clone();
+        let (mut apply, mut restart) = (false, false);
+        let onglet = self.reglages_onglet;
+        let engine_up = voice.engine_up;
+        let stats = &voice.stats;
+        if onglet == Onglet::Audio {
+            self.onglet_audio(ui, voice, &mut apply, &mut restart);
+        }
+        if onglet == Onglet::Casque {
+            self.onglet_casque(ui, voice, &mut apply, &mut restart);
+        }
+        if onglet == Onglet::Beta {
+            self.onglet_beta(ui);
+        }
+        if onglet == Onglet::Aide {
+            self.reglages_a_emporter(ui);
+            // --- Journal audio ---
+            // Ce que l'audio a vécu (ouvertures, pertes, replis,
+            // réouvertures) : les bugs « au lancement d'un jeu »
+            // varient d'un casque à l'autre, et ce journal
+            // remplace la divination — on se le fait copier-coller.
+            ui.add_space(espace::M);
+            let label = if self.show_audio_journal {
+                "Masquer le journal audio"
+            } else {
+                "Journal audio"
+            };
+            if ui::Bouton::new(label).icone(Icon::Info).show(ui).clicked() {
+                self.show_audio_journal = !self.show_audio_journal;
+            }
+            if self.show_audio_journal {
+                let events = ki_voice::journal_snapshot();
+                if events.is_empty() {
+                    ui::hint(ui, "rien à signaler pour l'instant");
+                } else {
+                    if ui::Bouton::new("Copier le journal").icone(Icon::Copy).show(ui).clicked() {
+                        let text: String = events
+                            .iter()
+                            .map(|(ts, m)| {
+                                format!("{} {m}\n", format_time_secs(*ts))
+                            })
+                            .collect();
+                        ctx.copy_text(text);
+                        self.info = Some("journal audio copié".into());
+                    }
+                    ui.add_space(espace::XS);
+                    // Les plus récents d'abord : c'est eux qu'on
+                    // vient voir quand ça vient de buguer.
+                    for (ts, msg) in events.iter().rev().take(12) {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                Texte::Aide.riche_ton(ui, Ton::Discret, format_time_secs(*ts)).monospace(),
                             );
-                            ui::hint(
-                                ui,
-                                "les rapports de plantage (l'erreur et sa pile d'appels, rien \
-                                 d'autre) partent toujours au serveur, option cochée ou non : \
-                                 c'est ce qui permet de corriger un crash sans rien te demander",
+                            ui.label(
+                                Texte::Aide.riche_ton(ui, Ton::Neutre, msg.as_str()),
                             );
-                            if self.diag.partage
-                                && ui::Bouton::new("Envoyer le diagnostic maintenant").icone(Icon::Send).show(ui)
-                                    .clicked()
-                            {
-                                self.flush_diag(true);
-                                self.info = Some("diagnostic envoyé au serveur".into());
-                            }
+                        });
+                    }
+                    if events.len() > 12 {
+                        ui::hint(
+                            ui,
+                            "le bouton copie l'intégralité du journal",
+                        );
+                    }
+                }
+            }
 
-                            // --- Docteur audio ---
-                            // Le journal ci-dessus raconte ce qui s'est passé ;
-                            // celui-ci dit ce qu'il faut FAIRE. Windows n'offre
-                            // aucune API de « priorité micro » : quand un autre
-                            // logiciel tient la voie de capture, on ne peut pas la
-                            // lui reprendre — seulement le nommer, et dire le
-                            // réglage qui rend la main.
-                            ui.add_space(espace::M);
-                            let label = if self.show_docteur {
-                                "Masquer le docteur audio"
-                            } else {
-                                "Docteur audio — pourquoi mon micro bugue ?"
-                            };
-                            if ui::Bouton::new(label).icone(Icon::Info).show(ui).clicked() {
-                                self.show_docteur = !self.show_docteur;
-                                if self.show_docteur {
-                                    // Établi au clic : l'énumération des processus
-                                    // et la lecture du registre n'ont rien à faire
-                                    // dans une boucle de rendu.
-                                    self.docteur =
-                                        self.link.engine.lock().unwrap().as_ref().map(|e| e.docteur());
-                                }
-                            }
-                            if self.show_docteur {
-                                match &self.docteur {
-                                    None => ui::hint(
-                                        ui,
-                                        "le moteur audio n'est pas démarré — rejoins un \
-                                         salon vocal, puis reviens",
-                                    ),
-                                    Some(d) => {
-                                        if ui::Bouton::new("Copier le diagnostic").icone(Icon::Copy).show(ui)
-                                            .clicked()
-                                        {
-                                            ctx.copy_text(d.rapport());
-                                            self.info = Some("diagnostic copié".into());
-                                        }
-                                        ui.add_space(espace::XS);
-                                        // Les conseils, numérotés, dans l'ordre où
-                                        // ils valent la peine d'être essayés.
-                                        for (i, conseil) in d.conseils().iter().enumerate() {
-                                            ui.horizontal_wrapped(|ui| {
-                                                ui.label(
-                                                    Texte::Aide.gras_ton(ui, Ton::Accent, format!("{}.", i + 1)),
-                                                );
-                                                ui.label(
-                                                    Texte::Aide.riche_ton(ui, Ton::Neutre, conseil.as_str()),
-                                                );
-                                            });
-                                            ui.add_space(espace::XS);
-                                        }
-                                        ui::hint(
-                                            ui,
-                                            "ki-chat ne touche à aucun réglage système : il \
-                                             te dit quoi regarder, tu décides.",
-                                        );
-                                    }
-                                }
-                            }
+            // --- Diagnostic partagé ---
+            // Le journal ci-dessus se copie à la main ; ici, il
+            // part tout seul vers le serveur — pour que l'admin
+            // (et l'assistant qui débogue avec lui) lise ce qui
+            // s'est passé sans rien demander à personne. Opt-in,
+            // et technique seulement : jamais les messages, jamais
+            // l'audio.
+            ui.add_space(espace::M);
+            ui.checkbox(
+                &mut self.diag.partage,
+                "Partager mes diagnostics avec l'admin du serveur",
+            )
+            .on_hover_text(
+                "envoie toutes les 10 minutes le journal technique \
+                 (périphériques, pertes, réouvertures, diffusion), la \
+                 version et le rapport du docteur au serveur du groupe. \
+                 Jamais tes messages, jamais ta voix. Décochable à tout \
+                 moment.",
+            );
+            ui::hint(
+                ui,
+                "les rapports de plantage (l'erreur et sa pile d'appels, rien \
+                 d'autre) partent toujours au serveur, option cochée ou non : \
+                 c'est ce qui permet de corriger un crash sans rien te demander",
+            );
+            if self.diag.partage
+                && ui::Bouton::new("Envoyer le diagnostic maintenant").icone(Icon::Send).show(ui)
+                    .clicked()
+            {
+                self.flush_diag(true);
+                self.info = Some("diagnostic envoyé au serveur".into());
+            }
 
-                            // --- Relevé de performance ---
-                            // Même usage que le journal au-dessus : on se le fait
-                            // copier-coller. « Ça rame quand je joue » ne se
-                            // reproduit pas sur la machine de développement, et
-                            // une moyenne noierait justement l'image lente qu'on
-                            // vient chercher — d'où des quantiles.
-                            ui.add_space(espace::M);
-                            let label = if self.show_perf {
-                                "Masquer le relevé de performance"
-                            } else {
-                                "Relevé de performance"
-                            };
-                            if ui::Bouton::new(label).icone(Icon::Info).show(ui).clicked() {
-                                self.show_perf = !self.show_perf;
-                            }
-                            if self.show_perf {
-                                let lignes = self.perf.lignes();
-                                if ui::Bouton::new("Copier le relevé").icone(Icon::Copy).show(ui).clicked() {
-                                    let mut texte = format!(
-                                        "ki-chat {} — relevé de performance\n",
-                                        env!("CARGO_PKG_VERSION")
-                                    );
-                                    for (quoi, valeur) in &lignes {
-                                        texte.push_str(&format!("{quoi} : {valeur}\n"));
-                                    }
-                                    texte.push_str(&format!(
-                                        "Trames incomplètes (audio) : {}\n\
-                                         Carte son à sec (audio) : {}\n",
-                                        voice.stats.underruns, voice.stats.sortie_a_sec
-                                    ));
-                                    // Le diagnostic voyage avec : celui qui reçoit
-                                    // ce relevé n'a alors plus rien à demander.
-                                    if let Some(d) = &self.docteur {
-                                        texte.push('\n');
-                                        texte.push_str(&d.rapport());
-                                    }
-                                    ctx.copy_text(texte);
-                                    self.info = Some("relevé copié".into());
-                                }
-                                ui.add_space(espace::XS);
-                                for (quoi, valeur) in &lignes {
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.label(
-                                            Texte::Aide.riche_ton(ui, Ton::Discret, quoi.as_str()),
-                                        );
-                                        ui.label(
-                                            Texte::Aide.riche_ton(ui, Ton::Neutre, valeur.as_str()).monospace(),
-                                        );
-                                    });
-                                }
-                                // Les trous audio vivent dans le moteur, pas dans
-                                // l'interface, mais c'est le même relevé pour qui
-                                // le lit. Zéro est la seule bonne valeur — pour
-                                // la voix arrivée trop tard comme pour la carte
-                                // son à court, deux causes distinctes.
-                                for (quoi, combien) in [
-                                    ("Trames incomplètes (audio)", voice.stats.underruns),
-                                    ("Carte son à sec (audio)", voice.stats.sortie_a_sec),
-                                ] {
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, quoi));
-                                        ui.label(
-                                            RichText::new(combien.to_string())
-                                                .color(if combien == 0 { SPEAK } else { DANGER })
-                                                .monospace()
-                                                .size(texte::PETIT),
-                                        );
-                                    });
-                                }
-                            }
-
+            // --- Docteur audio ---
+            // Le journal ci-dessus raconte ce qui s'est passé ;
+            // celui-ci dit ce qu'il faut FAIRE. Windows n'offre
+            // aucune API de « priorité micro » : quand un autre
+            // logiciel tient la voie de capture, on ne peut pas la
+            // lui reprendre — seulement le nommer, et dire le
+            // réglage qui rend la main.
+            ui.add_space(espace::M);
+            let label = if self.show_docteur {
+                "Masquer le docteur audio"
+            } else {
+                "Docteur audio — pourquoi mon micro bugue ?"
+            };
+            if ui::Bouton::new(label).icone(Icon::Info).show(ui).clicked() {
+                self.show_docteur = !self.show_docteur;
+                if self.show_docteur {
+                    // Établi au clic : l'énumération des processus
+                    // et la lecture du registre n'ont rien à faire
+                    // dans une boucle de rendu.
+                    self.docteur =
+                        self.link.engine.lock().unwrap().as_ref().map(|e| e.docteur());
+                }
+            }
+            if self.show_docteur {
+                match &self.docteur {
+                    None => ui::hint(
+                        ui,
+                        "le moteur audio n'est pas démarré — rejoins un \
+                         salon vocal, puis reviens",
+                    ),
+                    Some(d) => {
+                        if ui::Bouton::new("Copier le diagnostic").icone(Icon::Copy).show(ui)
+                            .clicked()
+                        {
+                            ctx.copy_text(d.rapport());
+                            self.info = Some("diagnostic copié".into());
                         }
-                        if onglet == Onglet::Sons {
-                            // --- Effets sonores ---
-                            ui::group_title(ui, Icon::Play, "Sons & notifications");
-                            // L'état du système, en clair : si un jour « pas de
-                            // son », cette ligne dit immédiatement où chercher.
-                            let engine_ok = self.link.engine.lock().unwrap().is_some();
-                            ui::hint(
-                                ui,
-                                format!(
-                                    "{} sons chargés ({} perso) · sortie audio {}",
-                                    self.sounds.len(),
-                                    self.custom_sfx.len(),
-                                    if engine_ok { "active" } else { "INACTIVE — connecte-toi" },
-                                ),
+                        ui.add_space(espace::XS);
+                        // Les conseils, numérotés, dans l'ordre où
+                        // ils valent la peine d'être essayés.
+                        for (i, conseil) in d.conseils().iter().enumerate() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    Texte::Aide.gras_ton(ui, Ton::Accent, format!("{}.", i + 1)),
+                                );
+                                ui.label(
+                                    Texte::Aide.riche_ton(ui, Ton::Neutre, conseil.as_str()),
+                                );
+                            });
+                            ui.add_space(espace::XS);
+                        }
+                        ui::hint(
+                            ui,
+                            "ki-chat ne touche à aucun réglage système : il \
+                             te dit quoi regarder, tu décides.",
+                        );
+                    }
+                }
+            }
+
+            // --- Relevé de performance ---
+            // Même usage que le journal au-dessus : on se le fait
+            // copier-coller. « Ça rame quand je joue » ne se
+            // reproduit pas sur la machine de développement, et
+            // une moyenne noierait justement l'image lente qu'on
+            // vient chercher — d'où des quantiles.
+            ui.add_space(espace::M);
+            let label = if self.show_perf {
+                "Masquer le relevé de performance"
+            } else {
+                "Relevé de performance"
+            };
+            if ui::Bouton::new(label).icone(Icon::Info).show(ui).clicked() {
+                self.show_perf = !self.show_perf;
+            }
+            if self.show_perf {
+                let lignes = self.perf.lignes();
+                if ui::Bouton::new("Copier le relevé").icone(Icon::Copy).show(ui).clicked() {
+                    let mut texte = format!(
+                        "ki-chat {} — relevé de performance\n",
+                        env!("CARGO_PKG_VERSION")
+                    );
+                    for (quoi, valeur) in &lignes {
+                        texte.push_str(&format!("{quoi} : {valeur}\n"));
+                    }
+                    texte.push_str(&format!(
+                        "Trames incomplètes (audio) : {}\n\
+                         Carte son à sec (audio) : {}\n",
+                        voice.stats.underruns, voice.stats.sortie_a_sec
+                    ));
+                    // Le diagnostic voyage avec : celui qui reçoit
+                    // ce relevé n'a alors plus rien à demander.
+                    if let Some(d) = &self.docteur {
+                        texte.push('\n');
+                        texte.push_str(&d.rapport());
+                    }
+                    ctx.copy_text(texte);
+                    self.info = Some("relevé copié".into());
+                }
+                ui.add_space(espace::XS);
+                for (quoi, valeur) in &lignes {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            Texte::Aide.riche_ton(ui, Ton::Discret, quoi.as_str()),
+                        );
+                        ui.label(
+                            Texte::Aide.riche_ton(ui, Ton::Neutre, valeur.as_str()).monospace(),
+                        );
+                    });
+                }
+                // Les trous audio vivent dans le moteur, pas dans
+                // l'interface, mais c'est le même relevé pour qui
+                // le lit. Zéro est la seule bonne valeur — pour
+                // la voix arrivée trop tard comme pour la carte
+                // son à court, deux causes distinctes.
+                for (quoi, combien) in [
+                    ("Trames incomplètes (audio)", voice.stats.underruns),
+                    ("Carte son à sec (audio)", voice.stats.sortie_a_sec),
+                ] {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, quoi));
+                        ui.label(
+                            RichText::new(combien.to_string())
+                                .color(if combien == 0 { SPEAK } else { DANGER })
+                                .monospace()
+                                .size(texte::PETIT),
+                        );
+                    });
+                }
+            }
+
+        }
+        if onglet == Onglet::Sons {
+            // --- Effets sonores ---
+            ui::group_title(ui, Icon::Play, "Sons & notifications");
+            // L'état du système, en clair : si un jour « pas de
+            // son », cette ligne dit immédiatement où chercher.
+            let engine_ok = self.link.engine.lock().unwrap().is_some();
+            ui::hint(
+                ui,
+                format!(
+                    "{} sons chargés ({} perso) · sortie audio {}",
+                    self.sounds.len(),
+                    self.custom_sfx.len(),
+                    if engine_ok { "active" } else { "INACTIVE — connecte-toi" },
+                ),
+            );
+            ui.checkbox(&mut self.reglages.sfx_on, "Jouer les sons");
+            if self.reglages.sfx_on {
+                let mut pct = self.reglages.sfx_volume * 100.0;
+                if ui
+                    .add(
+                        egui::Slider::new(&mut pct, 0.0..=100.0)
+                            .suffix(" %")
+                            .integer()
+                            .text("volume des sons"),
+                    )
+                    .changed()
+                {
+                    self.reglages.sfx_volume = pct / 100.0;
+                }
+                ui.add_space(espace::S);
+
+                // Un réglage par événement : à couper, à écouter,
+                // et l'étiquette dit si le son est personnalisé.
+                for (name, label) in [
+                    (sfx::MESSAGE, "Message reçu (fenêtre à l'arrière-plan)"),
+                    (sfx::MENTION, "On me nomme (@moi)"),
+                    (sfx::POKE, "Quelqu'un me poke"),
+                    (sfx::PORTE, "Quelqu'un frappe à une porte web"),
+                    (sfx::PEER_JOIN, "Quelqu'un arrive dans mon vocal"),
+                    (sfx::PEER_LEAVE, "Quelqu'un quitte mon vocal"),
+                    (sfx::DIFFUSION, "Quelqu'un de mon vocal lance un stream"),
+                    (sfx::CARTES_TOUR, "À moi de jouer aux cartes"),
+                    (sfx::CARTES_FIN, "Une manche de cartes est gagnée"),
+                    (sfx::CARTES_DERNIERE, "Quelqu'un dit « Dernière carte ! »"),
+                    (sfx::CARTES_CONTRE, "Quelqu'un se fait contrer aux cartes"),
+                    (sfx::CARTES_ECHANGE, "Des mains s'échangent aux cartes (le 7, le 0)"),
+                    (sfx::SELF_JOIN, "Je rejoins un vocal"),
+                    (sfx::SELF_LEAVE, "Je quitte le vocal"),
+                    (sfx::MUTE, "Micro coupé"),
+                    (sfx::UNMUTE, "Micro réactivé"),
+                ] {
+                    ui.horizontal(|ui| {
+                        let mut enabled = !self.reglages.sfx_muted.contains(name);
+                        if ui.checkbox(&mut enabled, label).changed() {
+                            if enabled {
+                                self.reglages.sfx_muted.remove(name);
+                            } else {
+                                self.reglages.sfx_muted.insert(name.to_string());
+                            }
+                        }
+                        if self.custom_sfx.contains(name) {
+                            ui.label(
+                                Texte::Minuscule.riche_ton(ui, Ton::Accent, "perso"),
                             );
-                            ui.checkbox(&mut self.reglages.sfx_on, "Jouer les sons");
-                            if self.reglages.sfx_on {
-                                let mut pct = self.reglages.sfx_volume * 100.0;
-                                if ui
-                                    .add(
-                                        egui::Slider::new(&mut pct, 0.0..=100.0)
-                                            .suffix(" %")
-                                            .integer()
-                                            .text("volume des sons"),
-                                    )
-                                    .changed()
+                        }
+                        if ui.small_button("▶").on_hover_text("écouter").clicked()
+                        {
+                            // La préécoute ignore la coupure de
+                            // l'événement, pas le volume.
+                            if let Some(pcm) = self.sounds.get(name) {
+                                if let Some(engine) =
+                                    self.link.engine.lock().unwrap().as_ref()
                                 {
-                                    self.reglages.sfx_volume = pct / 100.0;
-                                }
-                                ui.add_space(espace::S);
-
-                                // Un réglage par événement : à couper, à écouter,
-                                // et l'étiquette dit si le son est personnalisé.
-                                for (name, label) in [
-                                    (sfx::MESSAGE, "Message reçu (fenêtre à l'arrière-plan)"),
-                                    (sfx::MENTION, "On me nomme (@moi)"),
-                                    (sfx::POKE, "Quelqu'un me poke"),
-                                    (sfx::PORTE, "Quelqu'un frappe à une porte web"),
-                                    (sfx::PEER_JOIN, "Quelqu'un arrive dans mon vocal"),
-                                    (sfx::PEER_LEAVE, "Quelqu'un quitte mon vocal"),
-                                    (sfx::DIFFUSION, "Quelqu'un de mon vocal lance un stream"),
-                                    (sfx::CARTES_TOUR, "À moi de jouer aux cartes"),
-                                    (sfx::CARTES_FIN, "Une manche de cartes est gagnée"),
-                                    (sfx::CARTES_DERNIERE, "Quelqu'un dit « Dernière carte ! »"),
-                                    (sfx::CARTES_CONTRE, "Quelqu'un se fait contrer aux cartes"),
-                                    (sfx::CARTES_ECHANGE, "Des mains s'échangent aux cartes (le 7, le 0)"),
-                                    (sfx::SELF_JOIN, "Je rejoins un vocal"),
-                                    (sfx::SELF_LEAVE, "Je quitte le vocal"),
-                                    (sfx::MUTE, "Micro coupé"),
-                                    (sfx::UNMUTE, "Micro réactivé"),
-                                ] {
-                                    ui.horizontal(|ui| {
-                                        let mut enabled = !self.reglages.sfx_muted.contains(name);
-                                        if ui.checkbox(&mut enabled, label).changed() {
-                                            if enabled {
-                                                self.reglages.sfx_muted.remove(name);
-                                            } else {
-                                                self.reglages.sfx_muted.insert(name.to_string());
-                                            }
-                                        }
-                                        if self.custom_sfx.contains(name) {
-                                            ui.label(
-                                                Texte::Minuscule.riche_ton(ui, Ton::Accent, "perso"),
-                                            );
-                                        }
-                                        if ui.small_button("▶").on_hover_text("écouter").clicked()
-                                        {
-                                            // La préécoute ignore la coupure de
-                                            // l'événement, pas le volume.
-                                            if let Some(pcm) = self.sounds.get(name) {
-                                                if let Some(engine) =
-                                                    self.link.engine.lock().unwrap().as_ref()
-                                                {
-                                                    engine.play_effect(pcm, self.reglages.sfx_volume);
-                                                }
-                                            }
-                                        }
-                                    });
-                                }
-                                if self.session.conn.is_none() {
-                                    ui::hint(ui, "connecte-toi pour la préécoute ▶");
+                                    engine.play_effect(pcm, self.reglages.sfx_volume);
                                 }
                             }
-
-                            ui.add_space(espace::S);
-                            ui.horizontal(|ui| {
-                                if ui::Bouton::new("Dossier des sons").icone(Icon::Paperclip).show(ui).clicked() {
-                                    if let Some(dir) = sound_dirs().into_iter().nth(1) {
-                                        let _ = std::fs::create_dir_all(&dir);
-                                        let _ = std::process::Command::new("explorer")
-                                            .arg(&dir)
-                                            .spawn();
-                                    }
-                                }
-                                if ui::Bouton::new("Recharger").icone(Icon::Refresh).show(ui).clicked() {
-                                    self.reload_sounds();
-                                }
-                            });
-                            ui::hint(
-                                ui,
-                                "les sons par défaut sont intégrés ; dépose des .wav (48 kHz \
-                                 conseillé) nommés message, mention, poke, arrivee, depart, \
-                                 rejoint-vocal, quitte-vocal, micro-coupe, micro-actif pour \
-                                 les remplacer",
-                            );
-
-                            // --- Notifications ---
-                            // Indépendant des sons : « rien » coupe aussi le
-                            // clignotement, et « tout » ne rallume pas un son
-                            // coupé plus haut. Les pastilles restent toujours.
-                            ui.add_space(espace::L);
-                            ui::group_title(ui, Icon::Info, "Notifications");
-                            ui.horizontal(|ui| {
-                                ui.label(Texte::Libelle.riche(ui, "Notifications :"));
-                                for n in Notif::TOUS {
-                                    ui.selectable_value(&mut self.reglages.notif, n, n.label());
-                                }
-                            });
-                            ui::hint(
-                                ui,
-                                match self.reglages.notif {
-                                    Notif::Tout => {
-                                        "son et clignotement pour tout message reçu dans un \
-                                         autre salon, ou fenêtre à l'arrière-plan"
-                                    }
-                                    Notif::Mentions => {
-                                        "son et clignotement seulement quand on te nomme \
-                                         (@toi) ; les autres messages ne font que poser une \
-                                         pastille"
-                                    }
-                                    Notif::Rien => {
-                                        "ni son ni clignotement ; les pastilles de non-lus \
-                                         restent"
-                                    }
-                                },
-                            );
-                            // Le poke a son propre interrupteur : c'est un
-                            // appel personnel, pas un message, et il passe
-                            // outre « rien » ci-dessus. Le serveur refuse
-                            // pour nous quand on le décoche.
-                            ui.add_space(espace::S);
-                            ui.checkbox(&mut self.reglages.pokes_accepter, "Accepter les pokes");
-                            ui::hint(
-                                ui,
-                                "un membre peut te « poker » depuis la liste : un son et un \
-                                 clignotement chez toi, jamais en vocal ni en partie ; \
-                                 décoché, le serveur lui répond que tu n'en veux pas",
-                            );
-
-                            // --- Fermeture ---
-                            ui.add_space(espace::L);
-                            ui::group_title(ui, Icon::Info, "Fermeture");
-                            ui.checkbox(
-                                &mut self.reglages.reduire_zone,
-                                "Réduire dans la zone de notification à la fermeture \
-                                 (la croix ne quitte pas ki-chat)",
-                            );
-                            ui::hint(
-                                ui,
-                                "ki-chat continue à côté de l'horloge : messages, sons, \
-                                 pokes et vocal ; clic sur l'icône pour rouvrir, « Quitter » \
-                                 dans son menu pour partir vraiment",
-                            );
-
-                            // --- Démarrage ---
-                            if crate::demarrage::disponible() {
-                                ui.add_space(espace::L);
-                                ui::group_title(ui, Icon::Play, "Démarrage");
-                                let etat = self.demarrage_windows.get_or_insert_with(crate::demarrage::etat).clone();
-                                let mut actif = etat.actif();
-                                let mut a_regler = None;
-                                if ui.checkbox(&mut actif, "Lancer ki-chat au démarrage de Windows").changed() {
-                                    a_regler = Some(actif);
-                                }
-                                ui::hint(
-                                    ui,
-                                    "il s'ouvre réduit à côté de l'horloge, sans surgir, et se reconnecte \
-                                     au dernier serveur si son mot de passe est retenu",
-                                );
-                                if let crate::demarrage::Etat::Ailleurs(commande) = &etat {
-                                    ui::hint(ui, format!("Windows lance pour l'instant un autre ki-chat : {commande}"));
-                                    if ui::Bouton::new("Lancer plutôt celui-ci").icone(Icon::Check).show(ui).clicked() {
-                                        a_regler = Some(true);
-                                    }
-                                }
-                                if let Some(actif) = a_regler {
-                                    if let Err(e) = crate::demarrage::regler(actif) {
-                                        self.info = Some(format!("démarrage avec Windows : {e}"));
-                                    }
-                                    // Relu au registre à l'image suivante :
-                                    // la case montre ce qui est, pas ce
-                                    // qu'on a voulu.
-                                    self.demarrage_windows = None;
-                                }
-                            }
-
-                            // --- Affichage ---
-                            ui.add_space(espace::L);
-                            ui::group_title(ui, Icon::Screen, "Taille de l'interface");
-                            let libelles: Vec<String> = crate::reglages::ECHELLES.iter().map(|e| format!("{e} %")).collect();
-                            let choix: Vec<(u32, &str)> =
-                                crate::reglages::ECHELLES.iter().copied().zip(libelles.iter().map(String::as_str)).collect();
-                            ui::pastilles(ui, &mut self.reglages.echelle, &choix);
-                            ui::hint(
-                                ui,
-                                "Ctrl + et Ctrl − la changent aussi d'un cran, Ctrl 0 revient à 100 %. \
-                                 Sur un petit écran, les plus grandes tailles ne sont pas retenues : \
-                                 la fenêtre n'y tiendrait plus",
-                            );
                         }
-                        if onglet == Onglet::Reseau {
-                            // --- Réseau & qualité ---
-                            ui::group_title(ui, Icon::Info, "Réseau & qualité");
-                            ui.horizontal(|ui| {
-                                ui.label(Texte::Libelle.riche(ui, "débit voix"));
-                                let selected = if self.audio.bitrate == 0 {
-                                    format!("Auto ({} kbps)", self.vocal.auto_bitrate / 1000)
-                                } else {
-                                    format!("{} kbps", self.audio.bitrate / 1000)
-                                };
-                                egui::ComboBox::from_id_salt("bitrate")
-                                    .width(150.0)
-                                    .selected_text(RichText::new(selected).color(TEXT))
-                                    .show_ui(ui, |ui| {
-                                        if ui.selectable_label(self.audio.bitrate == 0, "Auto").clicked() {
-                                            self.audio.bitrate = 0;
-                                            apply = true;
-                                        }
-                                        for br in BITRATES {
-                                            if ui
-                                                .selectable_label(
-                                                    self.audio.bitrate == br,
-                                                    format!("{} kbps", br / 1000),
-                                                )
-                                                .clicked()
-                                            {
-                                                self.audio.bitrate = br;
-                                                apply = true;
-                                            }
-                                        }
-                                    });
-                            });
-                            ui::hint(ui, "Auto : s'adapte aux pertes mesurées par le serveur.");
-                            ui.add_space(espace::S);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    Texte::Libelle.riche(ui, "protection pertes (DRED)"),
-                                );
-                                let dred_label = |m: u8| match m {
-                                    0 => "Désactivée".to_string(),
-                                    2 => "Toujours".to_string(),
-                                    _ => "Auto (recommandé)".to_string(),
-                                };
-                                egui::ComboBox::from_id_salt("dred_mode")
-                                    .width(150.0)
-                                    .selected_text(
-                                        RichText::new(dred_label(self.audio.dred_mode)).color(TEXT),
-                                    )
-                                    .show_ui(ui, |ui| {
-                                        for mode in [1u8, 0, 2] {
-                                            if ui
-                                                .selectable_label(
-                                                    self.audio.dred_mode == mode,
-                                                    dred_label(mode),
-                                                )
-                                                .clicked()
-                                            {
-                                                self.audio.dred_mode = mode;
-                                                apply = true;
-                                            }
-                                        }
-                                    });
-                            });
-                            ui::hint(
-                                ui,
-                                match self.audio.dred_mode {
-                                    0 => "redondance neuronale coupée",
-                                    2 => "≈1 s de voix re-transmise en continu dans chaque paquet",
-                                    _ if self.vocal.dred_active => {
-                                        "ENGAGÉE — pertes détectées, la voix est protégée"
-                                    }
-                                    _ => "en veille : s'engage automatiquement dès 2 % de pertes",
-                                },
-                            );
-                            ui.add_space(espace::S);
-                            ui.horizontal(|ui| {
-                                ui.label(Texte::Libelle.riche(ui, "tampon de gigue"));
-                                let jitter_label = |frames: usize| match frames {
-                                    0 => "Auto (adaptatif)".to_string(),
-                                    f => format!("{} ms", f * 20),
-                                };
-                                egui::ComboBox::from_id_salt("jitter")
-                                    .width(150.0)
-                                    .selected_text(
-                                        RichText::new(jitter_label(self.audio.jitter_frames)).color(TEXT),
-                                    )
-                                    .show_ui(ui, |ui| {
-                                        for frames in [0usize, 2, 3, 4, 6, 8] {
-                                            if ui
-                                                .selectable_label(
-                                                    self.audio.jitter_frames == frames,
-                                                    jitter_label(frames),
-                                                )
-                                                .clicked()
-                                            {
-                                                self.audio.jitter_frames = frames;
-                                                apply = true;
-                                            }
-                                        }
-                                    });
-                            });
-                            ui::hint(ui, "Auto recommandé ; fixe si la voix est hachée.");
+                    });
+                }
+                if self.session.conn.is_none() {
+                    ui::hint(ui, "connecte-toi pour la préécoute ▶");
+                }
+            }
 
-                            if engine_up {
-                                ui.add_space(espace::L);
-                                let ping_txt = match voice.ping {
-                                    Some(p) => format!("{p} ms"),
-                                    None => "—".into(),
-                                };
-                                let upstream = match self.vocal.upstream_loss {
-                                    Some(l) => format!(" · pertes montantes {l:.1} %"),
-                                    None => String::new(),
-                                };
-                                ui::hint(
-                                    ui,
-                                    format!(
-                                        "ping {ping_txt} · gigue max {:.1} ms · perdus {} \
-                                     (récupérés FEC : {}) · rejetés {}{upstream}",
-                                        stats.worst_jitter_ms,
-                                        stats.packets_lost,
-                                        stats.packets_recovered,
-                                        stats.packets_rejected,
-                                    ),
-                                );
-                            }
+            ui.add_space(espace::S);
+            ui.horizontal(|ui| {
+                if ui::Bouton::new("Dossier des sons").icone(Icon::Paperclip).show(ui).clicked() {
+                    if let Some(dir) = sound_dirs().into_iter().nth(1) {
+                        let _ = std::fs::create_dir_all(&dir);
+                        let _ = std::process::Command::new("explorer")
+                            .arg(&dir)
+                            .spawn();
+                    }
+                }
+                if ui::Bouton::new("Recharger").icone(Icon::Refresh).show(ui).clicked() {
+                    self.reload_sounds();
+                }
+            });
+            ui::hint(
+                ui,
+                "les sons par défaut sont intégrés ; dépose des .wav (48 kHz \
+                 conseillé) nommés message, mention, poke, arrivee, depart, \
+                 rejoint-vocal, quitte-vocal, micro-coupe, micro-actif pour \
+                 les remplacer",
+            );
 
-                        }
-                        if onglet == Onglet::Diffusion {
-                            // --- Diffusion d'écran ---
-                            ui::group_title(ui, Icon::Screen, "Diffusion d'écran");
-                            if self.diffusion.sources.perimees() {
-                                self.diffusion.sources.rafraichir();
-                            }
-                            if partage::reglages_ui(ui, &mut self.diffusion.reglages, &mut self.diffusion.sources) {
-                                self.rediffuser();
-                            }
+            // --- Notifications ---
+            // Indépendant des sons : « rien » coupe aussi le
+            // clignotement, et « tout » ne rallume pas un son
+            // coupé plus haut. Les pastilles restent toujours.
+            ui.add_space(espace::L);
+            ui::group_title(ui, Icon::Info, "Notifications");
+            ui.horizontal(|ui| {
+                ui.label(Texte::Libelle.riche(ui, "Notifications :"));
+                for n in Notif::TOUS {
+                    ui.selectable_value(&mut self.reglages.notif, n, n.label());
+                }
+            });
+            ui::hint(
+                ui,
+                match self.reglages.notif {
+                    Notif::Tout => {
+                        "son et clignotement pour tout message reçu dans un \
+                         autre salon, ou fenêtre à l'arrière-plan"
+                    }
+                    Notif::Mentions => {
+                        "son et clignotement seulement quand on te nomme \
+                         (@toi) ; les autres messages ne font que poser une \
+                         pastille"
+                    }
+                    Notif::Rien => {
+                        "ni son ni clignotement ; les pastilles de non-lus \
+                         restent"
+                    }
+                },
+            );
+            // Le poke a son propre interrupteur : c'est un
+            // appel personnel, pas un message, et il passe
+            // outre « rien » ci-dessus. Le serveur refuse
+            // pour nous quand on le décoche.
+            ui.add_space(espace::S);
+            ui.checkbox(&mut self.reglages.pokes_accepter, "Accepter les pokes");
+            ui::hint(
+                ui,
+                "un membre peut te « poker » depuis la liste : un son et un \
+                 clignotement chez toi, jamais en vocal ni en partie ; \
+                 décoché, le serveur lui répond que tu n'en veux pas",
+            );
 
-                            // --- Labo vidéo (S1a du partage d'écran) ---
-                            ui.add_space(espace::L);
-                            ui.separator();
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    Texte::Libelle.riche(ui, "🧪 labo vidéo"),
-                                );
-                                let running = self.labo.is_some();
-                                let label = if running { "Arrêter le test" } else { "Se voir (test local)" };
-                                if ui.button(label).clicked() {
-                                    if running {
-                                        self.stop_labo();
-                                    } else {
-                                        self.start_labo(ctx.clone());
-                                    }
-                                }
-                            });
-                            ui::hint(
-                                ui,
-                                "capture ton écran principal et l'affiche après un aller-retour \
-                                 H.264 complet — zéro réseau, c'est le banc d'essai du stream",
-                            );
+            // --- Fermeture ---
+            ui.add_space(espace::L);
+            ui::group_title(ui, Icon::Info, "Fermeture");
+            ui.checkbox(
+                &mut self.reglages.reduire_zone,
+                "Réduire dans la zone de notification à la fermeture \
+                 (la croix ne quitte pas ki-chat)",
+            );
+            ui::hint(
+                ui,
+                "ki-chat continue à côté de l'horloge : messages, sons, \
+                 pokes et vocal ; clic sur l'icône pour rouvrir, « Quitter » \
+                 dans son menu pour partir vraiment",
+            );
+
+            // --- Démarrage ---
+            if crate::demarrage::disponible() {
+                ui.add_space(espace::L);
+                ui::group_title(ui, Icon::Play, "Démarrage");
+                let etat = self.demarrage_windows.get_or_insert_with(crate::demarrage::etat).clone();
+                let mut actif = etat.actif();
+                let mut a_regler = None;
+                if ui.checkbox(&mut actif, "Lancer ki-chat au démarrage de Windows").changed() {
+                    a_regler = Some(actif);
+                }
+                ui::hint(
+                    ui,
+                    "il s'ouvre réduit à côté de l'horloge, sans surgir, et se reconnecte \
+                     au dernier serveur si son mot de passe est retenu",
+                );
+                if let crate::demarrage::Etat::Ailleurs(commande) = &etat {
+                    ui::hint(ui, format!("Windows lance pour l'instant un autre ki-chat : {commande}"));
+                    if ui::Bouton::new("Lancer plutôt celui-ci").icone(Icon::Check).show(ui).clicked() {
+                        a_regler = Some(true);
+                    }
+                }
+                if let Some(actif) = a_regler {
+                    if let Err(e) = crate::demarrage::regler(actif) {
+                        self.info = Some(format!("démarrage avec Windows : {e}"));
+                    }
+                    // Relu au registre à l'image suivante :
+                    // la case montre ce qui est, pas ce
+                    // qu'on a voulu.
+                    self.demarrage_windows = None;
+                }
+            }
+
+            // --- Affichage ---
+            ui.add_space(espace::L);
+            ui::group_title(ui, Icon::Screen, "Taille de l'interface");
+            let libelles: Vec<String> = crate::reglages::ECHELLES.iter().map(|e| format!("{e} %")).collect();
+            let choix: Vec<(u32, &str)> =
+                crate::reglages::ECHELLES.iter().copied().zip(libelles.iter().map(String::as_str)).collect();
+            ui::pastilles(ui, &mut self.reglages.echelle, &choix);
+            ui::hint(
+                ui,
+                "Ctrl + et Ctrl − la changent aussi d'un cran, Ctrl 0 revient à 100 %. \
+                 Sur un petit écran, les plus grandes tailles ne sont pas retenues : \
+                 la fenêtre n'y tiendrait plus",
+            );
+            ui.add_space(espace::L);
+            ui::group_title(ui, Icon::Gear, "Les réglages s'ouvrent");
+            ui::pastilles(ui, &mut self.reglages.en_page, &[(true, "en page"), (false, "dans une fenêtre")]);
+            ui::hint(ui, "en page, à la place du chat, comme la page VALORANT ; dans une fenêtre, posés par-dessus");
+        }
+        if onglet == Onglet::Reseau {
+            // --- Réseau & qualité ---
+            ui::group_title(ui, Icon::Info, "Réseau & qualité");
+            ui.horizontal(|ui| {
+                ui.label(Texte::Libelle.riche(ui, "débit voix"));
+                let selected = if self.audio.bitrate == 0 {
+                    format!("Auto ({} kbps)", self.vocal.auto_bitrate / 1000)
+                } else {
+                    format!("{} kbps", self.audio.bitrate / 1000)
+                };
+                egui::ComboBox::from_id_salt("bitrate")
+                    .width(150.0)
+                    .selected_text(RichText::new(selected).color(TEXT))
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(self.audio.bitrate == 0, "Auto").clicked() {
+                            self.audio.bitrate = 0;
+                            apply = true;
                         }
-                        if onglet == Onglet::Clips {
-                            self.reglages_clips_ui(ui);
-                        }
-                        if onglet == Onglet::Jeu {
-                            ui::group_title(ui, Icon::Target, "Valorant");
-                            ui.checkbox(&mut self.reglages.valorant_presence, "Partager mon activité Valorant")
-                                .on_hover_text(
-                                    "lu dans ton propre client Riot, sur ce PC, en lecture seule : \
-                                     l'état de ta partie, la file, la carte, le score de ton équipe, \
-                                     ta party. Rien sur les adversaires, jamais.",
-                                );
-                            ui::hint(
-                                ui,
-                                "les membres du serveur voient ta partie sous ton pseudo — \
-                                 « compétitive · Ascent · 7-5 ». Décoche, et ça s'efface partout.",
-                            );
-                            let etat = match &self.veilleur_valorant {
-                                None => "désactivé".to_string(),
-                                Some(v) => match v.releve().1 {
-                                    None => "actif — client Riot fermé, ou pas en jeu".to_string(),
-                                    Some(j) => valo_catalogue::ligne(&j),
-                                },
-                            };
-                            ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, format!("état : {etat}")));
-                            ui.add_space(espace::S);
+                        for br in BITRATES {
                             if ui
-                                .checkbox(&mut self.reglages.journal_parties, "Garder l'historique de mes parties (durée, mode, carte)")
-                                .on_hover_text(
-                                    "pour tes statistiques de demain : le temps de jeu par mode, par compte, par \
-                                     soirée. Le serveur note chaque partie que ta présence montre — le début, la \
-                                     durée, la file, la carte, le dernier score vu, la taille de la party et si \
-                                     c'était ton compte principal. Ni Riot ID, ni adversaires.",
+                                .selectable_label(
+                                    self.audio.bitrate == br,
+                                    format!("{} kbps", br / 1000),
                                 )
-                                .changed()
+                                .clicked()
                             {
-                                self.reglages.journal_propose = true;
-                            }
-                            let pourquoi_pas = if !self.reglages.journal_parties {
-                                Some("décoché, le serveur n'en garde rien — et efface ce qu'il avait")
-                            } else if !self.reglages.valorant_presence {
-                                Some("il faut aussi « Partager mon activité Valorant » : c'est elle qui montre les parties")
-                            } else if self.session.welcomed && !self.donnees_valo.serveur_journal {
-                                Some("le serveur ne le tient pas encore : il doit être mis à jour")
-                            } else {
-                                None
-                            };
-                            if let Some(pourquoi) = pourquoi_pas {
-                                ui::hint(ui, pourquoi);
-                            }
-
-                            // Le compte Riot : lié, le serveur tient la fiche
-                            // par HenrikDev et la montre aux membres. Ce que le
-                            // serveur en sait vient du roster, pas d'un état à
-                            // part — délier chez l'admin s'y voit aussi.
-                            ui.add_space(espace::L);
-                            ui::group_title(ui, Icon::Target, "Compte Riot");
-                            let moi = self.session
-                                .my_id
-                                .and_then(|id| self.session.members.iter().find(|m| m.user_id == id))
-                                .map(|m| (m.user_id, m.username.clone(), m.riot_id.clone(), m.rang_valorant));
-                            match moi {
-                                Some((user_id, username, Some(riot), rang)) => {
-                                    let rang = rang.filter(|t| *t >= 3).map(ki_protocol::nom_de_rang);
-                                    let texte = match rang {
-                                        Some(r) => format!("lié : {riot} · {r}"),
-                                        None => format!("lié : {riot}"),
-                                    };
-                                    ui.label(RichText::new(texte).color(TEXT_DIM));
-                                    ui::hint(
-                                        ui,
-                                        "le serveur garde ton rang, tes derniers RR et tes derniers matchs — ta ligne seulement — et les montre aux membres au clic droit sur ton pseudo.",
-                                    );
-                                    ui.horizontal(|ui| {
-                                        if ui::Bouton::new("Ma fiche").icone(Icon::Screen).show(ui).clicked() {
-                                            self.ouvrir_fiche(user_id, username.clone());
-                                        }
-                                        if ui::Bouton::new("Délier").icone(Icon::Close).show(ui).clicked() {
-                                            self.send(ClientMsg::DelierRiot { user_id: None });
-                                            self.donnees_valo.riot_message = None;
-                                        }
-                                    });
-                                    ui.add_space(espace::XS);
-                                    ui.checkbox(&mut self.reglages.valorant_medailles, "Ajouter mes médailles à ma fiche").on_hover_text(
-                                        "MVP, top frag, aces, clutchs, records de l'acte… Le serveur les lit \
-                                         chez HenrikDev ; avec « Partager mon activité Valorant », ton client \
-                                         Riot les donne dès la fin de chaque partie. Les tiennes seulement — \
-                                         celles des autres joueurs du match ne partent jamais. Décoche, et \
-                                         elles s'effacent de ta fiche.",
-                                    );
-                                    let pourquoi_pas = if !self.reglages.valorant_medailles || self.donnees_valo.serveur_choix_medailles {
-                                        // Un serveur qui les lit chez HenrikDev n'a
-                                        // besoin de rien : la présence les avance.
-                                        None
-                                    } else if !self.reglages.valorant_presence {
-                                        Some("il faut aussi « Partager mon activité Valorant » : c'est elle qui dit quand une partie finit")
-                                    } else if !self.donnees_valo.serveur_medailles {
-                                        Some("le serveur ne les garde pas encore : il doit être mis à jour")
-                                    } else {
-                                        None
-                                    };
-                                    if let Some(pourquoi) = pourquoi_pas {
-                                        ui::hint(ui, pourquoi);
-                                    }
-                                }
-                                _ => {
-                                    ui::hint(
-                                        ui,
-                                        "ton Riot ID, « Pseudo#TAG » : le serveur le cherche par HenrikDev et garde ton rang et tes derniers matchs. Rien n'est stocké sur les autres joueurs.",
-                                    );
-                                    ui.horizontal(|ui| {
-                                        let champ = ui.add(
-                                            egui::TextEdit::singleline(&mut self.donnees_valo.riot_saisie)
-                                                .margin(egui::Margin::symmetric(4, 5))
-                                                .hint_text("Pseudo#TAG")
-                                                .desired_width(200.0),
-                                        );
-                                        menu_edition(&champ, &mut self.donnees_valo.riot_saisie, false);
-                                        let entree = champ.lost_focus()
-                                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                        let valide = ki_protocol::parser_riot_id(&self.donnees_valo.riot_saisie).is_some();
-                                        let clic = ui
-                                            .add_enabled_ui(valide, |ui| ui::Bouton::new("Lier").icone(Icon::Check).show(ui))
-                                            .inner
-                                            .clicked();
-                                        if (clic || entree) && valide {
-                                            self.send(ClientMsg::LierRiot {
-                                                riot_id: self.donnees_valo.riot_saisie.trim().to_string(),
-                                            });
-                                            self.donnees_valo.riot_message = Some((true, "recherche du compte…".into()));
-                                        }
-                                    });
-                                }
-                            }
-                            if let Some((ok, message)) = &self.donnees_valo.riot_message {
-                                let teinte = if *ok { TEXT_DIM } else { DANGER };
-                                ui.label(RichText::new(message).color(teinte).size(texte::PETIT));
-                            }
-
-                            ui.add_space(espace::M);
-                            ui::hint(ui, "ta boutique du jour est dans la page Valorant, à côté de « Chercher »");
-
-                            // Les autres jeux : un nom sous le pseudo, reconnu
-                            // à la fenêtre — le contraire d'une lecture dans
-                            // le jeu, et c'est pour ça qu'il est coché de base.
-                            ui.add_space(espace::L);
-                            ui::group_title(ui, Icon::Play, "Les autres jeux");
-                            ui.checkbox(&mut self.reglages.presence_jeux, "Dire aux membres à quoi je joue")
-                                .on_hover_text(
-                                    "le jeu est reconnu à sa fenêtre — rien n'est lu dedans. Les \
-                                     membres voient « joue à Rocket League » sous ton pseudo.",
-                                );
-                            let etat = match &self.veilleur_jeux {
-                                None => "désactivé".to_string(),
-                                Some(v) => match v.releve() {
-                                    Some(nom) => format!("en jeu : {nom}"),
-                                    None => "aucun jeu connu en cours".to_string(),
-                                },
-                            };
-                            ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, format!("état : {etat}")));
-                            ui::hint(
-                                ui,
-                                format!(
-                                    "{} jeux reconnus, de VALORANT à Dofus en passant par Rocket League — \
-                                     un jeu qui manque s'ajoute d'une ligne dans le code (jeux.rs)",
-                                    jeux::JEUX.len()
-                                ),
-                            );
-                        }
-
-                        if let Some(info) = self.info.clone() {
-                            ui.add_space(espace::L);
-                            if ui::bandeau_fermable(ui, Ton::Accent, &info) {
-                                self.info = None;
+                                self.audio.bitrate = br;
+                                apply = true;
                             }
                         }
                     });
             });
+            ui::hint(ui, "Auto : s'adapte aux pertes mesurées par le serveur.");
+            ui.add_space(espace::S);
+            ui.horizontal(|ui| {
+                ui.label(
+                    Texte::Libelle.riche(ui, "protection pertes (DRED)"),
+                );
+                let dred_label = |m: u8| match m {
+                    0 => "Désactivée".to_string(),
+                    2 => "Toujours".to_string(),
+                    _ => "Auto (recommandé)".to_string(),
+                };
+                egui::ComboBox::from_id_salt("dred_mode")
+                    .width(150.0)
+                    .selected_text(
+                        RichText::new(dred_label(self.audio.dred_mode)).color(TEXT),
+                    )
+                    .show_ui(ui, |ui| {
+                        for mode in [1u8, 0, 2] {
+                            if ui
+                                .selectable_label(
+                                    self.audio.dred_mode == mode,
+                                    dred_label(mode),
+                                )
+                                .clicked()
+                            {
+                                self.audio.dred_mode = mode;
+                                apply = true;
+                            }
+                        }
+                    });
+            });
+            ui::hint(
+                ui,
+                match self.audio.dred_mode {
+                    0 => "redondance neuronale coupée",
+                    2 => "≈1 s de voix re-transmise en continu dans chaque paquet",
+                    _ if self.vocal.dred_active => {
+                        "ENGAGÉE — pertes détectées, la voix est protégée"
+                    }
+                    _ => "en veille : s'engage automatiquement dès 2 % de pertes",
+                },
+            );
+            ui.add_space(espace::S);
+            ui.horizontal(|ui| {
+                ui.label(Texte::Libelle.riche(ui, "tampon de gigue"));
+                let jitter_label = |frames: usize| match frames {
+                    0 => "Auto (adaptatif)".to_string(),
+                    f => format!("{} ms", f * 20),
+                };
+                egui::ComboBox::from_id_salt("jitter")
+                    .width(150.0)
+                    .selected_text(
+                        RichText::new(jitter_label(self.audio.jitter_frames)).color(TEXT),
+                    )
+                    .show_ui(ui, |ui| {
+                        for frames in [0usize, 2, 3, 4, 6, 8] {
+                            if ui
+                                .selectable_label(
+                                    self.audio.jitter_frames == frames,
+                                    jitter_label(frames),
+                                )
+                                .clicked()
+                            {
+                                self.audio.jitter_frames = frames;
+                                apply = true;
+                            }
+                        }
+                    });
+            });
+            ui::hint(ui, "Auto recommandé ; fixe si la voix est hachée.");
 
-        if apply {
-            self.apply_audio_settings();
+            if engine_up {
+                ui.add_space(espace::L);
+                let ping_txt = match voice.ping {
+                    Some(p) => format!("{p} ms"),
+                    None => "—".into(),
+                };
+                let upstream = match self.vocal.upstream_loss {
+                    Some(l) => format!(" · pertes montantes {l:.1} %"),
+                    None => String::new(),
+                };
+                ui::hint(
+                    ui,
+                    format!(
+                        "ping {ping_txt} · gigue max {:.1} ms · perdus {} \
+                     (récupérés FEC : {}) · rejetés {}{upstream}",
+                        stats.worst_jitter_ms,
+                        stats.packets_lost,
+                        stats.packets_recovered,
+                        stats.packets_rejected,
+                    ),
+                );
+            }
+
         }
-        if restart {
+        if onglet == Onglet::Diffusion {
+            // --- Diffusion d'écran ---
+            ui::group_title(ui, Icon::Screen, "Diffusion d'écran");
+            if self.diffusion.sources.perimees() {
+                self.diffusion.sources.rafraichir();
+            }
+            if partage::reglages_ui(ui, &mut self.diffusion.reglages, &mut self.diffusion.sources) {
+                self.rediffuser();
+            }
+
+            // --- Labo vidéo (S1a du partage d'écran) ---
+            ui.add_space(espace::L);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(
+                    Texte::Libelle.riche(ui, "🧪 labo vidéo"),
+                );
+                let running = self.labo.is_some();
+                let label = if running { "Arrêter le test" } else { "Se voir (test local)" };
+                if ui.button(label).clicked() {
+                    if running {
+                        self.stop_labo();
+                    } else {
+                        self.start_labo(ctx.clone());
+                    }
+                }
+            });
+            ui::hint(
+                ui,
+                "capture ton écran principal et l'affiche après un aller-retour \
+                 H.264 complet — zéro réseau, c'est le banc d'essai du stream",
+            );
+        }
+        if onglet == Onglet::Clips {
+            self.reglages_clips_ui(ui);
+        }
+        if onglet == Onglet::Jeu {
+            ui::group_title(ui, Icon::Target, "Valorant");
+            ui.checkbox(&mut self.reglages.valorant_presence, "Partager mon activité Valorant")
+                .on_hover_text(
+                    "lu dans ton propre client Riot, sur ce PC, en lecture seule : \
+                     l'état de ta partie, la file, la carte, le score de ton équipe, \
+                     ta party. Rien sur les adversaires, jamais.",
+                );
+            ui::hint(
+                ui,
+                "les membres du serveur voient ta partie sous ton pseudo — \
+                 « compétitive · Ascent · 7-5 ». Décoche, et ça s'efface partout.",
+            );
+            let etat = match &self.veilleur_valorant {
+                None => "désactivé".to_string(),
+                Some(v) => match v.releve().1 {
+                    None => "actif — client Riot fermé, ou pas en jeu".to_string(),
+                    Some(j) => valo_catalogue::ligne(&j),
+                },
+            };
+            ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, format!("état : {etat}")));
+            ui.add_space(espace::S);
+            if ui
+                .checkbox(&mut self.reglages.journal_parties, "Garder l'historique de mes parties (durée, mode, carte)")
+                .on_hover_text(
+                    "pour tes statistiques de demain : le temps de jeu par mode, par compte, par \
+                     soirée. Le serveur note chaque partie que ta présence montre — le début, la \
+                     durée, la file, la carte, le dernier score vu, la taille de la party et si \
+                     c'était ton compte principal. Ni Riot ID, ni adversaires.",
+                )
+                .changed()
             {
-                self.link.restart_voice(self.voice_prefs());
+                self.reglages.journal_propose = true;
+            }
+            let pourquoi_pas = if !self.reglages.journal_parties {
+                Some("décoché, le serveur n'en garde rien — et efface ce qu'il avait")
+            } else if !self.reglages.valorant_presence {
+                Some("il faut aussi « Partager mon activité Valorant » : c'est elle qui montre les parties")
+            } else if self.session.welcomed && !self.donnees_valo.serveur_journal {
+                Some("le serveur ne le tient pas encore : il doit être mis à jour")
+            } else {
+                None
+            };
+            if let Some(pourquoi) = pourquoi_pas {
+                ui::hint(ui, pourquoi);
+            }
+
+            // Le compte Riot : lié, le serveur tient la fiche
+            // par HenrikDev et la montre aux membres. Ce que le
+            // serveur en sait vient du roster, pas d'un état à
+            // part — délier chez l'admin s'y voit aussi.
+            ui.add_space(espace::L);
+            ui::group_title(ui, Icon::Target, "Compte Riot");
+            let moi = self.session
+                .my_id
+                .and_then(|id| self.session.members.iter().find(|m| m.user_id == id))
+                .map(|m| (m.user_id, m.username.clone(), m.riot_id.clone(), m.rang_valorant));
+            match moi {
+                Some((user_id, username, Some(riot), rang)) => {
+                    let rang = rang.filter(|t| *t >= 3).map(ki_protocol::nom_de_rang);
+                    let texte = match rang {
+                        Some(r) => format!("lié : {riot} · {r}"),
+                        None => format!("lié : {riot}"),
+                    };
+                    ui.label(RichText::new(texte).color(TEXT_DIM));
+                    ui::hint(
+                        ui,
+                        "le serveur garde ton rang, tes derniers RR et tes derniers matchs — ta ligne seulement — et les montre aux membres au clic droit sur ton pseudo.",
+                    );
+                    ui.horizontal(|ui| {
+                        if ui::Bouton::new("Ma fiche").icone(Icon::Screen).show(ui).clicked() {
+                            self.ouvrir_fiche(user_id, username.clone());
+                        }
+                        if ui::Bouton::new("Délier").icone(Icon::Close).show(ui).clicked() {
+                            self.send(ClientMsg::DelierRiot { user_id: None });
+                            self.donnees_valo.riot_message = None;
+                        }
+                    });
+                    ui.add_space(espace::XS);
+                    ui.checkbox(&mut self.reglages.valorant_medailles, "Ajouter mes médailles à ma fiche").on_hover_text(
+                        "MVP, top frag, aces, clutchs, records de l'acte… Le serveur les lit \
+                         chez HenrikDev ; avec « Partager mon activité Valorant », ton client \
+                         Riot les donne dès la fin de chaque partie. Les tiennes seulement — \
+                         celles des autres joueurs du match ne partent jamais. Décoche, et \
+                         elles s'effacent de ta fiche.",
+                    );
+                    let pourquoi_pas = if !self.reglages.valorant_medailles || self.donnees_valo.serveur_choix_medailles {
+                        // Un serveur qui les lit chez HenrikDev n'a
+                        // besoin de rien : la présence les avance.
+                        None
+                    } else if !self.reglages.valorant_presence {
+                        Some("il faut aussi « Partager mon activité Valorant » : c'est elle qui dit quand une partie finit")
+                    } else if !self.donnees_valo.serveur_medailles {
+                        Some("le serveur ne les garde pas encore : il doit être mis à jour")
+                    } else {
+                        None
+                    };
+                    if let Some(pourquoi) = pourquoi_pas {
+                        ui::hint(ui, pourquoi);
+                    }
+                }
+                _ => {
+                    ui::hint(
+                        ui,
+                        "ton Riot ID, « Pseudo#TAG » : le serveur le cherche par HenrikDev et garde ton rang et tes derniers matchs. Rien n'est stocké sur les autres joueurs.",
+                    );
+                    ui.horizontal(|ui| {
+                        let champ = ui.add(
+                            egui::TextEdit::singleline(&mut self.donnees_valo.riot_saisie)
+                                .margin(egui::Margin::symmetric(4, 5))
+                                .hint_text("Pseudo#TAG")
+                                .desired_width(200.0),
+                        );
+                        menu_edition(&champ, &mut self.donnees_valo.riot_saisie, false);
+                        let entree = champ.lost_focus()
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let valide = ki_protocol::parser_riot_id(&self.donnees_valo.riot_saisie).is_some();
+                        let clic = ui
+                            .add_enabled_ui(valide, |ui| ui::Bouton::new("Lier").icone(Icon::Check).show(ui))
+                            .inner
+                            .clicked();
+                        if (clic || entree) && valide {
+                            self.send(ClientMsg::LierRiot {
+                                riot_id: self.donnees_valo.riot_saisie.trim().to_string(),
+                            });
+                            self.donnees_valo.riot_message = Some((true, "recherche du compte…".into()));
+                        }
+                    });
+                }
+            }
+            if let Some((ok, message)) = &self.donnees_valo.riot_message {
+                let teinte = if *ok { TEXT_DIM } else { DANGER };
+                ui.label(RichText::new(message).color(teinte).size(texte::PETIT));
+            }
+
+            ui.add_space(espace::M);
+            ui::hint(ui, "ta boutique du jour est dans la page Valorant, à côté de « Chercher »");
+
+            // Les autres jeux : un nom sous le pseudo, reconnu
+            // à la fenêtre — le contraire d'une lecture dans
+            // le jeu, et c'est pour ça qu'il est coché de base.
+            ui.add_space(espace::L);
+            ui::group_title(ui, Icon::Play, "Les autres jeux");
+            ui.checkbox(&mut self.reglages.presence_jeux, "Dire aux membres à quoi je joue")
+                .on_hover_text(
+                    "le jeu est reconnu à sa fenêtre — rien n'est lu dedans. Les \
+                     membres voient « joue à Rocket League » sous ton pseudo.",
+                );
+            let etat = match &self.veilleur_jeux {
+                None => "désactivé".to_string(),
+                Some(v) => match v.releve() {
+                    Some(nom) => format!("en jeu : {nom}"),
+                    None => "aucun jeu connu en cours".to_string(),
+                },
+            };
+            ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, format!("état : {etat}")));
+            ui::hint(
+                ui,
+                format!(
+                    "{} jeux reconnus, de VALORANT à Dofus en passant par Rocket League — \
+                     un jeu qui manque s'ajoute d'une ligne dans le code (jeux.rs)",
+                    jeux::JEUX.len()
+                ),
+            );
+        }
+
+        if let Some(info) = self.info.clone() {
+            ui.add_space(espace::L);
+            if ui::bandeau_fermable(ui, Ton::Accent, &info) {
+                self.info = None;
             }
         }
-        if !open {
-            self.close_settings();
-        }
+        (apply, restart)
     }
 
     pub(crate) fn close_settings(&mut self) {
