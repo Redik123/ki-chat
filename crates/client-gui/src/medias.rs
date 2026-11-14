@@ -55,6 +55,38 @@ pub fn nom_du_fichier(url: &str) -> String {
         .to_string()
 }
 
+/// Un fichier du stock du serveur (`/files/<id>/<nom>`), qui n'est ni une
+/// image ni une vidéo : une archive, un document. Son nom, pour la carte qui
+/// le montre dans le fil.
+pub fn fichier_partage(url: &str) -> Option<String> {
+    let sans = url.split(['?', '#']).next().unwrap_or(url);
+    let (_, chemin) = sans.split_once("/files/")?;
+    let (id, nom) = chemin.split_once('/')?;
+    if id.is_empty() || nom.is_empty() || nom.contains('/') || looks_like_video(url) || crate::images::looks_like_image(url) {
+        return None;
+    }
+    Some(nom.to_string())
+}
+
+/// Ce qu'on dit d'un fichier sous son nom : son genre, d'après son
+/// extension.
+pub fn genre_du_fichier(nom: &str) -> String {
+    let extension = nom.rsplit_once('.').map(|(_, e)| e.to_lowercase()).filter(|e| !e.is_empty() && e.len() <= 8);
+    let genre = match extension.as_deref() {
+        Some("zip" | "7z" | "rar" | "gz" | "tar") => "archive",
+        Some("pdf" | "doc" | "docx" | "odt" | "txt" | "md" | "rtf") => "document",
+        Some("xls" | "xlsx" | "ods" | "csv") => "tableur",
+        Some("mp3" | "wav" | "ogg" | "flac" | "opus" | "m4a") => "son",
+        Some("exe" | "msi" | "apk" | "bat" | "ps1" | "sh") => "programme",
+        Some("json" | "toml" | "yaml" | "yml" | "xml" | "ini" | "cfg" | "log") => "fichier de réglages ou de journal",
+        _ => "fichier",
+    };
+    match extension {
+        Some(e) => format!("{genre} · .{e}"),
+        None => genre.to_string(),
+    }
+}
+
 /// La fiche telle que le serveur l'écrit (`serveur/medias.rs`).
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
 pub struct Meta {
@@ -233,6 +265,36 @@ pub fn telecharger(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un fichier du stock qui n'est ni image ni vidéo a sa carte ; le reste
+    /// non — un lien d'ailleurs, une image, une vidéo, un chemin tordu.
+    #[test]
+    fn un_fichier_partage_se_reconnait() {
+        assert_eq!(fichier_partage("https://s:8080/files/ab12/notes_de_version.pdf").as_deref(), Some("notes_de_version.pdf"));
+        assert_eq!(fichier_partage("https://s:8080/files/ab12/sauvegarde.zip?dl=1").as_deref(), Some("sauvegarde.zip"));
+        assert_eq!(fichier_partage("https://s:8080/files/ab12/sans_extension").as_deref(), Some("sans_extension"));
+        for url in [
+            "https://s:8080/files/ab12/clip.mp4",
+            "https://s:8080/files/ab12/photo.png",
+            "https://exemple.fr/doc.pdf",
+            "https://s:8080/files/ab12/",
+            "https://s:8080/files//doc.pdf",
+            "https://s:8080/files/ab12/dossier/doc.pdf",
+            "https://s:8080/files/doc.pdf",
+        ] {
+            assert_eq!(fichier_partage(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn le_genre_d_un_fichier_se_lit_a_son_extension() {
+        assert_eq!(genre_du_fichier("sauvegarde.ZIP"), "archive · .zip");
+        assert_eq!(genre_du_fichier("notes.pdf"), "document · .pdf");
+        assert_eq!(genre_du_fichier("scores.xlsx"), "tableur · .xlsx");
+        assert_eq!(genre_du_fichier("truc.xyz"), "fichier · .xyz");
+        assert_eq!(genre_du_fichier("sans_extension"), "fichier");
+        assert_eq!(genre_du_fichier("point_final."), "fichier");
+    }
 
     #[test]
     fn video_extensions_are_recognised() {

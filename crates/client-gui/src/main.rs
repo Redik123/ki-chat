@@ -492,6 +492,9 @@ struct KiApp {
     /// dépose, l'interface les poste par la connexion **du moment**, dans
     /// le salon d'où ils ont été envoyés (voir `envoyer_liens_prets`).
     liens_prets: std::sync::Arc<std::sync::Mutex<Vec<LienPret>>>,
+    /// Ce que dit le fil qui enregistre un fichier partagé, quand il a
+    /// fini : lu par le chat, qui l'affiche.
+    avis_enregistrement: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     /// Le dernier message envoyé et pas encore revenu du serveur, avec
     /// l'instant de l'envoi. Le champ se vidait à l'envoi quoi qu'il arrive :
     /// tapé pendant une coupure pas encore détectée, un message partait dans
@@ -936,6 +939,7 @@ impl KiApp {
             error: None,
             jeton_http: Default::default(),
             liens_prets: Default::default(),
+            avis_enregistrement: Default::default(),
             envoi_en_attente: None,
             #[cfg(all(debug_assertions, windows))]
             mcp: mcp::demande().then(|| mcp::Serveur::demarrer(cc.egui_ctx.clone())),

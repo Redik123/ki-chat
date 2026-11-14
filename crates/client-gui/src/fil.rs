@@ -94,6 +94,8 @@ pub(crate) enum MessageAction {
     Repondre,
     /// « Modifier » de la barre, sur un message à soi.
     Modifier,
+    /// « Enregistrer » sur la carte d'un fichier partagé : son adresse.
+    Enregistrer(String),
     /// Clic sur une pastille : poser (`true`) ou retirer sa réaction.
     Reagir(String, bool),
     /// Clic sur le rappel d'une réponse : aller au message d'origine.
@@ -283,8 +285,16 @@ pub(crate) fn message_block(
                             action =
                                 MessageAction::Ouvrir(visionneuse::Cible::Image(chunk.to_string()));
                         }
-                    } else if medias::looks_like_video(chunk) && video_card(ui, chunk, previews) {
-                        action = MessageAction::Ouvrir(visionneuse::Cible::Video(chunk.to_string()));
+                    } else if medias::looks_like_video(chunk) {
+                        if video_card(ui, chunk, previews) {
+                            action = MessageAction::Ouvrir(visionneuse::Cible::Video(chunk.to_string()));
+                        }
+                    } else if let Some(nom) = medias::fichier_partage(chunk).filter(|_| previews.is_ours(chunk)) {
+                        // Ni image ni vidéo : une carte, pour ne pas laisser
+                        // une archive ou un document à l'état d'adresse.
+                        if carte_de_fichier(ui, &nom) {
+                            action = MessageAction::Enregistrer(chunk.to_string());
+                        }
                     }
                 }
                 // Les réactions, en pastilles : la sienne se distingue, et
@@ -426,6 +436,32 @@ fn barre_d_actions(ui: &mut egui::Ui, row: egui::Rect, le_mien: bool) -> Option<
         return Some(MessageAction::Menu(dessous));
     }
     None
+}
+
+/// Un fichier partagé qui n'est ni une image ni une vidéo : son nom, son
+/// genre, et de quoi l'enregistrer. Rend vrai au clic sur « Enregistrer ».
+fn carte_de_fichier(ui: &mut egui::Ui, nom: &str) -> bool {
+    ui.add_space(espace::S);
+    egui::Frame::NONE
+        .fill(theme::BG_RAISED)
+        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(rayon::M))
+        .inner_margin(marge::symetrique(espace::M, espace::S))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = espace::M;
+                ui::glyph(ui, Icon::Paperclip, 18.0, TEXT_DIM);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.set_max_width(360.0);
+                    ui.add(egui::Label::new(Texte::Corps.gras(ui, nom)).truncate()).on_hover_text(nom);
+                    ui.label(Texte::Aide.riche(ui, medias::genre_du_fichier(nom)));
+                });
+                ui::Bouton::new("Enregistrer").icone(Icon::Download).show(ui).clicked()
+            })
+            .inner
+        })
+        .inner
 }
 
 /// Corps d'un message : texte simple, ou texte + liens cliquables.
@@ -966,6 +1002,10 @@ impl KiApp {
             }
         }
         let survol = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        // Un fichier qu'on enregistrait a fini, ou n'a pas pu : le dire.
+        if let Some(avis) = self.avis_enregistrement.lock().unwrap().take() {
+            self.info = Some(avis);
+        }
         // Ce que les bannières de porte demandent : appliqué une fois
         // l'en-tête rendu, hors de sa fermeture.
         let mut actions_porte: Vec<porte_ui::Action> = Vec::new();
@@ -1408,6 +1448,7 @@ impl KiApp {
                         self.commencer_edition(&msg);
                     }
                 }
+                MessageAction::Enregistrer(url) => self.enregistrer_fichier(ui.ctx(), &url),
                 MessageAction::Reagir(emoji, on) => {
                     self.send(ClientMsg::React { message, emoji, on });
                 }
@@ -1470,6 +1511,33 @@ impl KiApp {
                 self.join(channel);
             }
         }
+    }
+
+    /// « Enregistrer » sur la carte d'un fichier partagé : le dialogue natif
+    /// puis le téléchargement, sur un fil ; ce qu'il en est se dit à la fin.
+    fn enregistrer_fichier(&mut self, ctx: &egui::Context, url: &str) {
+        let Some(adresse) = self.previews.pinned_url(url) else { return };
+        let nom = medias::nom_du_fichier(url);
+        let (agent, avis, ctx) = (self.http_agent(), self.avis_enregistrement.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let Some(destination) = rfd::FileDialog::new().set_file_name(&nom).save_file() else { return };
+            let resultat = (|| -> Result<(), String> {
+                // Dix minutes : un fichier de 512 Mo sur une petite ligne.
+                let reponse = agent
+                    .get(&adresse)
+                    .timeout(std::time::Duration::from_secs(600))
+                    .call()
+                    .map_err(|e| e.to_string())?;
+                let mut fichier = std::fs::File::create(&destination).map_err(|e| e.to_string())?;
+                std::io::copy(&mut reponse.into_reader(), &mut fichier).map_err(|e| e.to_string())?;
+                Ok(())
+            })();
+            *avis.lock().unwrap() = Some(match resultat {
+                Ok(()) => format!("enregistré : {}", destination.display()),
+                Err(e) => format!("enregistrement de {nom} impossible : {e}"),
+            });
+            ctx.request_repaint();
+        });
     }
 
     /// Ce message, s'il est encore dans le fil.

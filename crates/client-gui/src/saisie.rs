@@ -154,7 +154,7 @@ impl KiApp {
                 Flex::ligne().ecart(ecart).show(ui, "saisie", |f| {
                     if can_upload {
                         f.ui(|ui| {
-                            if ui::Bouton::icone_seule(Icon::Paperclip).bulle("Envoyer un fichier (25 Mo max)").show(ui).clicked() {
+                            if ui::Bouton::icone_seule(Icon::Paperclip).bulle("Envoyer un fichier (512 Mo max)").show(ui).clicked() {
                                 self.start_upload();
                             }
                         });
