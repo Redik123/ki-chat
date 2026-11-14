@@ -121,6 +121,26 @@
   .msg .texte code { background: var(--releve); padding: 1px 5px; border-radius: 5px; font-size: 13px; }
   .msg .texte a { color: var(--info); }
   .msg .texte .mention { color: var(--accent); font-weight: 600; }
+  .msg .texte .mention.moi { background: var(--accent); color: var(--fond); border-radius: 4px; padding: 0 3px; }
+  /* Les blocs d'un message, rendus par le Rust : une ligne, une citation,
+     une liste, un titre, du code, un tableau. */
+  .msg .texte .m-ligne { min-height: 1.3em; }
+  .msg .texte blockquote { margin: 3px 0; padding-left: 9px; border-left: 3px solid var(--actif); color: var(--doux); }
+  .msg .texte .m-puce { display: flex; }
+  .msg .texte .m-puce .m-marque { flex: none; color: var(--doux); padding: 0 7px 0 5px; }
+  .msg .texte .m-titre { font-weight: 700; margin: 2px 0; }
+  .msg .texte .m-titre.t1 { font-size: 19px; }
+  .msg .texte .m-titre.t2 { font-size: 17px; }
+  .msg .texte pre.m-code { margin: 4px 0; padding: 7px 10px; background: var(--releve); border: 1px solid var(--bord); border-radius: 8px; overflow-x: auto; white-space: pre; font-size: 13px; }
+  .msg .texte pre.m-code code { background: none; padding: 0; }
+  .msg .texte pre.m-code .m-langue { display: block; color: var(--pale); font-size: 10.5px; font-family: inherit; margin-bottom: 3px; }
+  .msg .texte .m-tableau { margin: 4px 0; overflow-x: auto; border: 1px solid var(--bord); border-radius: 8px; }
+  .msg .texte table { border-collapse: collapse; white-space: nowrap; font-size: 14px; }
+  .msg .texte th { color: var(--pale); font-size: 10.5px; font-weight: 400; text-transform: uppercase; text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--bord-doux); }
+  .msg .texte td { padding: 5px 10px; }
+  .msg .texte tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.02); }
+  .msg .texte .m-droite { text-align: right; }
+  .msg .texte .m-centre { text-align: center; }
   /* Un spoiler : un pavé opaque tant qu'on ne l'a pas touché. */
   .msg .texte .spoiler { background: var(--releve); border-radius: 4px; padding: 0 3px; }
   .msg .texte .spoiler:not(.vu) { background: var(--actif); color: transparent; user-select: none; -webkit-user-select: none; }
@@ -365,21 +385,12 @@
     return t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
-  // Le gras, l'italique, le barré, le souligné, les spoilers, le code, les
-  // liens et les mentions — le même langage que sur PC, en plus simple :
-  // citations, listes, titres et liens nommés s'y lisent tels qu'écrits.
+  // La mise en forme d'un message n'est plus faite ici : le Rust rend son
+  // HTML (m.html) avec le découpage du PC — gras, spoilers, citations,
+  // listes, titres, blocs de code, tableaux. Ce repli ne sert que si le
+  // champ manque : du texte brut, échappé.
   function miseEnForme(texte) {
-    let h = echapper(texte);
-    h = h.replace(/`([^`\n]+)`/g, "<code>$1</code>");
-    h = h.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
-    h = h.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>");
-    h = h.replace(/~~(?! )([^~\n]+?)(?<! )~~/g, "<s>$1</s>");
-    // Pas au milieu d'un mot : les noms à tirets bas restent entiers.
-    h = h.replace(/(^|[^\p{L}\p{N}_])__(?![ _])([^\n]+?)(?<! )__(?![\p{L}\p{N}_])/gu, "$1<u>$2</u>");
-    h = h.replace(/\|\|(?! )([^\n]+?)(?<! )\|\|/g, '<span class="spoiler">$1</span>');
-    h = h.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
-    h = h.replace(/(^|\s)@([\p{L}\p{N}_.\-]+)/gu, '$1<span class="mention">@$2</span>');
-    return h;
+    return echapper(texte);
   }
 
   // Repli seulement : les couleurs viennent du Rust, calculées comme sur PC
@@ -1280,11 +1291,11 @@
   // le fil comme sur PC. Les autres liens restent des liens.
   const IMAGE = /\.(png|jpe?g|bmp|gif|webp)$/i;
   const VIDEO = /\.(mp4|mov|webm|mkv|m4v|avi)$/i;
-  function medias(texte) {
+  function medias(liens) {
     const origine = vue?.origine;
     if (!origine) return [];
     const trouves = [];
-    for (const lien of texte.match(/https?:\/\/[^\s<]+/g) || []) {
+    for (const lien of liens || []) {
       const net = lien.replace(/^http:/, "https:");
       if (!net.startsWith(origine + "/files/")) continue;
       const chemin = net.split(/[?#]/)[0];
@@ -1328,13 +1339,13 @@
       c.append(r);
     }
     const t = document.createElement("div");
-    t.className = "texte"; t.innerHTML = miseEnForme(m.texte);
+    t.className = "texte"; t.innerHTML = m.html ?? miseEnForme(m.texte);
     // Toucher un spoiler le dévoile ou le recouvre, sans ouvrir le menu du message.
     for (const s of t.querySelectorAll(".spoiler")) s.onclick = (e) => { e.stopPropagation(); s.classList.toggle("vu"); };
     if (m.modifie) { const e = document.createElement("span"); e.className = "modifie"; e.textContent = " (modifié)"; t.append(e); }
     t.classList.add("texte-msg");
     c.append(t);
-    for (const md of medias(m.texte)) {
+    for (const md of medias(m.liens)) {
       if (md.type === "image") {
         const img = document.createElement("img");
         img.className = "media";

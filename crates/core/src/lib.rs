@@ -18,3 +18,4 @@ pub mod fmp4;
 pub mod maj;
 pub mod markup;
 pub mod net;
+pub mod rendu_html;

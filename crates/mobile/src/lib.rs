@@ -375,7 +375,15 @@ struct VueMessage {
     couleur: String,
     /// Le serveur lui-même (fil de jeu VALORANT, bot musique) : pastille BOT.
     bot: bool,
+    /// Tel qu'il a été écrit : pour le modifier, y répondre.
     texte: String,
+    /// Tel qu'il s'affiche : le même découpage que sur PC, rendu en HTML
+    /// par `ki_core::rendu_html` — rien n'y vient du message sans être
+    /// échappé.
+    html: String,
+    /// Ses adresses, pour montrer les images et les vidéos : ni celles
+    /// citées dans du code, ni celles cachées sous un spoiler.
+    liens: Vec<String>,
     ts: u64,
     /// (auteur, extrait) du message auquel il répond.
     reponse: Option<(String, String)>,
@@ -530,6 +538,8 @@ fn fil(a: &Appli) -> Fil {
                 couleur: couleur_de(m.user_id, &m.username),
                 bot: ki_core::etat::est_bot(m.user_id),
                 texte: m.text.clone(),
+                html: e.html(&m.text),
+                liens: ki_core::markup::liens(&m.text).into_iter().map(str::to_string).collect(),
                 ts: m.ts,
                 reponse: m.reply_to.as_ref().map(|r| (r.username.clone(), r.excerpt.clone())),
                 reactions: m

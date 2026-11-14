@@ -193,6 +193,13 @@ impl Etat {
             })
     }
 
+    /// Le corps d'un message en HTML, mentions comprises : pour un client
+    /// qui l'affiche dans une page.
+    pub fn html(&self, texte: &str) -> String {
+        let membres: Vec<&str> = self.membres.iter().map(|m| m.username.as_str()).collect();
+        crate::rendu_html::html(texte, &membres, self.mon_pseudo())
+    }
+
     /// Ai-je cette permission ?
     pub fn peut(&self, besoin: Perms) -> bool {
         ki_protocol::perm::has(self.perms, besoin)
