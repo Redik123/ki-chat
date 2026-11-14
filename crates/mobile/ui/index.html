@@ -134,7 +134,9 @@
   .msg .texte pre.m-code { margin: 4px 0; padding: 7px 10px; background: var(--releve); border: 1px solid var(--bord); border-radius: 8px; overflow-x: auto; white-space: pre; font-size: 13px; }
   .msg .texte pre.m-code code { background: none; padding: 0; }
   .msg .texte pre.m-code .m-langue { display: block; color: var(--pale); font-size: 10.5px; font-family: inherit; margin-bottom: 3px; }
-  .msg .texte .m-tableau { margin: 4px 0; overflow-x: auto; border: 1px solid var(--bord); border-radius: 8px; }
+  /* Le cadre colle au tableau, comme sur la page des invités ; trop large,
+     le tableau défile dedans. */
+  .msg .texte .m-tableau { margin: 4px 0; display: inline-block; max-width: 100%; vertical-align: top; overflow-x: auto; border: 1px solid var(--bord); border-radius: 8px; }
   .msg .texte table { border-collapse: collapse; white-space: nowrap; font-size: 14px; }
   .msg .texte th { color: var(--pale); font-size: 10.5px; font-weight: 400; text-transform: uppercase; text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--bord-doux); }
   .msg .texte td { padding: 5px 10px; }
