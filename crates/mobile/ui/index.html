@@ -25,7 +25,9 @@
   .cache { display: none !important; }
 
   /* Écrans : un seul visible, plein cadre. */
-  .ecran { position: fixed; top: 0; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; padding-top: var(--haut); background: var(--fond); }
+  /* Haut comme ce qui se voit : le clavier ouvert raccourcit l'écran
+     (--hauteur-visible, voir suivreLeClavier) au lieu de le pousser vers le haut. */
+  .ecran { position: fixed; top: 0; left: 0; right: 0; height: var(--hauteur-visible, 100%); display: flex; flex-direction: column; padding-top: var(--haut); background: var(--fond); }
   .entete { display: flex; align-items: center; padding: 10px 14px; min-height: 54px; border-bottom: 1px solid var(--bord-doux); background: var(--cote); }
   .entete h1 { font-size: 17px; margin: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .entete .sous { color: var(--pale); font-weight: 400; }
@@ -167,6 +169,32 @@
   .redaction .zone { display: flex; align-items: flex-end; }
   .redaction textarea { flex: 1; resize: none; max-height: 120px; padding: 11px 14px; border-radius: 20px; border: 1px solid var(--bord); background: var(--base); outline: none; font-size: 16px; line-height: 1.35; }
   .envoyer { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: #04140b; display: grid; place-items: center; }
+  /* Ce que propose la saisie, comme sur PC : @ un membre, / une commande,
+     : un emoji. */
+  .propositions { max-height: 226px; overflow-y: auto; margin: 0 0 6px; border: 1px solid var(--bord); border-radius: 12px; background: var(--releve); }
+  .propositions .titre-prop { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--pale); padding: 8px 14px 2px; }
+  .propositions button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 14px; text-align: left; }
+  .propositions button:active, .propositions button.choisie { background: var(--survol); }
+  .propositions .nom-prop { flex: none; font-weight: 600; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .propositions .detail-prop { flex: 1; min-width: 0; color: var(--doux); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+  .propositions .emoji-prop { flex: none; font-size: 22px; width: 28px; text-align: center; }
+  /* La barre de mise en forme : au-dessus du clavier, le temps qu'on écrit. */
+  .outils-forme { display: flex; align-items: center; gap: 2px; margin: 0 0 6px; overflow-x: auto; scrollbar-width: none; }
+  .outils-forme::-webkit-scrollbar { display: none; }
+  .outils-forme button { flex: none; min-width: 40px; height: 36px; padding: 0 8px; border-radius: 8px; color: var(--doux); font-size: 16px; display: grid; place-items: center; }
+  .outils-forme button:active { background: var(--survol); color: var(--texte); }
+  .outils-forme .mono { font-family: ui-monospace, monospace; font-size: 14px; }
+  .outils-forme svg { width: 20px; height: 20px; }
+  .outils-forme .pave { display: block; width: 22px; height: 12px; border-radius: 3px; background: var(--actif); }
+  .outils-forme .aide-forme { margin-left: auto; width: 32px; min-width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--bord); font-size: 14px; font-weight: 700; }
+  /* L'aide à la mise en forme : ce qu'on écrit, et ce que ça donne. */
+  .aide-mef { padding: 0 16px 8px; }
+  .aide-mef .astuce { color: var(--doux); font-size: 14px; line-height: 1.45; margin: 0 0 10px; }
+  .aide-mef .exemple { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--bord-doux); }
+  .aide-mef .ecrit { font-family: ui-monospace, monospace; font-size: 13px; color: var(--doux); white-space: pre-wrap; overflow-wrap: anywhere; padding-top: 7px; }
+  .aide-mef .msg { display: block; padding: 6px 10px; background: var(--base); border-radius: 8px; }
+  /* Clavier ouvert : la marge du bas de l'écran est sous le clavier. */
+  .clavier-ouvert .redaction { padding-bottom: 8px; }
 
   /* Feuilles (menus du bas) */
   .voile { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.5); z-index: 20; }
@@ -271,6 +299,7 @@
   <symbol id="i-sortir" viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></symbol>
   <symbol id="i-repondre" viewBox="0 0 24 24"><path d="M10 7L4 12l6 5M4 12h10a6 6 0 0 1 6 6"/></symbol>
   <symbol id="i-fermer" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-liste" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></symbol>
   <symbol id="i-poke" viewBox="0 0 24 24"><path d="M21 3L3 10.5l7 2.5 2.5 7z"/><path d="M10 13l4.5-4.5"/></symbol>
   <symbol id="i-interdit" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></symbol>
   <symbol id="i-deplacer" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
@@ -352,6 +381,18 @@
   <div class="barre-vocale cache" data-barre-vocale></div>
   <div class="redaction">
     <div class="repond cache" id="repond"><svg class="petit"><use href="#i-repondre"/></svg><span id="repond-a"></span><button class="icone" id="annuler-reponse" aria-label="Annuler la réponse"><svg class="petit"><use href="#i-fermer"/></svg></button></div>
+    <div class="propositions cache" id="propositions"></div>
+    <div class="outils-forme cache" id="outils-forme">
+      <button data-forme="gras" aria-label="Gras"><b>B</b></button>
+      <button data-forme="italique" aria-label="Italique"><i>I</i></button>
+      <button data-forme="souligne" aria-label="Souligné"><u>U</u></button>
+      <button data-forme="barre" aria-label="Barré"><s>S</s></button>
+      <button data-forme="code" aria-label="Code"><span class="mono">&lt;/&gt;</span></button>
+      <button data-forme="spoiler" aria-label="Spoiler"><span class="pave"></span></button>
+      <button data-forme="citation" aria-label="Citation">❝</button>
+      <button data-forme="liste" aria-label="Liste à puces"><svg><use href="#i-liste"/></svg></button>
+      <button data-forme="aide" class="aide-forme" aria-label="Comment mettre en forme un message">?</button>
+    </div>
     <div class="zone">
       <textarea id="saisie" rows="1" placeholder="Écrire un message" enterkeyhint="send"></textarea>
       <button class="envoyer" id="btn-envoyer" aria-label="Envoyer"><svg><use href="#i-envoyer"/></svg></button>
@@ -1484,15 +1525,332 @@
   saisie.addEventListener("input", () => {
     saisie.style.height = "auto";
     saisie.style.height = Math.min(saisie.scrollHeight, 120) + "px";
+    actualiserPropositions();
   });
   saisie.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); envoyerMessage(); }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (!choisirLaPremiere()) envoyerMessage();
+    }
   });
+  // Le curseur bouge sans rien taper : le mot sous lui a changé.
+  saisie.addEventListener("click", actualiserPropositions);
+  saisie.addEventListener("keyup", (e) => { if (e.key.startsWith("Arrow")) actualiserPropositions(); });
   $("btn-envoyer").onclick = envoyerMessage;
+
+  // Le clavier ouvert raccourcit l'écran au lieu de le pousser vers le haut :
+  // sans ça, l'en-tête du salon passait sous la barre d'état et le fil
+  // glissait dessous. Le fil qui était en bas y reste. Android seulement :
+  // iOS ne pousse pas la page de la même façon.
+  if (android && !ios && window.visualViewport) {
+    const vv = window.visualViewport;
+    const suivreLeClavier = () => {
+      const d = $("defile-fil");
+      const enBas = d.scrollHeight - d.scrollTop - d.clientHeight < 40;
+      document.documentElement.style.setProperty("--hauteur-visible", vv.height + "px");
+      document.documentElement.classList.toggle("clavier-ouvert", vv.height < innerHeight - 100);
+      if (vv.offsetTop) window.scrollTo(0, 0);
+      if (enBas) requestAnimationFrame(() => { d.scrollTop = d.scrollHeight; });
+    };
+    vv.addEventListener("resize", suivreLeClavier);
+    vv.addEventListener("scroll", suivreLeClavier);
+  }
+
+  // ---------- propositions et mise en forme de la saisie ----------
+  // Comme sur PC : @ propose les membres, / les commandes, : les emoji. Une
+  // barre au-dessus du clavier met la sélection en forme, et son « ? » montre
+  // chaque marque avec ce qu'elle donne : rien ne reste caché à qui ne
+  // connaît pas la syntaxe.
+
+  // Celles du PC qui ont un sens ici. Une « / » inconnue part comme un message.
+  const COMMANDES = [
+    { nom: "poke", argument: "@pseudo", aide: "attirer son attention", insertion: "/poke @", dispo: () => true },
+    { nom: "moi", argument: "ce que tu fais", aide: "le dire en italique", insertion: "/moi ", dispo: () => true },
+    { nom: "muet", argument: "", aide: "couper ou rouvrir ton micro", insertion: "/muet", dispo: () => !!vue && vue.vocal != null },
+    { nom: "sourd", argument: "", aide: "ne plus entendre, ou entendre à nouveau", insertion: "/sourd", dispo: () => !!vue && vue.vocal != null },
+  ];
+  // Celles du PC qui n'ont pas de sens sur le téléphone : refusées en le
+  // disant, plutôt qu'envoyées au salon. `true` : elles prennent un argument.
+  const COMMANDES_PC = { musique: true, chercher: true, pause: false, reprendre: false, suivant: false, cartes: false, tableau: false, raccourcis: false };
+  const MAX_PROPOSITIONS = 8;
+  const TITRES_PROPOSITIONS = { "@": "Membres", "/": "Commandes", ":": "Emoji" };
+
+  // En minuscules, sans accents : « Léo » se trouve en tapant « leo ».
+  function plier(t) {
+    return t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/œ/g, "oe").replace(/æ/g, "ae");
+  }
+
+  // Le mot que le curseur termine, s'il commence par une marque — les mêmes
+  // règles que sur PC : un @ au milieu d'un mot (une adresse e-mail) n'en est
+  // pas une, ni un / ailleurs qu'en tête de message, ni ce qui est entre
+  // accents graves.
+  function jetonAuCurseur(texte, curseur) {
+    if (/^[\p{L}\p{N}_-]/u.test(texte.slice(curseur))) return null;
+    const avant = texte.slice(0, curseur);
+    const m = avant.match(/(?:^|\s)([@/:])(\S*)$/u);
+    if (!m) return null;
+    const [, marque, requete] = m;
+    const debut = curseur - marque.length - requete.length;
+    const ok =
+      (marque === "@" && !requete.includes("@")) ||
+      (marque === "/" && debut === 0 && /^\p{L}*$/u.test(requete)) ||
+      (marque === ":" && [...requete].length >= 2 && /^[\p{L}\p{N}_+-]+$/u.test(requete));
+    if (!ok) return null;
+    if (((avant.slice(0, debut).match(/`/g) || []).length) % 2 === 1) return null;
+    return { debut, fin: curseur, marque, requete };
+  }
+
+  // Ceux dont le pseudo commence par la recherche, puis ceux qui la
+  // contiennent ; ceux qui sont là d'abord.
+  function proposerMembres(requete) {
+    const r = plier(requete);
+    return (vue?.membres || [])
+      .filter((m) => !m.bot)
+      .map((m) => ({ m, p: plier(m.nom) }))
+      .map((x) => ({ ...x, rang: x.p.startsWith(r) ? 0 : x.p.includes(r) ? 1 : 2 }))
+      .filter((x) => x.rang < 2)
+      .sort((a, b) => a.rang - b.rang || (b.m.en_ligne - a.m.en_ligne) || a.p.localeCompare(b.p))
+      .slice(0, MAX_PROPOSITIONS)
+      .map(({ m }) => ({
+        genre: "membre", membre: m, libelle: m.nom, insertion: "@" + m.nom + " ",
+        detail: m.vocal != null ? "en vocal" : m.en_ligne ? "" : "hors ligne",
+      }));
+  }
+
+  function proposerCommandes(requete) {
+    const r = requete.toLowerCase();
+    return COMMANDES.filter((c) => c.dispo() && c.nom.startsWith(r)).slice(0, MAX_PROPOSITIONS)
+      .map((c) => ({ genre: "commande", libelle: "/" + c.nom, argument: c.argument, detail: c.aide, insertion: c.insertion }));
+  }
+
+  let propositions = [];
+  let jetonCourant = null;
+  let demandeEmoji = 0;
+  async function actualiserPropositions() {
+    const jeton = document.activeElement === saisie ? jetonAuCurseur(saisie.value, saisie.selectionEnd) : null;
+    jetonCourant = jeton;
+    if (!jeton) { montrerPropositions([]); return; }
+    if (jeton.marque === "@") montrerPropositions(proposerMembres(jeton.requete));
+    else if (jeton.marque === "/") montrerPropositions(proposerCommandes(jeton.requete));
+    else {
+      const n = ++demandeEmoji;
+      let trouves = [];
+      try { trouves = await invoke("emoji", { requete: jeton.requete }); } catch (_) {}
+      if (n !== demandeEmoji) return; // une frappe plus récente a sa réponse
+      montrerPropositions(trouves.map(([e, nom]) => ({ genre: "emoji", emoji: e, libelle: nom, insertion: e + " " })));
+    }
+  }
+
+  function montrerPropositions(liste) {
+    const j = jetonCourant;
+    // Le mot est déjà écrit en entier, et rien d'autre ne lui répond : plus
+    // de liste, sinon Entrée le « choisirait » sans jamais envoyer.
+    if (j && liste.length === 1 && liste[0].insertion.trim().toLowerCase() === (j.marque + j.requete).toLowerCase()) liste = [];
+    propositions = liste;
+    const p = $("propositions");
+    if (!liste.length) { p.classList.add("cache"); p.replaceChildren(); return; }
+    const t = document.createElement("div");
+    t.className = "titre-prop";
+    t.textContent = TITRES_PROPOSITIONS[j.marque];
+    const lignes = liste.map((s, i) => {
+      const b = document.createElement("button");
+      if (i === 0) b.className = "choisie";
+      if (s.genre === "membre") {
+        b.append(avatar(s.membre.nom, "mini" + (s.membre.en_ligne ? "" : " absent"), s.membre.couleur, s.membre.id));
+      } else if (s.genre === "emoji") {
+        const e = document.createElement("span"); e.className = "emoji-prop"; e.textContent = s.emoji; b.append(e);
+      }
+      const n = document.createElement("span");
+      n.className = "nom-prop";
+      n.textContent = s.libelle;
+      if (s.genre === "membre") n.style.color = s.membre.couleur;
+      b.append(n);
+      const d = document.createElement("span");
+      d.className = "detail-prop";
+      d.textContent = s.genre === "commande" ? [s.argument, s.detail].filter(Boolean).join(" · ") : s.detail || "";
+      b.append(d);
+      // Toucher une ligne ne doit pas fermer le clavier.
+      b.onmousedown = (e) => e.preventDefault();
+      b.onclick = () => choisir(s);
+      return b;
+    });
+    p.replaceChildren(t, ...lignes);
+    p.classList.remove("cache");
+  }
+
+  function choisir(s) {
+    const j = jetonCourant;
+    if (!j) return;
+    saisie.focus();
+    saisie.setRangeText(s.insertion, j.debut, j.fin, "end");
+    saisie.dispatchEvent(new Event("input"));
+  }
+  function choisirLaPremiere() {
+    if (!propositions.length) return false;
+    choisir(propositions[0]);
+    return true;
+  }
+  function cacherPropositions() { jetonCourant = null; montrerPropositions([]); }
+
+  // ----- la barre de mise en forme -----
+  const MARQUES = { gras: "**", italique: "*", souligne: "__", barre: "~~", code: "`", spoiler: "||" };
+  let quitteLaSaisie = null;
+  saisie.addEventListener("focus", () => {
+    clearTimeout(quitteLaSaisie);
+    $("outils-forme").classList.remove("cache");
+  });
+  saisie.addEventListener("blur", () => {
+    // Un instant : un toucher sur la barre rend le focus aussitôt.
+    quitteLaSaisie = setTimeout(() => {
+      if (document.activeElement === saisie) return;
+      $("outils-forme").classList.add("cache");
+      cacherPropositions();
+    }, 200);
+  });
+  for (const b of document.querySelectorAll("#outils-forme button")) {
+    b.onmousedown = (e) => e.preventDefault();
+    b.onclick = () => mettreEnForme(b.dataset.forme);
+  }
+
+  // Comme Ctrl+B sur PC : la marque autour de la sélection, ou enlevée si
+  // elle y est déjà ; sans sélection, les deux marques et le curseur entre.
+  function mettreEnForme(forme) {
+    if (forme === "aide") { aideMiseEnForme(); return; }
+    if (forme === "citation" || forme === "liste") { prefixerLignes(forme === "citation" ? "> " : "- "); return; }
+    const m = MARQUES[forme];
+    const v = saisie.value;
+    const a = saisie.selectionStart, b = saisie.selectionEnd;
+    const choisi = v.slice(a, b);
+    // Une étoile seule n'est pas l'italique si elle fait partie d'un gras.
+    const etoileSeule = (i) => m !== "*" || v[i] !== "*";
+    saisie.focus();
+    if (v.slice(a - m.length, a) === m && v.slice(b, b + m.length) === m && etoileSeule(a - m.length - 1) && etoileSeule(b + m.length)) {
+      saisie.setRangeText(choisi, a - m.length, b + m.length, "select");
+    } else if (choisi.length >= 2 * m.length && choisi.startsWith(m) && choisi.endsWith(m)) {
+      saisie.setRangeText(choisi.slice(m.length, choisi.length - m.length), a, b, "select");
+    } else {
+      saisie.setRangeText(m + choisi + m, a, b, "end");
+      saisie.setSelectionRange(a + m.length, b + m.length);
+    }
+    saisie.dispatchEvent(new Event("input"));
+  }
+
+  // « > » ou « - » en tête des lignes touchées par la sélection ; enlevé si
+  // elles l'ont toutes.
+  function prefixerLignes(p) {
+    const v = saisie.value;
+    const debut = v.lastIndexOf("\n", saisie.selectionStart - 1) + 1;
+    let fin = v.indexOf("\n", saisie.selectionEnd);
+    if (fin < 0) fin = v.length;
+    const lignes = v.slice(debut, fin).split("\n");
+    const toutes = lignes.every((l) => l.startsWith(p));
+    const nouvelles = lignes.map((l) => (toutes ? l.slice(p.length) : l.startsWith(p) ? l : p + l)).join("\n");
+    saisie.focus();
+    saisie.setRangeText(nouvelles, debut, fin, "end");
+    saisie.dispatchEvent(new Event("input"));
+  }
+
+  // L'aide : chaque marque, et ce qu'elle donne, rendu par le même découpage
+  // que les messages.
+  const EXEMPLES = [
+    "**gras**", "*italique*", "__souligné__", "~~barré~~", "`code`", "||spoiler||",
+    "> une citation", "- une liste\n- à puces", "1. une liste\n2. numérotée", "# Un titre",
+    "[un lien](https://exemple.fr)", "```\nun bloc de code\n```",
+    "| Joueur | Kills |\n|---|---:|\n| Alex | 21 |\n| Sam | 17 |",
+  ];
+  function aideMiseEnForme() {
+    saisie.blur();
+    ouvrirFeuille((f) => {
+      f.append(titre("Mettre en forme un message"));
+      const corps = document.createElement("div");
+      corps.className = "aide-mef";
+      const astuce = document.createElement("p");
+      astuce.className = "astuce";
+      astuce.textContent = "Sélectionne des mots, puis touche B, I, U, S… dans la barre au-dessus du clavier — ou écris les marques toi-même. Dans la saisie, @ propose un membre, / une commande, et : suivi de deux lettres un emoji.";
+      corps.append(astuce);
+      f.append(corps);
+      for (const ex of EXEMPLES) {
+        const l = document.createElement("div");
+        l.className = "exemple";
+        const ecrit = document.createElement("div");
+        ecrit.className = "ecrit";
+        ecrit.textContent = ex;
+        const msg = document.createElement("div");
+        msg.className = "msg";
+        const rendu = document.createElement("div");
+        rendu.className = "texte";
+        msg.append(rendu);
+        l.append(ecrit, msg);
+        corps.append(l);
+        // Le HTML vient du Rust (ki_core::rendu_html) : tout y est échappé.
+        invoke("apercu", { texte: ex }).then((html) => {
+          rendu.innerHTML = html;
+          for (const s of rendu.querySelectorAll(".spoiler")) s.onclick = () => s.classList.toggle("vu");
+          for (const a of rendu.querySelectorAll("a")) a.onclick = (e) => e.preventDefault();
+        }).catch(() => { rendu.textContent = ex; });
+      }
+    });
+  }
+
+  // Une commande en tête du message : `true` si elle est faite (rien ne part),
+  // un texte s'il faut envoyer autre chose (/moi), `null` si ce n'est pas une
+  // commande — le message part tel quel. Une erreur se dit dans le bandeau.
+  async function commande(texte) {
+    const reste = texte.slice(1);
+    const coupe = reste.search(/\s/);
+    const nom = (coupe < 0 ? reste : reste.slice(0, coupe)).toLowerCase();
+    const argument = coupe < 0 ? "" : reste.slice(coupe).trim();
+    if (nom in COMMANDES_PC) {
+      if (!COMMANDES_PC[nom] && argument) return null; // « /pause café ? » est un message
+      throw `/${nom} : seulement sur l'ordinateur`;
+    }
+    const c = COMMANDES.find((x) => x.nom === nom);
+    if (!c) return null;
+    if ((nom === "muet" || nom === "sourd") && argument) return null;
+    if (!c.dispo()) throw `/${nom} : seulement en vocal`;
+    if (nom === "moi") {
+      if (!argument) throw "/moi : quoi ? Écris ce que tu fais";
+      return `*${argument}*`;
+    }
+    if (nom === "poke") {
+      const pseudo = argument.replace(/^@/, "").trim();
+      if (!pseudo) throw "/poke : qui ? Écris /poke @pseudo";
+      const m = (vue?.membres || []).find((x) => !x.bot && x.nom.toLowerCase() === pseudo.toLowerCase());
+      if (!m) throw `/poke : personne ne s'appelle « ${pseudo} »`;
+      if (m.id === vue.moi) throw "/poke : tu ne peux pas te poke toi-même";
+      if (!m.en_ligne) throw `/poke : ${m.nom} est hors ligne`;
+      await invoke("poke", { id: m.id });
+      bandeau(`Poke envoyé à ${m.nom}`);
+      return true;
+    }
+    if (nom === "muet") {
+      if (vue.sourd) await invoke("sourdine", { sourd: false });
+      else await invoke("micro", { muet: !vue.muet });
+      bandeau(vue.muet || vue.sourd ? "Micro rouvert" : "Micro coupé");
+      return true;
+    }
+    if (nom === "sourd") {
+      await invoke("sourdine", { sourd: !vue.sourd });
+      bandeau(vue.sourd ? "Tu entends à nouveau" : "Tu n'entends plus rien, micro coupé");
+      return true;
+    }
+    return null;
+  }
+
   async function envoyerMessage() {
-    const texte = saisie.value.trim();
+    let texte = saisie.value.trim();
     if (!texte) return;
+    cacherPropositions();
     try {
+      if (!edition && texte.startsWith("/")) {
+        const suite = await commande(texte);
+        if (suite === true) {
+          saisie.value = "";
+          saisie.style.height = "auto";
+          return;
+        }
+        if (typeof suite === "string") texte = suite;
+      }
       if (edition) {
         await invoke("modifier", { auteur: edition.auteur_id, ts: edition.ts, texte });
         edition = null;

@@ -1714,6 +1714,20 @@ fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
+/// Les emoji dont le nom répond à `requete`, en français comme en anglais,
+/// les meilleurs d'abord : ce que propose « : » dans la saisie, comme sur PC.
+#[tauri::command]
+fn emoji(requete: String) -> Vec<(&'static str, String)> {
+    ki_emoji_noms::rechercher(&requete, 8)
+}
+
+/// Un texte mis en forme comme un message : les exemples de l'aide à la
+/// mise en forme se montrent rendus par le vrai découpage.
+#[tauri::command]
+fn apercu(texte: String) -> String {
+    ki_core::rendu_html::html(&texte, &[], None)
+}
+
 fn traces() {
     use tracing_subscriber::prelude::*;
     let filtre = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -1779,6 +1793,8 @@ pub fn run() {
             verifier_maj,
             telecharger_maj,
             version,
+            emoji,
+            apercu,
             etat_audio,
             essai,
             modifier,

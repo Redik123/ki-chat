@@ -1,0 +1,12 @@
+[package]
+name = "ki-emoji-noms"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Les emoji et les mots qui les font trouver, en français comme en anglais :
+# sans interface, pour le sélecteur du PC (ki-ui) comme pour la saisie de
+# l'appli mobile, qui n'embarque pas egui.
+
+[dependencies]
+emojis = "0.9"

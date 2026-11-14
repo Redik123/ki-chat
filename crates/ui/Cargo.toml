@@ -35,6 +35,8 @@ unicode-segmentation = "1.13"
 unicode-properties = { version = "0.1", default-features = false, features = ["emoji"] }
 # Le sélecteur d'emoji : la liste des emoji, leurs groupes, noms et teintes.
 emojis = "0.9"
+# Les mots des emoji et leur recherche, partagés avec l'appli mobile.
+ki-emoji-noms = { path = "../emoji-noms" }
 
 [dev-dependencies]
 # Les polices d'egui, pour les tests qui mesurent du texte.

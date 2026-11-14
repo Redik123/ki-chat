@@ -2830,6 +2830,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ki-emoji-noms"
+version = "0.1.71"
+dependencies = [
+ "emojis",
+]
+
+[[package]]
 name = "ki-load"
 version = "0.1.71"
 dependencies = [
@@ -2943,6 +2950,7 @@ dependencies = [
  "egui_taffy",
  "emojis",
  "harfrust 0.15.0",
+ "ki-emoji-noms",
  "ki-ui-base",
  "png",
  "serde",
