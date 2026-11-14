@@ -38,6 +38,7 @@ pub(crate) enum Action {
     Valorant,
     Tableau,
     Claude,
+    Nouveautes,
     Micro,
     Sourd,
     QuitterVocal,
@@ -66,7 +67,7 @@ impl Groupe {
 }
 
 impl Action {
-    pub(crate) const TOUTES: [Action; 20] = [
+    pub(crate) const TOUTES: [Action; 21] = [
         Action::AllerA,
         Action::Palette,
         Action::Chercher,
@@ -84,6 +85,7 @@ impl Action {
         Action::Valorant,
         Action::Tableau,
         Action::Claude,
+        Action::Nouveautes,
         Action::Micro,
         Action::Sourd,
         Action::QuitterVocal,
@@ -109,6 +111,7 @@ impl Action {
             Action::Valorant => "valorant",
             Action::Tableau => "tableau",
             Action::Claude => "claude",
+            Action::Nouveautes => "nouveautes",
             Action::Micro => "micro",
             Action::Sourd => "sourd",
             Action::QuitterVocal => "quitter-vocal",
@@ -136,6 +139,7 @@ impl Action {
             Action::Valorant => "Page VALORANT",
             Action::Tableau => "Tableau tactique",
             Action::Claude => "Salon de Claude",
+            Action::Nouveautes => "Quoi de neuf",
             Action::Micro => "Couper ou rouvrir le micro",
             Action::Sourd => "Ne plus entendre, ou entendre",
             Action::QuitterVocal => "Quitter le salon vocal",
@@ -152,9 +156,13 @@ impl Action {
             | Action::NonLuSuivant
             | Action::NonLuPrecedent => Groupe::Aller,
             Action::Gras | Action::Italique | Action::Code | Action::Barre => Groupe::Ecrire,
-            Action::Reglages | Action::Raccourcis | Action::Compte | Action::Valorant | Action::Tableau | Action::Claude => {
-                Groupe::Fenetres
-            }
+            Action::Reglages
+            | Action::Raccourcis
+            | Action::Compte
+            | Action::Valorant
+            | Action::Tableau
+            | Action::Claude
+            | Action::Nouveautes => Groupe::Fenetres,
             Action::Micro | Action::Sourd | Action::QuitterVocal => Groupe::Voix,
         }
     }
@@ -180,6 +188,7 @@ impl Action {
             | Action::Valorant
             | Action::Tableau
             | Action::Claude
+            | Action::Nouveautes
             | Action::Micro
             | Action::Sourd
             | Action::QuitterVocal => return None,

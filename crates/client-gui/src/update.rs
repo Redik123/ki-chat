@@ -661,6 +661,12 @@ fn newer(a: &str, b: &str) -> bool {
     parts(a) > parts(b)
 }
 
+/// `a` est-elle une version plus récente que `b` ? Une version vide ou
+/// illisible compte pour 0.0.0.
+pub(crate) fn plus_recente(a: &str, b: &str) -> bool {
+    newer(a, b)
+}
+
 /// Découpe une version en trois nombres. La comparaison est numérique champ
 /// par champ — comparer les chaînes classerait `0.10.0` avant `0.9.0`.
 fn parts(version: &str) -> [u32; 3] {

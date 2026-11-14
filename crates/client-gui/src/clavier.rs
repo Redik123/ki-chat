@@ -286,6 +286,7 @@ impl KiApp {
             Action::Tableau => self.ouvrir_le_tableau(),
             Action::Claude if self.claude.servi => self.ouvrir_claude(),
             Action::Claude => self.info = Some("ce serveur n'a pas de salon de Claude".into()),
+            Action::Nouveautes => self.nouveautes.basculer(),
             Action::Micro => self.basculer_micro_et_le_dire(),
             Action::Sourd => self.basculer_sourd_et_le_dire(),
             Action::QuitterVocal if self.session.voice_channel.is_some() => self.leave_voice(),

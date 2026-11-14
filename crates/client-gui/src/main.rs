@@ -90,6 +90,7 @@ mod lanceur;
 mod membres;
 mod musique;
 mod reception;
+mod nouveautes;
 mod raccourcis_ui;
 mod recherche_ui;
 mod registre;
@@ -750,6 +751,9 @@ struct KiApp {
     registre: registre::Registre,
     /// La fenêtre qui les montre et les change.
     raccourcis: raccourcis_ui::Raccourcis,
+    /// « Quoi de neuf » : ouverte d'elle-même au premier lancement d'une
+    /// nouvelle version, et ce qui en a été vu.
+    nouveautes: nouveautes::Nouveautes,
     /// Le salon privé de Claude, et l'onglet du propriétaire.
     claude: claude_ui::Claude,
     /// Ce que le registre dit du démarrage avec Windows, relu à l'ouverture
@@ -1107,6 +1111,13 @@ impl KiApp {
             aller_a: aller_a::AllerA::default(),
             registre: registre::Registre::load(get),
             raccourcis: raccourcis_ui::Raccourcis::default(),
+            // Des réglages au format posé par la migration : ki-chat a déjà
+            // servi ici, ce n'est pas une première installation.
+            nouveautes: nouveautes::Nouveautes::au_demarrage(
+                update::current(),
+                get(nouveautes::CLE, ""),
+                !get(prefs::CLE_VERSION, "").is_empty(),
+            ),
             recherche: recherche_ui::Recherche {
                 ouverte: false,
                 requete: String::new(),
@@ -4403,6 +4414,7 @@ impl KiApp {
         if self.session.welcomed {
             self.aller_a_window(ctx);
             self.raccourcis_window(ctx);
+            self.nouveautes_window(ctx);
         }
         self.update_window(ctx);
         self.zone_dialogue_window(ctx);
@@ -4464,6 +4476,7 @@ impl KiApp {
         }
         storage.set_string(prefs::CLE_VERSION, prefs::VERSION.to_string());
         storage.set_string(prefs::CLE_APPLI, update::current().to_string());
+        storage.set_string(nouveautes::CLE, self.nouveautes.vues.clone());
         // Ces deux-là n'étaient jamais sauvés : le volume du son des streams
         // et « Ce salon / Partout » de la recherche repartaient de zéro.
         storage.set_string("regard_volume", format!("{}", self.regard.volume));
