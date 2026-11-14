@@ -1521,9 +1521,11 @@ impl Fil {
     }
 }
 
-/// Le texte d'une annonce : le résultat en tête, puis une ligne par membre
-/// du groupe, du meilleur score au moins bon, avec ses RR en classé. Si
-/// le groupe était des deux côtés, chaque ligne dit de quel côté.
+/// Le texte d'une annonce, mis en forme comme un message de la 0.2.0 : le
+/// résultat en titre, puis les membres du groupe — sur une ligne s'il est
+/// seul, en tableau dès qu'ils sont deux, du meilleur score au moins bon,
+/// avec leurs RR en classé —, et leurs médailles en dessous. Si le groupe
+/// était des deux côtés, le tableau dit l'issue de chacun.
 pub fn composer(a: &Annonce, pseudo: impl Fn(UserId) -> String) -> String {
     let mut lignes: Vec<&LigneAnnonce> = a.lignes.iter().collect();
     lignes.sort_by_key(|l| std::cmp::Reverse(l.resume.score));
@@ -1538,9 +1540,14 @@ pub fn composer(a: &Annonce, pseudo: impl Fn(UserId) -> String) -> String {
             None => format!("égalité {g}-{p}"),
         }
     };
+    let kda = |m: &MatchResume| format!("{} / {} / {}", m.kills, m.deaths, m.assists);
+    let rr_gagnes = |delta: i32| if delta >= 0 { format!("+{delta}") } else { delta.to_string() };
+    let rang = |r: &RangValorant| format!("{} · {} RR", ki_protocol::nom_de_rang(r.tier), r.rr);
     let meme_camp = lignes
         .iter()
         .all(|l| l.resume.gagne == premier.gagne && l.resume.manches == premier.manches);
+    let carte = echapper_marques(&premier.carte);
+    let mode = echapper_marques(&premier.mode);
     let mut texte = if meme_camp {
         let emoji = match premier.gagne {
             Some(true) => "🏆",
@@ -1551,36 +1558,59 @@ pub fn composer(a: &Annonce, pseudo: impl Fn(UserId) -> String) -> String {
         if let Some(c) = i.get_mut(0..1) {
             c.make_ascii_uppercase();
         }
-        format!("{emoji} {i} sur {} · {}", premier.carte, premier.mode)
+        format!("### {emoji} {i} · {carte} · {mode}")
     } else {
-        format!(
-            "⚔️ {} · {} — le groupe des deux côtés",
-            premier.carte, premier.mode
-        )
+        format!("### ⚔️ {carte} · {mode} — le groupe des deux côtés")
     };
-    for l in lignes {
-        let m = &l.resume;
+    if let ([seul], true) = (lignes.as_slice(), meme_camp) {
+        // Seul du groupe : une ligne suffit.
+        let m = &seul.resume;
         texte.push_str(&format!(
-            "\n{} — {} {}/{}/{}",
-            pseudo(l.user_id),
-            m.agent,
-            m.kills,
-            m.deaths,
-            m.assists
+            "\n**{}** · {} · **{}**",
+            echapper_marques(&pseudo(seul.user_id)),
+            echapper_marques(&m.agent),
+            kda(m)
         ));
+        if let Some((delta, r)) = &seul.rr {
+            texte.push_str(&format!(" · {} RR → {}", rr_gagnes(*delta), rang(r)));
+        }
+        if let Some(medailles) = medailles_en_texte(&seul.medailles) {
+            texte.push_str(&format!("\n🏅 {medailles}"));
+        }
+    } else {
+        let classe = lignes.iter().any(|l| l.rr.is_some());
+        let mut tete = String::from("\n| Joueur |");
+        let mut regle = String::from("\n|---|");
         if !meme_camp {
-            texte.push_str(&format!(" · {}", issue(m)));
+            tete.push_str(" Issue |");
+            regle.push_str("---|");
         }
-        if let Some((delta, rang)) = &l.rr {
-            let signe = if *delta >= 0 { "+" } else { "" };
-            texte.push_str(&format!(
-                " · {signe}{delta} RR ({}, {} RR)",
-                ki_protocol::nom_de_rang(rang.tier),
-                rang.rr
-            ));
+        tete.push_str(" Agent | K / D / A |");
+        regle.push_str("---|---:|");
+        if classe {
+            tete.push_str(" RR | Rang |");
+            regle.push_str("---:|---|");
         }
-        if let Some(medailles) = medailles_en_texte(&l.medailles) {
-            texte.push_str(&format!(" · {medailles}"));
+        texte.push_str(&tete);
+        texte.push_str(&regle);
+        for l in &lignes {
+            let m = &l.resume;
+            texte.push_str(&format!("\n| {} |", echapper_marques(&pseudo(l.user_id))));
+            if !meme_camp {
+                texte.push_str(&format!(" {} |", issue(m)));
+            }
+            texte.push_str(&format!(" {} | {} |", echapper_marques(&m.agent), kda(m)));
+            if classe {
+                match &l.rr {
+                    Some((delta, r)) => texte.push_str(&format!(" {} | {} |", rr_gagnes(*delta), rang(r))),
+                    None => texte.push_str(" — | — |"),
+                }
+            }
+        }
+        for l in &lignes {
+            if let Some(medailles) = medailles_en_texte(&l.medailles) {
+                texte.push_str(&format!("\n🏅 **{}** : {medailles}", echapper_marques(&pseudo(l.user_id))));
+            }
         }
     }
     // Carte, mode et agent viennent tels quels de l'API : le texte passe le
@@ -1588,7 +1618,7 @@ pub fn composer(a: &Annonce, pseudo: impl Fn(UserId) -> String) -> String {
     ki_protocol::safe_display(&texte, ki_protocol::MAX_CHAT_TEXT)
 }
 
-/// Les médailles d'une ligne d'annonce : « 🏅 MVP (412 / 500), top frag »,
+/// Les médailles d'une ligne d'annonce : « MVP (412 / 500), top frag »,
 /// puis le premier record d'acte (« record d'acte : 26 kills ») ; rien
 /// sans médaille. La Distinction se tait devant le MVP : c'est la même
 /// note.
@@ -1607,11 +1637,36 @@ fn medailles_en_texte(medailles: &[MedailleGagnee]) -> Option<String> {
     if noms.is_empty() {
         return None;
     }
-    let mut texte = format!("🏅 {}", noms.join(", "));
+    let mut texte = noms.join(", ");
     if let Some(r) = connues.iter().find(|g| g.record && !matches!(g.medaille, Medaille::Mvp | Medaille::Distinction)) {
         texte.push_str(&format!(" · record d'acte : {}", r.medaille.valeur(r.valeur)));
     }
     Some(texte)
+}
+
+/// Un nom venu d'ailleurs (un pseudo, un agent, une carte) écrit tel quel
+/// dans un message mis en forme : ses `*`, `` ` ``, `[`, `|`, `~~` et `__`
+/// sont rendus au texte, pour qu'un pseudo comme « *Kev* » ne tourne pas
+/// le reste de la ligne en italique, ni une barre ne coupe une case. Un `_`
+/// ou un `~` seul n'est pas une marque : il reste tel quel, sans barre
+/// oblique inverse qui se verrait.
+fn echapper_marques(nom: &str) -> String {
+    let lettres: Vec<char> = nom.chars().collect();
+    let mut sortie = String::with_capacity(nom.len() + 4);
+    for (i, &c) in lettres.iter().enumerate() {
+        let debut_de_suite = i == 0 || lettres[i - 1] != c;
+        let double = lettres.get(i + 1) == Some(&c);
+        let marque = match c {
+            '*' | '`' | '[' | '|' | '\\' => true,
+            '~' | '_' => double,
+            _ => false,
+        };
+        if marque && debut_de_suite {
+            sortie.push('\\');
+        }
+        sortie.push(c);
+    }
+    sortie
 }
 
 /// « Top frag » → « top frag », au milieu d'une phrase.
@@ -1681,42 +1736,88 @@ pub fn recap_de(fiches: &BTreeMap<UserId, FicheValorant>, depuis_ms: u64, jusqu_
     Some(Recap { depuis_ms, jusqu_a_ms, lignes, sans_match })
 }
 
-/// Le texte du récap : un titre daté, une ligne par membre qui a joué, et
-/// ceux qui n'ont pas joué en bas.
+/// Le texte du récap, mis en forme comme un message de la 0.2.0 : un titre
+/// daté, un tableau d'une ligne par membre qui a joué (du plus grand gain
+/// de RR au plus petit), un graphique des RR gagnés dès qu'ils sont deux,
+/// et ceux qui n'ont pas joué en bas. Trop long pour un message, le
+/// graphique s'en va d'abord, puis les dernières lignes.
 pub fn composer_recap(r: &Recap, pseudo: impl Fn(UserId) -> String) -> String {
-    let mut texte = format!(
-        "📅 La semaine du groupe, du {} au {}",
+    let titre = format!(
+        "### 📅 La semaine du groupe · du {} au {}",
         jour(r.depuis_ms),
         jour(r.jusqu_a_ms.saturating_sub(1))
     );
-    for (i, l) in r.lignes.iter().enumerate() {
-        let signe = if l.rr_gagnes >= 0 { "+" } else { "" };
-        let pluriel = if l.matchs > 1 { "s" } else { "" };
-        texte.push_str(&format!(
-            "\n{}. {} — {} {} RR · {signe}{} RR · {} match{pluriel} ({} V / {} D)",
+    let ligne = |i: usize, l: &LigneRecap| {
+        let rr = if l.rr_gagnes >= 0 { format!("+{}", l.rr_gagnes) } else { l.rr_gagnes.to_string() };
+        let meilleur = match &l.meilleur {
+            Some(m) => {
+                let ace = if m.manches_detail.as_ref().is_some_and(|d| d.aces > 0) { " · ace" } else { "" };
+                format!(
+                    "{} {} / {} / {} · {}{ace}",
+                    echapper_marques(&m.agent),
+                    m.kills,
+                    m.deaths,
+                    m.assists,
+                    echapper_marques(&m.carte)
+                )
+            }
+            None => "—".into(),
+        };
+        format!(
+            "\n| {} | {} | {} · {} RR | {rr} | {} | {} / {} | {meilleur} |",
             i + 1,
-            pseudo(l.user_id),
+            echapper_marques(&pseudo(l.user_id)),
             ki_protocol::nom_de_rang(l.rang.tier),
             l.rang.rr,
-            l.rr_gagnes,
             l.matchs,
             l.victoires,
             l.defaites
-        ));
-        if let Some(m) = &l.meilleur {
-            texte.push_str(&format!(
-                " · meilleur : {} {}/{}/{} sur {}",
-                m.agent, m.kills, m.deaths, m.assists, m.carte
-            ));
-            // Depuis que les manches se lisent, un ace se dit.
-            if m.manches_detail.as_ref().is_some_and(|d| d.aces > 0) {
-                texte.push_str(" (avec un ace)");
+        )
+    };
+    let sans_match = if r.sans_match.is_empty() {
+        String::new()
+    } else {
+        let noms: Vec<String> = r.sans_match.iter().map(|id| echapper_marques(&pseudo(*id))).collect();
+        format!("\n*Pas de match cette semaine : {}*", noms.join(", "))
+    };
+    let graphique = (r.lignes.len() >= 2).then(|| {
+        let x: Vec<String> = r.lignes.iter().take(ki_protocol::markup::POINTS_MAX).map(|l| pseudo(l.user_id)).collect();
+        let valeurs: Vec<i32> = r.lignes.iter().take(ki_protocol::markup::POINTS_MAX).map(|l| l.rr_gagnes).collect();
+        let json = serde_json::json!({
+            "type": "barres",
+            "titre": "RR gagnés cette semaine",
+            "unite": "RR",
+            "x": x,
+            "series": [{ "nom": "RR gagnés", "valeurs": valeurs }],
+        });
+        format!("\n```graphique\n{json}\n```")
+    });
+    let composer = |n: usize, avec_graphique: bool| {
+        let mut texte = titre.clone();
+        texte.push_str("\n| # | Joueur | Rang | RR gagnés | Matchs | V / D | Meilleur match |");
+        texte.push_str("\n|---:|---|---|---:|---:|---|---|");
+        for (i, l) in r.lignes.iter().take(n).enumerate() {
+            texte.push_str(&ligne(i, l));
+        }
+        if n < r.lignes.len() {
+            texte.push_str(&format!("\n*… et {} autres*", r.lignes.len() - n));
+        }
+        if avec_graphique {
+            if let Some(g) = &graphique {
+                texte.push_str(g);
             }
         }
+        texte.push_str(&sans_match);
+        texte
+    };
+    let mut texte = composer(r.lignes.len(), true);
+    if texte.chars().count() > ki_protocol::MAX_CHAT_TEXT {
+        texte = composer(r.lignes.len(), false);
     }
-    if !r.sans_match.is_empty() {
-        let noms: Vec<String> = r.sans_match.iter().map(|id| pseudo(*id)).collect();
-        texte.push_str(&format!("\nPas de match cette semaine : {}", noms.join(", ")));
+    let mut n = r.lignes.len();
+    while texte.chars().count() > ki_protocol::MAX_CHAT_TEXT && n > 1 {
+        n -= 1;
+        texte = composer(n, false);
     }
     texte
 }
@@ -3792,12 +3893,22 @@ mod tests {
         assert_eq!(r.lignes[1].meilleur.as_ref().map(|m| m.kills), Some(25));
         assert_eq!(r.sans_match, vec![3]);
         let texte = composer_recap(&r, |id| format!("m{id}"));
-        assert!(texte.starts_with("📅 La semaine du groupe, du "), "{texte}");
-        assert!(texte.contains("1. m2 — "), "{texte}");
-        assert!(texte.contains("+19 RR · 1 match (1 V / 0 D)"), "{texte}");
-        assert!(texte.contains("2. m1 — "), "{texte}");
-        assert!(texte.contains("+7 RR · 2 matchs (1 V / 1 D) · meilleur : Jett 25/10/3 sur Ascent"), "{texte}");
-        assert!(texte.ends_with("Pas de match cette semaine : m3"), "{texte}");
+        assert!(texte.starts_with("### 📅 La semaine du groupe · du "), "{texte}");
+        assert!(texte.contains("| 1 | m2 | "), "{texte}");
+        assert!(texte.contains(" | +19 | 1 | 1 / 0 | "), "{texte}");
+        assert!(texte.contains("| 2 | m1 | "), "{texte}");
+        assert!(texte.contains(" | +7 | 2 | 1 / 1 | Jett 25 / 10 / 3 · Ascent |"), "{texte}");
+        assert!(texte.ends_with("*Pas de match cette semaine : m3*"), "{texte}");
+        // Le tableau et le graphique se lisent comme tels.
+        let blocs = ki_protocol::markup::decouper(&texte, &[], None);
+        assert!(blocs.iter().any(|b| matches!(b, ki_protocol::markup::Bloc::Tableau(t) if t.lignes.len() == 2)), "{texte}");
+        let graphique = blocs.iter().find_map(|b| match b {
+            ki_protocol::markup::Bloc::Code { langue: Some("graphique"), code } => ki_protocol::markup::graphique(code),
+            _ => None,
+        });
+        let g = graphique.expect("un graphique bien formé");
+        assert_eq!(g.x, ["m2", "m1"]);
+        assert_eq!(g.series[0].valeurs, [19.0, 7.0]);
         // Personne n'a joué : rien à dire.
         assert!(recap_de(&fiches, maintenant - 20 * jour, maintenant - 15 * jour).is_none());
     }
@@ -4733,12 +4844,14 @@ mod tests {
         let a = Annonce { match_id: "m1".into(), lignes: vec![l] };
         let texte = composer(&a, |_| "Jerem".into());
         assert!(
-            texte.ends_with("Jerem — Jett 24/12/6 · +18 RR (Or 3, 57 RR) · 🏅 MVP (412 / 500), premiers sangs, éliminations · record d'acte : 24 kills"),
+            texte.ends_with(
+                "**Jerem** · Jett · **24 / 12 / 6** · +18 RR → Or 3 · 57 RR\n🏅 MVP (412 / 500), premiers sangs, éliminations · record d'acte : 24 kills"
+            ),
             "{texte}"
         );
         assert_eq!(medailles_en_texte(&[]), None);
         assert_eq!(medailles_en_texte(&[g(Medaille::Inconnue, 1.0, true)]), None);
-        assert_eq!(medailles_en_texte(&[g(Medaille::Distinction, 430.0, false)]).as_deref(), Some("🏅 Distinction (430 / 500)"));
+        assert_eq!(medailles_en_texte(&[g(Medaille::Distinction, 430.0, false)]).as_deref(), Some("Distinction (430 / 500)"));
     }
 
     /// Les médailles se rangent dans la fiche d'un membre lié, nettoyées et
@@ -5005,8 +5118,15 @@ mod tests {
         });
         assert_eq!(
             texte,
-            "🏆 Victoire 13-9 sur Ascent · Compétitif\nJerem — Jett 24/12/6 · +18 RR (Or 3, 57 RR)\nRedik — Sage 12/14/9 · +16 RR (Platine 1, 12 RR)"
+            "### 🏆 Victoire 13-9 · Ascent · Compétitif\n\
+             | Joueur | Agent | K / D / A | RR | Rang |\n\
+             |---|---|---:|---:|---|\n\
+             | Jerem | Jett | 24 / 12 / 6 | +18 | Or 3 · 57 RR |\n\
+             | Redik | Sage | 12 / 14 / 9 | +16 | Platine 1 · 12 RR |"
         );
+        // Le tableau se lit comme un tableau, deux lignes.
+        let blocs = ki_protocol::markup::decouper(&texte, &[], None);
+        assert!(matches!(&blocs[1], ki_protocol::markup::Bloc::Tableau(t) if t.lignes.len() == 2), "{blocs:?}");
         // Des deux côtés : chaque ligne dit son issue.
         let b = Annonce {
             match_id: "m1".into(),
@@ -5016,9 +5136,32 @@ mod tests {
             ],
         };
         let texte = composer(&b, |id| format!("j{id}"));
-        assert!(texte.starts_with("⚔️ Ascent · Compétitif — le groupe des deux côtés"));
-        assert!(texte.contains("j1 — Jett 24/12/6 · victoire 13-9"));
-        assert!(texte.contains("j2 — Sage 12/14/9 · défaite 9-13"));
+        assert!(texte.starts_with("### ⚔️ Ascent · Compétitif — le groupe des deux côtés"), "{texte}");
+        assert!(texte.contains("| Joueur | Issue | Agent | K / D / A |\n"), "{texte}");
+        assert!(texte.contains("| j1 | victoire 13-9 | Jett | 24 / 12 / 6 |"), "{texte}");
+        assert!(texte.contains("| j2 | défaite 9-13 | Sage | 12 / 14 / 9 |"), "{texte}");
+    }
+
+    /// Un pseudo ou un agent qui contient des marques ne casse ni la ligne
+    /// ni le tableau ; un `_` seul reste tel quel.
+    #[test]
+    fn les_noms_ne_cassent_pas_la_mise_en_forme() {
+        assert_eq!(echapper_marques("*Kev*"), "\\*Kev\\*");
+        assert_eq!(echapper_marques("Redik_"), "Redik_");
+        assert_eq!(echapper_marques("a__b|c"), "a\\__b\\|c");
+        assert_eq!(echapper_marques("x~y~~z"), "x~y\\~~z");
+        let a = Annonce {
+            match_id: "m1".into(),
+            lignes: vec![
+                ligne(1, "Jett", (24, 12, 6), 6000, Some(true), None),
+                ligne(2, "Sage", (12, 14, 9), 3000, Some(true), None),
+            ],
+        };
+        let texte = composer(&a, |id| if id == 1 { "a|b".into() } else { "*c*".into() });
+        let blocs = ki_protocol::markup::decouper(&texte, &[], None);
+        let ki_protocol::markup::Bloc::Tableau(t) = &blocs[1] else { panic!("{texte}") };
+        assert_eq!(t.entetes.len(), 3, "{texte}");
+        assert!(t.lignes.iter().all(|l| l.len() == 3), "{texte}");
     }
 
     /// Un match connu ne s'annonce pas deux fois ; un mode d'arcade ou un
