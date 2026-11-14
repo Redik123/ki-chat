@@ -15,7 +15,7 @@ use crate::{
     icons, images, medias, porte_ui, prendre_echap, safe_name, theme, ui, visionneuse, KiApp,
     COMPTES_TUS_MAX, PIED_MARGE,
 };
-use crate::formats::{day_key, day_label, format_time, shorten};
+use crate::formats::{date_complete, day_key, day_label, format_time, shorten};
 use crate::icons::Icon;
 use crate::membres::{empreinte_compte, est_bot, pastille_bot};
 use crate::theme::{color_for, ACCENT, TEXT, TEXT_DIM, TEXT_FAINT};
@@ -65,19 +65,32 @@ pub(crate) fn reaction_locale(reactions: &mut Vec<Reaction>, emoji: &str, by: Us
     }
 }
 
-/// Le menu d'un message, ouvert d'un clic droit.
+/// Le menu d'un message, ouvert d'un clic droit ou depuis la barre qui
+/// apparaît sous la souris.
 #[derive(Clone)]
 pub(crate) struct MenuMessage {
     pub(crate) message: MsgRef,
     pub(crate) pos: egui::Pos2,
     /// « Supprimer » demande un second clic : le premier arme, le second fait.
     pub(crate) confirmer: bool,
+    /// Ouvert par « Réagir » : les emojis, et rien d'autre.
+    pub(crate) reactions_seules: bool,
+    /// Ouvert d'un clic gauche, à l'image même : ce clic-là n'est pas un
+    /// clic ailleurs, il ne le referme pas.
+    pub(crate) neuf: bool,
 }
 
 pub(crate) enum MessageAction {
     Rien,
-    /// Clic droit : ouvrir le menu à cette position.
+    /// Clic droit, ou « le reste » de la barre : ouvrir le menu à cette
+    /// position.
     Menu(egui::Pos2),
+    /// « Réagir » de la barre : les emojis seuls, à cette position.
+    Reactions(egui::Pos2),
+    /// « Répondre » de la barre.
+    Repondre,
+    /// « Modifier » de la barre, sur un message à soi.
+    Modifier,
     /// Clic sur une pastille : poser (`true`) ou retirer sa réaction.
     Reagir(String, bool),
     /// Clic sur le rappel d'une réponse : aller au message d'origine.
@@ -208,6 +221,8 @@ pub(crate) fn message_block(
     const GUTTER: f32 = 36.0;
     let bg_slot = ui.painter().add(egui::Shape::Noop);
     let mut action = MessageAction::Rien;
+    // La marge d'un message groupé : son heure s'y écrit sous la souris.
+    let mut marge_vide = None;
 
     let inner = ui.vertical(|ui| {
         ui.add_space(if with_header { 7.0 } else { 1.0 });
@@ -217,7 +232,7 @@ pub(crate) fn message_block(
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(GUTTER), Sense::hover());
                 ui::paint_avatar(ui.painter(), rect, &msg.username, false, photo, theme::BG_BASE);
             } else {
-                ui.allocate_exact_size(Vec2::new(GUTTER, 1.0), Sense::hover());
+                marge_vide = Some(ui.allocate_exact_size(Vec2::new(GUTTER, 1.0), Sense::hover()).0);
             }
             ui.add_space(espace::L);
             ui.vertical(|ui| {
@@ -234,9 +249,7 @@ pub(crate) fn message_block(
                         } else if ki_protocol::est_invite(msg.user_id) {
                             porte_ui::pastille_invite(ui);
                         }
-                        ui.label(
-                            Texte::Aide.riche(ui, format_time(msg.ts)),
-                        );
+                        ui.label(Texte::Aide.riche(ui, format_time(msg.ts))).on_hover_text(date_complete(msg.ts));
                     });
                     ui.add_space(1.0);
                 }
@@ -318,6 +331,20 @@ pub(crate) fn message_block(
             bg_slot,
             egui::epaint::RectShape::filled(row, egui::CornerRadius::same(rayon::L), theme::BG_GHOST),
         );
+        // Un message groupé n'affiche pas son heure : sous la souris, elle
+        // s'écrit dans sa marge, à la hauteur de sa première ligne.
+        if let Some(marge) = marge_vide {
+            ui.painter().text(
+                egui::pos2(marge.center().x, row.top() + HAUTEUR_DE_LIGNE / 2.0),
+                egui::Align2::CENTER_CENTER,
+                format_time(msg.ts),
+                egui::FontId::proportional(texte::MINUSCULE),
+                TEXT_FAINT,
+            );
+        }
+        if let Some(geste) = barre_d_actions(ui, row, moi_id == Some(msg.user_id)) {
+            action = geste;
+        }
         // Clic droit n'importe où sur le message : son menu. Détecté à la
         // main plutôt que par un widget englobant, qui volerait les clics
         // des liens et des pastilles qu'il recouvre.
@@ -328,6 +355,48 @@ pub(crate) fn message_block(
         }
     }
     action
+}
+
+/// La hauteur de la première ligne d'un message groupé, marge du haut
+/// comprise : là où s'alignent son heure et sa barre d'actions.
+const HAUTEUR_DE_LIGNE: f32 = 26.0;
+
+/// Les gestes d'un message, sous la souris : réagir, répondre, modifier le
+/// sien, et le reste — le menu du clic droit. Posée dans le coin du message,
+/// par-dessus : elle ne déplace rien.
+fn barre_d_actions(ui: &mut egui::Ui, row: egui::Rect, le_mien: bool) -> Option<MessageAction> {
+    const COTE: f32 = 24.0;
+    let boutons = if le_mien { 4.0 } else { 3.0 };
+    let taille = Vec2::new(boutons * COTE + 2.0 * espace::XXS, COTE + 2.0 * espace::XXS);
+    let cadre = egui::Rect::from_min_size(egui::pos2(row.right() - espace::M - taille.x, row.top() + 1.0), taille);
+    ui.painter().rect(
+        cadre,
+        egui::CornerRadius::same(rayon::M),
+        theme::BG_RAISED,
+        egui::Stroke::new(1.0_f32, theme::BORDER),
+        egui::StrokeKind::Inside,
+    );
+    let mut barre = ui.new_child(
+        egui::UiBuilder::new().max_rect(cadre.shrink(espace::XXS)).layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    barre.spacing_mut().item_spacing.x = 0.0;
+    let mut bouton =
+        |icone: Icon, bulle: &str| ui::Bouton::icone_seule(icone).cote(COTE).bulle(bulle).show(&mut barre).clicked();
+    // Ce qui s'ouvre s'ouvre sous la barre.
+    let dessous = cadre.left_bottom() + egui::vec2(0.0, espace::XXS);
+    if bouton(Icon::Sourire, "Réagir") {
+        return Some(MessageAction::Reactions(dessous));
+    }
+    if bouton(Icon::Repondre, "Répondre") {
+        return Some(MessageAction::Repondre);
+    }
+    if le_mien && bouton(Icon::Pencil, "Modifier") {
+        return Some(MessageAction::Modifier);
+    }
+    if bouton(Icon::Points, "Copier, supprimer…") {
+        return Some(MessageAction::Menu(dessous));
+    }
+    None
 }
 
 /// Corps d'un message : texte simple, ou texte + liens cliquables.
@@ -1206,7 +1275,20 @@ impl KiApp {
         if let Some((message, action)) = demande {
             match action {
                 MessageAction::Menu(pos) => {
-                    self.menu_message = Some(MenuMessage { message, pos, confirmer: false });
+                    self.menu_message = Some(MenuMessage { message, pos, confirmer: false, reactions_seules: false, neuf: true });
+                }
+                MessageAction::Reactions(pos) => {
+                    self.menu_message = Some(MenuMessage { message, pos, confirmer: false, reactions_seules: true, neuf: true });
+                }
+                MessageAction::Repondre => {
+                    if let Some(msg) = self.message_du_fil(message) {
+                        self.repondre_a(&msg);
+                    }
+                }
+                MessageAction::Modifier => {
+                    if let Some(msg) = self.message_du_fil(message) {
+                        self.commencer_edition(&msg);
+                    }
                 }
                 MessageAction::Reagir(emoji, on) => {
                     self.send(ClientMsg::React { message, emoji, on });
@@ -1261,17 +1343,33 @@ impl KiApp {
         }
     }
 
-    /// Le menu d'un message, ouvert d'un clic droit : réagir, répondre, et
-    /// supprimer — le sien, ou celui d'un autre avec la permission. Il se
-    /// ferme sur Échap, sur un clic ailleurs, ou une fois la chose faite.
+    /// Ce message, s'il est encore dans le fil.
+    fn message_du_fil(&self, message: MsgRef) -> Option<ChatRecord> {
+        self.session.messages.iter().find(|m| m.user_id == message.user_id && m.ts == message.ts).cloned()
+    }
+
+    /// Je réponds à ce message : son rappel se pose au-dessus de la saisie,
+    /// qui prend le clavier.
+    fn repondre_a(&mut self, msg: &ChatRecord) {
+        self.reponse_a = Some(ReplyRef {
+            user_id: msg.user_id,
+            ts: msg.ts,
+            username: msg.username.clone(),
+            excerpt: ki_protocol::excerpt_of(&msg.text),
+        });
+        self.focus_input = true;
+    }
+
+    /// Le menu d'un message, ouvert d'un clic droit ou depuis sa barre :
+    /// réagir, répondre, et supprimer — le sien, ou celui d'un autre avec la
+    /// permission. Il se ferme sur Échap, sur un clic ailleurs, ou une fois
+    /// la chose faite.
     pub(crate) fn menu_message_ui(&mut self, ctx: &egui::Context) {
         let Some(menu) = self.menu_message.clone() else { return };
-        let Some(msg) = self.session
-            .messages
-            .iter()
-            .find(|m| m.user_id == menu.message.user_id && m.ts == menu.message.ts)
-            .cloned()
-        else {
+        if let Some(m) = self.menu_message.as_mut() {
+            m.neuf = false;
+        }
+        let Some(msg) = self.message_du_fil(menu.message) else {
             self.menu_message = None;
             return;
         };
@@ -1284,12 +1382,14 @@ impl KiApp {
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_width(232.0);
-                    ui.label(Texte::Corps.gras(ui, &msg.username));
-                    ki_ui::emoji::label_tronque(
-                        ui,
-                        Texte::Aide.riche(ui, ki_protocol::excerpt_of(&msg.text)),
-                    );
-                    ui.add_space(espace::XS);
+                    if !menu.reactions_seules {
+                        ui.label(Texte::Corps.gras(ui, &msg.username));
+                        ki_ui::emoji::label_tronque(
+                            ui,
+                            Texte::Aide.riche(ui, ki_protocol::excerpt_of(&msg.text)),
+                        );
+                        ui.add_space(espace::XS);
+                    }
                     // Réagir : les emojis du protocole, d'un clic. Celui
                     // qu'on a déjà posé se retire.
                     ui.horizontal_wrapped(|ui| {
@@ -1316,38 +1416,37 @@ impl KiApp {
                             }
                         }
                     });
+                    if menu.reactions_seules {
+                        return;
+                    }
                     ui.add_space(espace::XS);
-                    if ui.button("⧉ Copier le texte").clicked() {
+                    // Des boutons de toute la largeur du menu, leur icône
+                    // dessinée : « ⧉ » et « ✎ » n'existent pas dans la police.
+                    let largeur = ui.available_width();
+                    if ui::Bouton::new("Copier le texte").icone(Icon::Copy).largeur(largeur).show(ui).clicked() {
                         ctx.copy_text(msg.text.clone());
                         fermer = true;
                     }
-                    if ui.button("↩ Répondre").clicked() {
-                        self.reponse_a = Some(ReplyRef {
-                            user_id: msg.user_id,
-                            ts: msg.ts,
-                            username: msg.username.clone(),
-                            excerpt: ki_protocol::excerpt_of(&msg.text),
-                        });
-                        self.focus_input = true;
+                    if ui::Bouton::new("Répondre").icone(Icon::Repondre).largeur(largeur).show(ui).clicked() {
+                        self.repondre_a(&msg);
                         fermer = true;
                     }
                     // Les siens seulement : le serveur refuse le reste, et
                     // un bouton qui échoue n'apprend rien.
-                    if Some(msg.user_id) == self.session.my_id && ui.button("✎ Modifier").clicked() {
+                    if Some(msg.user_id) == self.session.my_id
+                        && ui::Bouton::new("Modifier").icone(Icon::Pencil).largeur(largeur).show(ui).clicked()
+                    {
                         self.commencer_edition(&msg);
                         fermer = true;
                     }
                     if peut_supprimer {
-                        let rouge = theme::DANGER;
+                        let supprimer = |libelle| ui::Bouton::new(libelle).icone(Icon::Trash).teinte(Ton::Danger).largeur(largeur);
                         if menu.confirmer {
-                            if ui
-                                .button(RichText::new("Confirmer la suppression").color(rouge))
-                                .clicked()
-                            {
+                            if supprimer("Confirmer la suppression").show(ui).clicked() {
                                 self.send(ClientMsg::DeleteMessage { message: menu.message });
                                 fermer = true;
                             }
-                        } else if ui.button(RichText::new("Supprimer…").color(rouge)).clicked() {
+                        } else if supprimer("Supprimer…").show(ui).clicked() {
                             if let Some(m) = self.menu_message.as_mut() {
                                 m.confirmer = true;
                             }
@@ -1357,7 +1456,8 @@ impl KiApp {
             });
         // Le clic droit qui vient d'ouvrir le menu n'est pas un clic
         // ailleurs : seul un clic gauche hors du menu le ferme.
-        let ailleurs = ctx.input(|i| i.pointer.primary_clicked())
+        let ailleurs = !menu.neuf
+            && ctx.input(|i| i.pointer.primary_clicked())
             && !zone.response.contains_pointer();
         // Échap est **pris** : sans ça, la même touche fermait le menu et
         // annulait la modification en cours derrière lui.

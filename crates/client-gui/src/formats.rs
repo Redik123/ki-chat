@@ -33,6 +33,26 @@ pub(crate) fn format_time(ts_millis: u64) -> String {
         .unwrap_or_default()
 }
 
+/// La date et l'heure en toutes lettres : « samedi 14 novembre 2026 à
+/// 13:58 ». Ce qu'on lit en survolant l'heure d'un message.
+pub(crate) fn date_complete(ts_millis: u64) -> String {
+    chrono::Local.timestamp_millis_opt(ts_millis as i64).single().map(|t| en_toutes_lettres(t.naive_local())).unwrap_or_default()
+}
+
+/// Sans dépendre de la locale du système : les noms sont les nôtres.
+fn en_toutes_lettres(t: chrono::NaiveDateTime) -> String {
+    use chrono::{Datelike, Timelike};
+    const JOURS: [&str; 7] = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+    const MOIS: [&str; 12] = [
+        "janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre",
+        "décembre",
+    ];
+    let jour = JOURS[t.weekday().num_days_from_monday() as usize];
+    let quantieme = if t.day() == 1 { "1er".to_string() } else { t.day().to_string() };
+    let mois = MOIS[t.month0() as usize];
+    format!("{jour} {quantieme} {mois} {} à {:02}:{:02}", t.year(), t.hour(), t.minute())
+}
+
 /// Heure avec les secondes — le journal audio se joue à la seconde près.
 pub(crate) fn format_time_secs(ts_millis: u64) -> String {
     chrono::Local
@@ -123,6 +143,14 @@ pub(crate) fn megabytes(bytes: u64) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn une_date_en_toutes_lettres() {
+        let le = |a, m, j, h, min| chrono::NaiveDate::from_ymd_opt(a, m, j).unwrap().and_hms_opt(h, min, 0).unwrap();
+        assert_eq!(en_toutes_lettres(le(2026, 11, 14, 13, 58)), "samedi 14 novembre 2026 à 13:58");
+        assert_eq!(en_toutes_lettres(le(2027, 1, 1, 0, 5)), "vendredi 1er janvier 2027 à 00:05");
+        assert_eq!(en_toutes_lettres(le(2026, 8, 31, 9, 0)), "lundi 31 août 2026 à 09:00");
+    }
 
     #[test]
     fn une_duree_se_dit_en_jours_heures_ou_minutes() {

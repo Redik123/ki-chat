@@ -63,19 +63,23 @@ pub enum Icon {
     Sourire,
     /// Deux cartes en éventail : la table de cartes du salon.
     Cartes,
+    /// Une flèche qui revient sur ses pas : répondre.
+    Repondre,
+    /// Trois points : le reste des gestes.
+    Points,
 }
 
 impl Icon {
     /// Toutes, dans l'ordre de l'énumération : le choix d'une icône pour une
     /// touche du Loupedeck.
-    pub const TOUTES: [Icon; 42] = [
+    pub const TOUTES: [Icon; 44] = [
         Icon::Star, Icon::Mic, Icon::MicOff, Icon::Headphones, Icon::Gear, Icon::Sliders, Icon::Crown,
         Icon::Paperclip, Icon::Copy, Icon::Plus, Icon::Refresh, Icon::Play, Icon::Target, Icon::Logout,
         Icon::Hash, Icon::User, Icon::Close, Icon::ArrowUp, Icon::ArrowDown, Icon::Ban, Icon::Key,
         Icon::Volume, Icon::Send, Icon::Check, Icon::Warning, Icon::Info, Icon::Chat, Icon::Pencil,
         Icon::Trash, Icon::Server, Icon::Loupe, Icon::HeadphonesOff, Icon::Screen, Icon::Pause,
         Icon::Download, Icon::ChevronLeft, Icon::ChevronRight, Icon::Repeat, Icon::Film, Icon::Telephone,
-        Icon::Sourire, Icon::Cartes,
+        Icon::Sourire, Icon::Cartes, Icon::Repondre, Icon::Points,
     ];
 }
 
@@ -236,6 +240,15 @@ impl Pen<'_> {
                 self.disc((8.9, 9.6), 1.3);
                 self.disc((15.1, 9.6), 1.3);
                 self.arc((12.0, 12.2), 5.2, 25.0, 155.0);
+            }
+            Icon::Repondre => {
+                self.path(&[(19.5, 18.5), (19.5, 14.0), (16.0, 10.5), (6.0, 10.5)]);
+                self.head((6.0, 10.5), (-1.0, 0.0), 4.5, 3.6);
+            }
+            Icon::Points => {
+                self.disc((6.0, 12.0), 1.7);
+                self.disc((12.0, 12.0), 1.7);
+                self.disc((18.0, 12.0), 1.7);
             }
             Icon::Cartes => {
                 // Celle de devant entière ; celle de derrière, inclinée, ne

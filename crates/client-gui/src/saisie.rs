@@ -600,7 +600,7 @@ impl KiApp {
             self.annuler_edition();
             return;
         }
-        if ui::rappel(ui, "✎ Tu modifies ton message — Entrée pour enregistrer", "Annuler (Échap)") {
+        if ui::rappel(ui, "Tu modifies ton message — Entrée pour enregistrer", "Annuler (Échap)") {
             self.annuler_edition();
         }
         ui.add_space(espace::XS);
