@@ -377,23 +377,58 @@ impl History {
         }
     }
 
-    /// Le message d'origine d'une réponse, s'il est encore en mémoire : de
-    /// quoi rappeler sous la réponse qui a dit quoi, sans croire le client.
-    pub fn resolve_reply(&self, channel: ChannelId, message: MsgRef) -> Option<(String, String)> {
-        let logs = self.logs.lock().unwrap();
-        let recent = logs.get(&channel)?;
-        let rec = recent
+    /// Le message d'origine d'une réponse : de quoi rappeler sous la réponse
+    /// qui a dit quoi, sans croire le client.
+    ///
+    /// Le cache d'abord. Un message plus ancien que ce que la mémoire garde
+    /// se relit dans le journal, à la position que l'index donne : sans ça,
+    /// répondre à un message remonté de loin perdait sa citation sans un
+    /// mot. C'est une ligne lue, pour une réponse à un vieux message
+    /// seulement.
+    pub fn resolve_reply(&self, data_dir: &str, channel: ChannelId, message: MsgRef) -> Option<(String, String)> {
+        let en_memoire = self
+            .logs
+            .lock()
+            .unwrap()
+            .get(&channel)?
             .iter()
             .rev()
-            .find(|r| r.user_id == message.user_id && r.ts == message.ts)?;
+            .find(|r| r.user_id == message.user_id && r.ts == message.ts)
+            .map(|r| (r.username.clone(), r.text.clone()));
+        let (auteur, texte) = match en_memoire {
+            Some(trouve) => trouve,
+            None => self.lire_au_journal(data_dir, channel, message).map(|r| (r.username, r.text))?,
+        };
         let etats = self.etats.lock().unwrap();
         let etat = etats.get(&channel).and_then(|e| e.get(&message));
         if etat.is_some_and(|e| e.supprime) {
             return None;
         }
         // Le texte modifié, s'il l'a été : on cite ce qui se lit.
-        let texte = etat.and_then(|e| e.texte.as_deref()).unwrap_or(&rec.text);
-        Some((rec.username.clone(), ki_protocol::excerpt_of(texte)))
+        let texte = etat.and_then(|e| e.texte.as_deref()).unwrap_or(&texte);
+        Some((auteur, ki_protocol::excerpt_of(texte)))
+    }
+
+    /// Ce message tel que le journal l'a gardé, retrouvé par l'index — son
+    /// texte d'origine, sans ce qui lui est arrivé depuis.
+    fn lire_au_journal(&self, data_dir: &str, channel: ChannelId, message: MsgRef) -> Option<ChatRecord> {
+        // Les positions d'abord, verrou rendu : la lecture se fait sans lui.
+        // L'horodatage est unique dans un salon, mais une horloge qui a
+        // reculé a pu en laisser deux égaux : on les regarde tous.
+        let positions: Vec<u64> = {
+            let index = self.index.lock().unwrap();
+            let entries = index.get(&channel)?;
+            let debut = entries.partition_point(|e| e.ts < message.ts);
+            entries[debut..].iter().take_while(|e| e.ts == message.ts).map(|e| e.offset).collect()
+        };
+        if positions.is_empty() {
+            return None;
+        }
+        let mut file = File::open(PathBuf::from(data_dir).join(format!("channel-{channel}.jsonl"))).ok()?;
+        positions
+            .into_iter()
+            .filter_map(|position| read_record_at(&mut file, position))
+            .find(|r| r.user_id == message.user_id && r.ts == message.ts)
     }
 
     /// Ce message existe-t-il dans le salon ? Le cache d'abord, l'index
@@ -1393,7 +1428,7 @@ mod tests {
             assert_eq!(page.len(), 1);
             assert_eq!(page[0].text, "m10 encore");
             assert!(page[0].edited);
-            assert_eq!(history.resolve_reply(1, cle(10)).unwrap().1, "m10 encore");
+            assert_eq!(history.resolve_reply(&dir, 1, cle(10)).unwrap().1, "m10 encore");
         }
         let history = History::open(&dir, &[text_channel(1)]).unwrap();
         let page = history.recent(1, 10);
@@ -1662,6 +1697,38 @@ mod tests {
     /// Le fichier est écrit à la main pour dépasser `MEM_CAP` sans attendre
     /// que le fil d'écriture ait fini : c'est `scan` qui construit l'index à
     /// l'ouverture, et c'est lui qu'on veut éprouver.
+    /// Répondre à un message plus ancien que ce que la mémoire garde : la
+    /// citation se relit dans le journal — telle qu'on la lit aujourd'hui,
+    /// modifiée ou supprimée comprises.
+    #[test]
+    fn une_reponse_a_un_vieux_message_garde_sa_citation() {
+        let dir = scratch("citation-ancienne");
+        let cle = |ts| MsgRef { user_id: 1, ts };
+        let history = History::open(&dir, &[text_channel(1)]).unwrap();
+        let total = (MEM_CAP + 50) as u64;
+        for n in 1..=total {
+            history.append(1, &stamped(n));
+        }
+        history.attendre_ecritures(std::time::Duration::from_secs(10));
+        assert_eq!(history.recent(1, MEM_CAP + 100).first().map(|r| r.ts), Some(51), "la mémoire a oublié les 50 premiers");
+
+        // En mémoire comme avant ; et hors de la mémoire, par le journal.
+        assert_eq!(history.resolve_reply(&dir, 1, cle(total)), Some(("kevin".into(), format!("m{total}"))));
+        assert_eq!(history.resolve_reply(&dir, 1, cle(7)), Some(("kevin".into(), "m7".into())));
+
+        // Le bon auteur, un message qui existe.
+        assert_eq!(history.resolve_reply(&dir, 1, MsgRef { user_id: 2, ts: 7 }), None);
+        assert_eq!(history.resolve_reply(&dir, 1, cle(total + 9)), None);
+        assert_eq!(history.resolve_reply(&dir, 9, cle(7)), None, "un salon qui n'existe pas");
+
+        // Ce qui lui est arrivé depuis compte : modifié, on cite ce qui se
+        // lit ; supprimé, on ne cite plus.
+        assert!(history.edit(1, cle(7), "m7 corrigé".into()));
+        assert_eq!(history.resolve_reply(&dir, 1, cle(7)).unwrap().1, "m7 corrigé");
+        assert!(history.delete(1, cle(8)));
+        assert_eq!(history.resolve_reply(&dir, 1, cle(8)), None);
+    }
+
     #[test]
     fn la_pagination_va_chercher_au_dela_du_cache_memoire() {
         let dir = scratch("index-disque");

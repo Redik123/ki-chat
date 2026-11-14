@@ -1542,7 +1542,7 @@ fn handle_msg(
             let reply_to = reply_to.and_then(|m| {
                 state
                     .history
-                    .resolve_reply(channel, m)
+                    .resolve_reply(&state.data_dir, channel, m)
                     .map(|(username, excerpt)| ki_protocol::ReplyRef {
                         user_id: m.user_id,
                         ts: m.ts,
@@ -1649,7 +1649,7 @@ fn handle_msg(
             }
             // Ce qu'on efface, avant de l'effacer : le journal d'audit dit
             // qui a retiré quoi, pas seulement qu'un message a disparu.
-            let origine = state.history.resolve_reply(channel, message);
+            let origine = state.history.resolve_reply(&state.data_dir, channel, message);
             if !state.history.delete(channel, message) {
                 let _ = tx.send(ServerMsg::Error {
                     message: "ce message n'existe plus".into(),
