@@ -61,9 +61,13 @@ const NOUVEAUTES: &[(&str, &[Ligne])] = &[
                  date en entier, et un bouton te ramène en bas quand tu as remonté le fil.",
             ),
             ligne(
-                "Le code et les fichiers",
-                "Un bloc de code dit son langage et se copie d'un clic. Une archive ou un document partagé a sa carte, \
-                 et s'enregistre d'un clic.",
+                "Lire un fichier sans quitter ki-chat",
+                "Un PDF, un texte ou un journal partagé s'ouvre d'un clic sur « Ouvrir », et une archive ZIP montre \
+                 ce qu'elle contient — programmes signalés — sans être téléchargée. Rien ne s'ouvre tout seul.",
+            ),
+            ligne(
+                "Le code",
+                "Un bloc de code dit son langage et se copie d'un clic.",
             ),
         ],
     ),

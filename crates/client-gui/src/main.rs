@@ -90,10 +90,14 @@ mod lanceur;
 mod membres;
 mod musique;
 mod reception;
+mod lecteur;
 mod nouveautes;
+#[cfg(windows)]
+mod pdf;
 mod raccourcis_ui;
 mod recherche_ui;
 mod registre;
+mod zip_liste;
 mod reglages_ui;
 mod saisie;
 mod salons;
@@ -754,6 +758,8 @@ struct KiApp {
     /// « Quoi de neuf » : ouverte d'elle-même au premier lancement d'une
     /// nouvelle version, et ce qui en a été vu.
     nouveautes: nouveautes::Nouveautes,
+    /// Le lecteur de fichiers partagés : un texte, une archive, un PDF.
+    lecteur: lecteur::Lecteur,
     /// Le salon privé de Claude, et l'onglet du propriétaire.
     claude: claude_ui::Claude,
     /// Ce que le registre dit du démarrage avec Windows, relu à l'ouverture
@@ -1113,6 +1119,7 @@ impl KiApp {
             raccourcis: raccourcis_ui::Raccourcis::default(),
             // Des réglages au format posé par la migration : ki-chat a déjà
             // servi ici, ce n'est pas une première installation.
+            lecteur: lecteur::Lecteur::default(),
             nouveautes: nouveautes::Nouveautes::au_demarrage(
                 update::current(),
                 get(nouveautes::CLE, ""),
@@ -3531,6 +3538,7 @@ impl KiApp {
         self.loupedeck_window(ctx, voice);
         self.partage_clip_window(ctx);
         self.visionneuse_window(ctx);
+        self.lecteur_window(ctx);
         self.atelier_window(ctx);
         self.overlay_en_jeu(ctx, voice);
 

@@ -575,6 +575,7 @@ impl KiApp {
             .collect();
         let ouvertes: Vec<&str> = [
             (self.show_settings, "réglages"),
+            (self.lecteur.est_ouvert(), "lecteur"),
             (self.admin.ouverte, "administration"),
             (self.show_account, "mon compte"),
             (self.recherche.ouverte, "recherche"),

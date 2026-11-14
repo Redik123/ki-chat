@@ -96,6 +96,8 @@ pub(crate) enum MessageAction {
     Modifier,
     /// « Enregistrer » sur la carte d'un fichier partagé : son adresse.
     Enregistrer(String),
+    /// « Ouvrir » sur la carte : le lire sans quitter ki-chat.
+    Lire(String),
     /// Clic sur une pastille : poser (`true`) ou retirer sa réaction.
     Reagir(String, bool),
     /// Clic sur le rappel d'une réponse : aller au message d'origine.
@@ -292,8 +294,10 @@ pub(crate) fn message_block(
                     } else if let Some(nom) = medias::fichier_partage(chunk).filter(|_| previews.is_ours(chunk)) {
                         // Ni image ni vidéo : une carte, pour ne pas laisser
                         // une archive ou un document à l'état d'adresse.
-                        if carte_de_fichier(ui, &nom) {
-                            action = MessageAction::Enregistrer(chunk.to_string());
+                        match carte_de_fichier(ui, &nom) {
+                            Some(GesteFichier::Enregistrer) => action = MessageAction::Enregistrer(chunk.to_string()),
+                            Some(GesteFichier::Ouvrir) => action = MessageAction::Lire(chunk.to_string()),
+                            None => {}
                         }
                     }
                 }
@@ -438,9 +442,16 @@ fn barre_d_actions(ui: &mut egui::Ui, row: egui::Rect, le_mien: bool) -> Option<
     None
 }
 
+/// Ce qu'on demande depuis la carte d'un fichier.
+enum GesteFichier {
+    Ouvrir,
+    Enregistrer,
+}
+
 /// Un fichier partagé qui n'est ni une image ni une vidéo : son nom, son
-/// genre, et de quoi l'enregistrer. Rend vrai au clic sur « Enregistrer ».
-fn carte_de_fichier(ui: &mut egui::Ui, nom: &str) -> bool {
+/// genre, de quoi l'ouvrir ici s'il se lit (texte, archive, PDF), et de quoi
+/// l'enregistrer.
+fn carte_de_fichier(ui: &mut egui::Ui, nom: &str) -> Option<GesteFichier> {
     ui.add_space(espace::S);
     egui::Frame::NONE
         .fill(theme::BG_RAISED)
@@ -448,16 +459,28 @@ fn carte_de_fichier(ui: &mut egui::Ui, nom: &str) -> bool {
         .corner_radius(egui::CornerRadius::same(rayon::M))
         .inner_margin(marge::symetrique(espace::M, espace::S))
         .show(ui, |ui| {
+            // Le nom laisse la place des deux boutons : tronqué, il se lit
+            // en entier au survol.
+            let place = (ui.available_width() - 300.0).clamp(140.0, 360.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = espace::M;
                 ui::glyph(ui, Icon::Paperclip, 18.0, TEXT_DIM);
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
-                    ui.set_max_width(360.0);
+                    ui.set_max_width(place);
                     ui.add(egui::Label::new(Texte::Corps.gras(ui, nom)).truncate()).on_hover_text(nom);
                     ui.label(Texte::Aide.riche(ui, medias::genre_du_fichier(nom)));
                 });
-                ui::Bouton::new("Enregistrer").icone(Icon::Download).show(ui).clicked()
+                let mut geste = None;
+                if crate::lecteur::genre(nom).is_some()
+                    && ui::Bouton::new("Ouvrir").icone(Icon::Loupe).show(ui).on_hover_text("le lire ici, sans le télécharger dans tes fichiers").clicked()
+                {
+                    geste = Some(GesteFichier::Ouvrir);
+                }
+                if ui::Bouton::new("Enregistrer").icone(Icon::Download).show(ui).clicked() {
+                    geste = Some(GesteFichier::Enregistrer);
+                }
+                geste
             })
             .inner
         })
@@ -1449,6 +1472,7 @@ impl KiApp {
                     }
                 }
                 MessageAction::Enregistrer(url) => self.enregistrer_fichier(ui.ctx(), &url),
+                MessageAction::Lire(url) => self.lire_fichier(ui.ctx(), &url),
                 MessageAction::Reagir(emoji, on) => {
                     self.send(ClientMsg::React { message, emoji, on });
                 }
@@ -1515,7 +1539,7 @@ impl KiApp {
 
     /// « Enregistrer » sur la carte d'un fichier partagé : le dialogue natif
     /// puis le téléchargement, sur un fil ; ce qu'il en est se dit à la fin.
-    fn enregistrer_fichier(&mut self, ctx: &egui::Context, url: &str) {
+    pub(crate) fn enregistrer_fichier(&mut self, ctx: &egui::Context, url: &str) {
         let Some(adresse) = self.previews.pinned_url(url) else { return };
         let nom = medias::nom_du_fichier(url);
         let (agent, avis, ctx) = (self.http_agent(), self.avis_enregistrement.clone(), ctx.clone());
