@@ -130,7 +130,11 @@ const NOUVEAUTES: &[(&str, &[Ligne])] = &[
                 "Elle se rouvre où tu l'as laissée, à sa taille. La taille de l'interface se règle, \
                  ki-chat peut démarrer avec Windows, et il se relance tout seul s'il plante.",
             ),
-            ligne("Sur le téléphone", "Les messages s'y lisent comme sur PC : mise en forme, spoilers, tableaux."),
+            ligne(
+                "Sur le téléphone",
+                "Les messages s'y lisent comme sur PC : mise en forme, spoilers, tableaux. En écrivant, @, / et : \
+                 proposent comme ici, et une barre au-dessus du clavier met en forme — avec une aide pour la syntaxe.",
+            ),
         ],
     ),
 ];
