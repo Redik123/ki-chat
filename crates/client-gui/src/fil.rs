@@ -627,6 +627,7 @@ pub(crate) fn message_body(
                 markup::Bloc::Puce(frags) => en_liste(ui, "•", frags, ou(i)),
                 markup::Bloc::Numero { numero, ligne } => en_liste(ui, &format!("{numero}."), ligne, ou(i)),
                 markup::Bloc::Titre { niveau, ligne: frags } => ligne(ui, frags, Habit::titre(*niveau), ou(i)),
+                markup::Bloc::Tableau(tableau) => tableau_de_message(ui, tableau, (cle, i), ou(i)),
             }
             i += 1;
         }
@@ -789,8 +790,6 @@ pub(crate) fn peindre_fragment(ui: &mut egui::Ui, frag: &markup::Fragment<'_>, h
 /// défile horizontalement dans son cadre. Sa langue, s'il en dit une, est
 /// rappelée au-dessus ; survolé, il offre de se copier.
 pub(crate) fn bloc_de_code(ui: &mut egui::Ui, langue: Option<&str>, code: &str, cle: ((UserId, u64), usize)) {
-    /// Le côté du bouton « copier », et ce que le bloc lui garde de large.
-    const BOUTON: f32 = 24.0;
     ui.add_space(espace::XS);
     let cadre = egui::Frame::NONE
         .fill(theme::BG_RAISED)
@@ -798,7 +797,7 @@ pub(crate) fn bloc_de_code(ui: &mut egui::Ui, langue: Option<&str>, code: &str, 
         .corner_radius(egui::CornerRadius::same(rayon::M))
         .inner_margin(marge::symetrique(espace::M, espace::S))
         .show(ui, |ui| {
-            ui.set_min_width((BOUTON * 4.0).min(ui.available_width()));
+            ui.set_min_width((BOUTON_COPIER * 4.0).min(ui.available_width()));
             if let Some(langue) = langue {
                 ui.label(Texte::Minuscule.riche_ton(ui, Ton::Pale, langue.to_lowercase()));
             }
@@ -811,11 +810,20 @@ pub(crate) fn bloc_de_code(ui: &mut egui::Ui, langue: Option<&str>, code: &str, 
         })
         .response
         .rect;
-    // « Copier », tant que la souris est sur le bloc — et un instant après
-    // le clic, le temps de dire que c'est fait. Il ne déplace rien : à
-    // droite du bloc s'il y a la place, sinon dans son coin, par-dessus le
-    // code qu'il couvre.
-    let id = egui::Id::unique(("bloc-code-copie", cle));
+    copier_au_survol(ui, cadre, egui::Id::unique(("bloc-code-copie", cle)), "Copier le code", || code.to_string());
+    ui.add_space(espace::XS);
+}
+
+/// Le côté du bouton « copier » d'un bloc, et ce que le bloc lui garde de
+/// large.
+const BOUTON_COPIER: f32 = 24.0;
+
+/// « Copier », tant que la souris est sur le bloc `cadre` — et un instant
+/// après le clic, le temps de dire que c'est fait. Il ne déplace rien : à
+/// droite du bloc s'il y a la place, sinon dans son coin, par-dessus ce
+/// qu'il couvre.
+fn copier_au_survol(ui: &mut egui::Ui, cadre: egui::Rect, id: egui::Id, bulle: &str, contenu: impl FnOnce() -> String) {
+    const BOUTON: f32 = BOUTON_COPIER;
     let maintenant = ui.input(|i| i.time);
     let copie_le = ui.data(|d| d.get_temp::<f64>(id));
     let vient_d_etre_copie = copie_le.is_some_and(|t| maintenant - t < 1.5);
@@ -833,15 +841,82 @@ pub(crate) fn bloc_de_code(ui: &mut egui::Ui, langue: Option<&str>, code: &str, 
             ui.painter().rect_filled(coin, egui::CornerRadius::same(rayon::M), theme::BG_RAISED);
         }
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(coin));
-        let (icone, bulle) = if vient_d_etre_copie { (Icon::Check, "Copié") } else { (Icon::Copy, "Copier le code") };
+        let (icone, bulle) = if vient_d_etre_copie { (Icon::Check, "Copié") } else { (Icon::Copy, bulle) };
         if ui::Bouton::icone_seule(icone).cote(BOUTON).bulle(bulle).show(&mut ui).clicked() {
-            ui.ctx().copy_text(code.to_string());
+            ui.ctx().copy_text(contenu());
             ui.data_mut(|d| d.insert_temp(id, maintenant));
         }
         if vient_d_etre_copie {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(300));
         }
     }
+}
+
+/// Un tableau dans un message : ses colonnes à la largeur de ce qu'elles
+/// contiennent, un clic sur un en-tête pour trier — par valeur si la colonne
+/// n'a que des nombres —, et, survolé, de quoi le copier pour un tableur.
+/// Trop large, il défile dans son cadre.
+fn tableau_de_message(ui: &mut egui::Ui, t: &markup::Tableau<'_>, cle: ((UserId, u64), usize), ou: egui::Id) {
+    use ki_ui::tableau::{Colonne, Tableau};
+    const LIGNE: f32 = 28.0;
+    /// Ce qu'une colonne prend au plus : au-delà, la case se tronque.
+    const LARGEUR_MAX: f32 = 320.0;
+    let colonnes = t.entetes.len();
+    let mesure = |ui: &egui::Ui, texte: &str, taille: f32| {
+        ui.fonts_mut(|f| f.layout_no_wrap(texte.to_owned(), egui::FontId::proportional(taille), TEXT).size().x)
+    };
+    let chiffrees: Vec<bool> = (0..colonnes).map(|c| t.est_chiffree(c)).collect();
+    let mut tableau = Tableau::new(("tableau-de-message", cle)).hauteur_ligne(LIGNE);
+    let mut large = 2.0 * espace::M + espace::M * colonnes.saturating_sub(1) as f32;
+    for c in 0..colonnes {
+        // L'en-tête s'écrit en petites capitales, et garde la place de la
+        // flèche du tri.
+        let tete = mesure(ui, &t.entetes[c].brut.to_uppercase(), texte::MINUSCULE) + 16.0;
+        let corps = t.lignes.iter().map(|l| mesure(ui, l[c].brut, texte::CORPS)).fold(0.0, f32::max);
+        let largeur = tete.max(corps).clamp(36.0, LARGEUR_MAX).ceil();
+        large += largeur;
+        let mut colonne = Colonne::new(t.entetes[c].brut, largeur).triable();
+        if chiffrees[c] {
+            colonne = colonne.droite().chiffre();
+        } else if t.alignements[c] == markup::Alignement::Droite {
+            colonne = colonne.droite();
+        }
+        tableau = tableau.colonne(c, colonne);
+    }
+    let ordre: Vec<usize> = match tableau.tri(ui) {
+        Some(tri) => t.ordre(tri.colonne, tri.croissant),
+        None => (0..t.lignes.len()).collect(),
+    };
+    ui.add_space(espace::XS);
+    let cadre = egui::Frame::NONE
+        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+        .corner_radius(egui::CornerRadius::same(rayon::M))
+        .inner_margin(marge::symetrique(0.0, espace::XS))
+        .show(ui, |ui| {
+            egui::ScrollArea::horizontal().id_salt(("tableau-de-message-defile", cle)).show(ui, |ui| {
+                ui.set_width(large);
+                tableau.show(ui, ordre.len(), |ui, rang, colonne| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let ligne = ordre[rang];
+                    let fragments = &t.lignes[ligne][colonne].fragments;
+                    // Une case alignée à droite se remplit de droite à
+                    // gauche : ses fragments aussi.
+                    let peindre = |ui: &mut egui::Ui, k: usize| {
+                        peindre_fragment(ui, &fragments[k], Habit::ORDINAIRE, ou.with((ligne, colonne, k)));
+                    };
+                    if chiffrees[colonne] || t.alignements[colonne] == markup::Alignement::Droite {
+                        (0..fragments.len()).rev().for_each(|k| peindre(ui, k));
+                    } else {
+                        (0..fragments.len()).for_each(|k| peindre(ui, k));
+                    }
+                });
+            });
+        })
+        .response
+        .rect;
+    copier_au_survol(ui, cadre, egui::Id::unique(("tableau-de-message-copie", cle)), "Copier le tableau, pour le coller dans un tableur", || {
+        t.en_tabulations()
+    });
     ui.add_space(espace::XS);
 }
 

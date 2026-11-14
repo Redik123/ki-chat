@@ -168,6 +168,28 @@ impl KiApp {
         }
     }
 
+    /// Des cases copiées d'un tableur, collées dans la saisie, deviennent le
+    /// tableau qu'on écrirait à la main — avant la zone de saisie, qui
+    /// collerait le texte à tabulations tel quel. Seulement quand c'est elle
+    /// qui a le clavier.
+    pub(crate) fn coller_un_tableau(&mut self, ctx: &egui::Context) {
+        if !ctx.memory(|m| m.has_focus(id_saisie())) {
+            return;
+        }
+        // Un tableau commence sa ligne : collé à la suite d'un texte, il
+        // passe à la suivante.
+        let a_la_ligne = !self.input.is_empty() && !self.input.ends_with('\n');
+        ctx.input_mut(|i| {
+            for evenement in &mut i.events {
+                if let egui::Event::Paste(colle) = evenement {
+                    if let Some(tableau) = ki_core::markup::tableau_depuis_tabulations(colle) {
+                        *colle = if a_la_ligne { format!("\n{tableau}") } else { tableau };
+                    }
+                }
+            }
+        });
+    }
+
     /// Pose la marque autour de ce qui est sélectionné dans la saisie, ou
     /// l'en retire.
     fn mettre_en_forme(&mut self, ctx: &egui::Context, marque: Marque) {

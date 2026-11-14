@@ -132,6 +132,7 @@ impl KiApp {
         let can_upload = self.can(ki_protocol::perm::UPLOAD_FILE);
         // Ctrl+B, Ctrl+I, Ctrl+E : avant la zone de saisie, comme la suite.
         self.mise_en_forme_au_clavier(ui.ctx());
+        self.coller_un_tableau(ui.ctx());
         // Avant la zone de saisie : elle prendrait ces touches pour elle.
         if let Some(choix) = self.suggestions.clavier(ui.ctx()) {
             self.appliquer_suggestion(ui.ctx(), &choix);

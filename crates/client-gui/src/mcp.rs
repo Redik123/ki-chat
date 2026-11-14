@@ -466,6 +466,14 @@ impl KiApp {
                 }
                 _ => Reponse::erreur("il faut un texte"),
             },
+            // Comme Ctrl+V, sans toucher au presse-papiers de la machine.
+            "coller" => match d.arguments.get("texte").and_then(Value::as_str) {
+                Some(texte) if !texte.is_empty() => {
+                    s.poser(vec![vec![egui::Event::Paste(texte.to_string())]]);
+                    Reponse::ok(format!("{} caractères collés dans le champ qui a le focus", texte.chars().count()))
+                }
+                _ => Reponse::erreur("il faut un texte"),
+            },
             "touche" => {
                 let nom = d.arguments.get("touche").and_then(Value::as_str).unwrap_or_default();
                 match egui::Key::from_name(nom) {

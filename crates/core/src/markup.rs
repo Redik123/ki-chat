@@ -18,6 +18,8 @@
 //! `*italique*`, `~~barré~~`, `__souligné__`, `||spoiler||`, `` `code` `` et
 //! les blocs triples, `[texte](adresse)` — plus les liens et les mentions. En
 //! tête de ligne : `> ` cite, `- ` et `1. ` font une liste, `# ` un titre.
+//! Et les tableaux à barres verticales, ceux qu'on colle depuis un tableur
+//! (voir [`Tableau`]).
 //!
 //! Une marque ne s'imbrique pas dans une autre : ce qu'elle entoure est rendu
 //! tel quel. Une barre oblique inverse devant une marque la rend au texte
@@ -68,18 +70,231 @@ pub enum Bloc<'a> {
     Numero { numero: &'a str, ligne: Vec<Fragment<'a>> },
     /// `# `, `## ` ou `### ` en tête de ligne : `niveau` vaut 1, 2 ou 3.
     Titre { niveau: u8, ligne: Vec<Fragment<'a>> },
+    /// Des lignes à barres verticales sous une ligne de tirets.
+    Tableau(Tableau<'a>),
 }
 
 impl<'a> Bloc<'a> {
-    /// Les fragments du bloc ; aucun pour un bloc de code, qui est du texte
-    /// cité et rien d'autre.
+    /// Les fragments d'un bloc d'une ligne ; aucun pour un bloc de code, qui
+    /// est du texte cité et rien d'autre, ni pour un tableau, qui en a par
+    /// case — [`Bloc::chaque_fragment`] les parcourt tous.
     pub fn fragments(&self) -> &[Fragment<'a>] {
         match self {
-            Bloc::Code { .. } => &[],
+            Bloc::Code { .. } | Bloc::Tableau(_) => &[],
             Bloc::Ligne(f) | Bloc::Citation(f) | Bloc::Puce(f) => f,
             Bloc::Numero { ligne, .. } | Bloc::Titre { ligne, .. } => ligne,
         }
     }
+
+    /// Tous les fragments du bloc, cases d'un tableau comprises.
+    pub fn chaque_fragment(&self, mut voir: impl FnMut(&Fragment<'a>)) {
+        match self {
+            Bloc::Tableau(t) => {
+                t.entetes.iter().chain(t.lignes.iter().flatten()).flat_map(|c| &c.fragments).for_each(voir)
+            }
+            autre => autre.fragments().iter().for_each(&mut voir),
+        }
+    }
+}
+
+/// Un tableau, écrit comme en Markdown :
+///
+/// ```text
+/// | Joueur | Victoires |
+/// |--------|----------:|
+/// | drion  |        12 |
+/// ```
+///
+/// Chaque ligne commence par une barre verticale, et la deuxième n'est faite
+/// que de tirets (et de deux-points, qui alignent) : c'est elle qui fait le
+/// tableau, sans elle ce sont des lignes ordinaires. Chaque ligne a autant de
+/// cases que l'en-tête — celles qui manquent sont vides, celles en trop
+/// tombent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tableau<'a> {
+    pub entetes: Vec<Cellule<'a>>,
+    pub alignements: Vec<Alignement>,
+    pub lignes: Vec<Vec<Cellule<'a>>>,
+}
+
+/// Une case : ce que l'auteur a écrit, et ce qui s'en peint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cellule<'a> {
+    pub brut: &'a str,
+    pub fragments: Vec<Fragment<'a>>,
+}
+
+/// Ce que disent les deux-points de la ligne de tirets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Alignement {
+    Gauche,
+    Centre,
+    Droite,
+}
+
+/// Au-delà, ce n'est plus un tableau qu'on lit dans un message.
+const COLONNES_MAX: usize = 16;
+
+impl Tableau<'_> {
+    /// Le nombre d'une case, si elle en est un : « 12 », « 3,5 », « 1 250 »,
+    /// « 48 % », « -7 ».
+    pub fn nombre(brut: &str) -> Option<f64> {
+        let serre: String = brut
+            .trim()
+            .trim_end_matches('%')
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '\u{202f}' && *c != '\u{a0}')
+            .map(|c| if c == ',' { '.' } else { c })
+            .collect();
+        if serre.is_empty() || !serre.chars().any(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        serre.parse::<f64>().ok().filter(|n| n.is_finite())
+    }
+
+    /// La colonne ne tient-elle que des nombres (et des cases vides) ? Elle
+    /// se trie alors par valeur, et s'aligne à droite.
+    pub fn est_chiffree(&self, colonne: usize) -> bool {
+        let mut pleines = self.lignes.iter().filter_map(|l| l.get(colonne)).filter(|c| !c.brut.is_empty()).peekable();
+        pleines.peek().is_some() && pleines.all(|c| Self::nombre(c.brut).is_some())
+    }
+
+    /// Les lignes dans l'ordre du tri par `colonne` : par valeur si elle est
+    /// chiffrée, sinon par ordre alphabétique sans la casse. Les cases vides
+    /// vont à la fin dans les deux sens, et les ex æquo gardent leur ordre
+    /// d'origine.
+    pub fn ordre(&self, colonne: usize, croissant: bool) -> Vec<usize> {
+        let case = |ligne: usize| self.lignes[ligne].get(colonne).map_or("", |c| c.brut);
+        let chiffree = self.est_chiffree(colonne);
+        let mut ordre: Vec<usize> = (0..self.lignes.len()).collect();
+        ordre.sort_by(|&a, &b| {
+            let (ca, cb) = (case(a), case(b));
+            match (ca.is_empty(), cb.is_empty()) {
+                (true, true) => return std::cmp::Ordering::Equal,
+                (true, false) => return std::cmp::Ordering::Greater,
+                (false, true) => return std::cmp::Ordering::Less,
+                (false, false) => {}
+            }
+            let sens = if chiffree {
+                Self::nombre(ca).partial_cmp(&Self::nombre(cb)).unwrap_or(std::cmp::Ordering::Equal)
+            } else {
+                ca.to_lowercase().cmp(&cb.to_lowercase())
+            };
+            if croissant {
+                sens
+            } else {
+                sens.reverse()
+            }
+        });
+        ordre
+    }
+
+    /// Le tableau en texte à tabulations, une ligne par ligne : ce qu'un
+    /// tableur prend tel quel quand on le colle.
+    pub fn en_tabulations(&self) -> String {
+        let ligne = |cases: &[Cellule<'_>]| {
+            cases.iter().map(|c| c.brut.replace("\\|", "|").replace('\t', " ")).collect::<Vec<_>>().join("\t")
+        };
+        let mut texte = ligne(&self.entetes);
+        for l in &self.lignes {
+            texte.push('\n');
+            texte.push_str(&ligne(l));
+        }
+        texte
+    }
+}
+
+/// Du texte copié d'un tableur — des lignes, des cases séparées par des
+/// tabulations — devient le tableau qu'on écrirait à la main. Rien si ce
+/// n'en est pas un : moins de deux lignes ou de deux colonnes, ou des lignes
+/// qui n'ont pas toutes le même nombre de cases.
+pub fn tableau_depuis_tabulations(texte: &str) -> Option<String> {
+    let lignes: Vec<Vec<&str>> = texte
+        .trim_end_matches(['\n', '\r'])
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l).split('\t').map(str::trim).collect())
+        .collect();
+    let colonnes = lignes.first()?.len();
+    if lignes.len() < 2 || !(2..=COLONNES_MAX).contains(&colonnes) || lignes.iter().any(|l| l.len() != colonnes) {
+        return None;
+    }
+    let ecrire = |cases: &[&str]| format!("| {} |", cases.iter().map(|c| c.replace('|', "\\|")).collect::<Vec<_>>().join(" | "));
+    let mut tableau = ecrire(&lignes[0]);
+    tableau.push('\n');
+    tableau.push_str(&format!("|{}", "---|".repeat(colonnes)));
+    for l in &lignes[1..] {
+        tableau.push('\n');
+        tableau.push_str(&ecrire(l));
+    }
+    Some(tableau)
+}
+
+/// Les cases d'une ligne de tableau, telles qu'écrites ; rien si la ligne ne
+/// commence pas par une barre verticale seule.
+///
+/// Ce qui sépare deux cases est une barre **seule** : une barre échappée
+/// (`\|`) reste dans sa case, et une double barre aussi — c'est un spoiler,
+/// pas deux colonnes. Une case vide s'écrit donc avec une espace : `| |`.
+fn cases_brutes(ligne: &str) -> Option<Vec<&str>> {
+    let ligne = ligne.trim();
+    let octets = ligne.as_bytes();
+    let separe = |i: usize| {
+        octets[i] == b'|'
+            && (i == 0 || !matches!(octets[i - 1], b'|' | b'\\'))
+            && octets.get(i + 1) != Some(&b'|')
+    };
+    if octets.is_empty() || !separe(0) {
+        return None;
+    }
+    let mut cases = Vec::new();
+    let mut debut = 1;
+    for i in 1..octets.len() {
+        if separe(i) {
+            cases.push(ligne[debut..i].trim());
+            debut = i + 1;
+        }
+    }
+    // Sans barre pour la fermer, la dernière case va jusqu'au bout.
+    if debut < ligne.len() || cases.is_empty() {
+        cases.push(ligne[debut..].trim());
+    }
+    Some(cases)
+}
+
+/// L'alignement que dit une case de la ligne de tirets, si c'en est une :
+/// des tirets, avec ou sans deux-points aux bouts.
+fn alignement(case: &str) -> Option<Alignement> {
+    let (gauche, droite) = (case.starts_with(':'), case.len() > 1 && case.ends_with(':'));
+    let tirets = case.trim_matches(':');
+    if tirets.is_empty() || !tirets.bytes().all(|o| o == b'-') {
+        return None;
+    }
+    Some(match (gauche, droite) {
+        (true, true) => Alignement::Centre,
+        (false, true) => Alignement::Droite,
+        _ => Alignement::Gauche,
+    })
+}
+
+/// Le tableau qui commence à la première de ces lignes, et combien il en
+/// prend.
+fn tableau_a<'a>(lignes: &[&'a str], membres: &[&str], moi: Option<&str>) -> Option<(Tableau<'a>, usize)> {
+    let entetes = cases_brutes(lignes.first()?)?;
+    let alignements: Vec<Alignement> = cases_brutes(lignes.get(1)?)?.into_iter().map(alignement).collect::<Option<_>>()?;
+    if alignements.len() != entetes.len() || entetes.len() > COLONNES_MAX {
+        return None;
+    }
+    let case = |brut: &'a str| Cellule { brut, fragments: fragments(brut, membres, moi) };
+    let mut tableau =
+        Tableau { entetes: entetes.into_iter().map(case).collect(), alignements, lignes: Vec::new() };
+    let mut prises = 2;
+    for &ligne in &lignes[2..] {
+        let Some(mut cases) = cases_brutes(ligne) else { break };
+        cases.resize(tableau.entetes.len(), "");
+        tableau.lignes.push(cases.into_iter().map(case).collect());
+        prises += 1;
+    }
+    Some((tableau, prises))
 }
 
 /// Découpe un message en blocs.
@@ -173,9 +388,16 @@ fn pousser_lignes<'a>(
     if texte.is_empty() {
         return;
     }
-    for ligne in texte.split('\n') {
-        let ligne = ligne.strip_suffix('\r').unwrap_or(ligne);
-        blocs.push(bloc_de(ligne, membres, moi));
+    let lignes: Vec<&str> = texte.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
+    let mut i = 0;
+    while i < lignes.len() {
+        if let Some((tableau, prises)) = tableau_a(&lignes[i..], membres, moi) {
+            blocs.push(Bloc::Tableau(tableau));
+            i += prises;
+        } else {
+            blocs.push(bloc_de(lignes[i], membres, moi));
+            i += 1;
+        }
     }
 }
 
@@ -370,7 +592,7 @@ fn colle_a_un_mot(voisin: Option<char>) -> bool {
 /// `en_tete` : au début d'une ligne, les marques de bloc s'échappent aussi.
 fn marque_echappee(suite: &str, en_tete: bool) -> Option<usize> {
     let de_bloc = en_tete && (suite.starts_with('>') || suite.starts_with('#') || suite.starts_with("- "));
-    let en_ligne = ["*", "`", "[", "~~", "__", "||"].iter().any(|m| suite.starts_with(m));
+    let en_ligne = ["*", "`", "[", "~~", "__", "|"].iter().any(|m| suite.starts_with(m));
     if !(de_bloc || en_ligne) {
         return None;
     }
@@ -496,12 +718,10 @@ fn rogner_ponctuation(lien: &str) -> &str {
 pub fn liens(texte: &str) -> Vec<&str> {
     let mut adresses = Vec::new();
     for bloc in decouper(texte, &[], None) {
-        for fragment in bloc.fragments() {
-            match fragment {
-                Fragment::Lien(url) | Fragment::LienNomme { url, .. } => adresses.push(*url),
-                _ => {}
-            }
-        }
+        bloc.chaque_fragment(|fragment| match fragment {
+            Fragment::Lien(url) | Fragment::LienNomme { url, .. } => adresses.push(*url),
+            _ => {}
+        });
     }
     adresses
 }
@@ -512,9 +732,11 @@ pub fn liens(texte: &str) -> Vec<&str> {
 /// ne prévient que si l'on est nommé, jamais sur une mention adressée à
 /// quelqu'un d'autre.
 pub fn me_mentionne(texte: &str, membres: &[&str], moi: &str) -> bool {
-    decouper(texte, membres, Some(moi))
-        .iter()
-        .any(|bloc| bloc.fragments().iter().any(|f| matches!(f, Fragment::Mention { moi: true, .. })))
+    let mut nomme = false;
+    for bloc in decouper(texte, membres, Some(moi)) {
+        bloc.chaque_fragment(|f| nomme |= matches!(f, Fragment::Mention { moi: true, .. }));
+    }
+    nomme
 }
 
 #[cfg(test)]
@@ -657,6 +879,114 @@ mod tests {
         assert_eq!(code("```rust fn main() {}\n```"), (None, "rust fn main() {}"));
     }
 
+    fn tableau(texte: &str) -> Tableau<'_> {
+        match decouper(texte, &["moi"], Some("moi")).into_iter().find(|b| matches!(b, Bloc::Tableau(_))) {
+            Some(Bloc::Tableau(t)) => t,
+            _ => panic!("pas de tableau dans « {texte} »"),
+        }
+    }
+
+    fn bruts<'a>(cases: &[Cellule<'a>]) -> Vec<&'a str> {
+        cases.iter().map(|c| c.brut).collect()
+    }
+
+    const SCORES: &str = "| Joueur | Victoires | Note |\n|:--|--:|:-:|\n| drion | 12 | **MVP** |\n| Kevin | 3 |\n| lina | 1 250 | ok | en trop |";
+
+    #[test]
+    fn un_tableau_se_lit_ligne_par_ligne() {
+        let texte = format!("avant\n{SCORES}\naprès");
+        let blocs = decouper(&texte, &[], None);
+        assert_eq!(blocs.len(), 3, "{blocs:?}");
+        assert_eq!(blocs[0], Bloc::Ligne(vec![Fragment::Texte("avant")]));
+        assert_eq!(blocs[2], Bloc::Ligne(vec![Fragment::Texte("après")]));
+        let t = tableau(SCORES);
+        assert_eq!(bruts(&t.entetes), ["Joueur", "Victoires", "Note"]);
+        assert_eq!(t.alignements, [Alignement::Gauche, Alignement::Droite, Alignement::Centre]);
+        assert_eq!(t.lignes.len(), 3);
+        assert_eq!(t.lignes[0][2].fragments, vec![Fragment::Gras("MVP")]);
+        // Une case qui manque est vide, une case en trop tombe.
+        assert_eq!(bruts(&t.lignes[1]), ["Kevin", "3", ""]);
+        assert_eq!(bruts(&t.lignes[2]), ["lina", "1 250", "ok"]);
+    }
+
+    /// Sans la ligne de tirets, ou sans barre en tête, ce sont des lignes
+    /// ordinaires — spoilers et comparaisons compris.
+    #[test]
+    fn ce_qui_ressemble_a_un_tableau_sans_en_etre_un() {
+        for brut in [
+            "| a | b |\n| c | d |",
+            "a | b\n---|---",
+            "| a | b |\n|---|",
+            "| a | b |\n| - | x |",
+            "||secret||\n||autre||",
+            "| seul |",
+            "|---|---|",
+        ] {
+            let blocs = decouper(brut, &[], None);
+            assert!(blocs.iter().all(|b| !matches!(b, Bloc::Tableau(_))), "« {brut} » : {blocs:?}");
+        }
+    }
+
+    /// Un spoiler s'écrit entre doubles barres : dans une case, elles ne
+    /// la coupent pas, et une ligne qui commence par un spoiler n'est pas une
+    /// ligne de tableau.
+    #[test]
+    fn un_spoiler_tient_dans_sa_case() {
+        let t = tableau("| qui | quoi |\n|---|---|\n| Kevin | ||il a rage quit|| |\n| Lina | rien\n||pas une ligne||");
+        assert_eq!(bruts(&t.lignes[0]), ["Kevin", "||il a rage quit||"]);
+        assert_eq!(t.lignes[0][1].fragments, vec![Fragment::Spoiler("il a rage quit")]);
+        // La dernière barre est facultative, et le tableau s'arrête à la
+        // première ligne qui n'en est pas une.
+        assert_eq!(bruts(&t.lignes[1]), ["Lina", "rien"]);
+        assert_eq!(t.lignes.len(), 2);
+    }
+
+    #[test]
+    fn une_barre_echappee_reste_dans_sa_case() {
+        let t = tableau("| a \\| b | c |\n|---|---|\n| x | y |");
+        assert_eq!(bruts(&t.entetes), ["a \\| b", "c"]);
+        assert_eq!(t.entetes[0].fragments, vec![Fragment::Texte("a "), Fragment::Texte("| b")]);
+        assert_eq!(t.en_tabulations(), "a | b\tc\nx\ty");
+    }
+
+    #[test]
+    fn un_tableau_se_trie_par_valeur_ou_par_ordre_alphabetique() {
+        let t = tableau("| nom | score |\n|---|---|\n| Zoé | 9 |\n| anna | 10,5 |\n| Bob | |\n| carl | -2 |");
+        assert!(t.est_chiffree(1) && !t.est_chiffree(0));
+        // 10,5 après 9 : par valeur, pas par écriture. La case vide à la fin
+        // dans les deux sens.
+        assert_eq!(t.ordre(1, true), [3, 0, 1, 2]);
+        assert_eq!(t.ordre(1, false), [1, 0, 3, 2]);
+        // Sans la casse.
+        assert_eq!(t.ordre(0, true), [1, 2, 3, 0]);
+        for (brut, attendu) in [("12", Some(12.0)), ("3,5", Some(3.5)), ("1 250", Some(1250.0)), ("48 %", Some(48.0)), ("-7", Some(-7.0))] {
+            assert_eq!(Tableau::nombre(brut), attendu, "« {brut} »");
+        }
+        for brut in ["", "douze", "12 rue", "-", "1.2.3", "NaN", "inf"] {
+            assert_eq!(Tableau::nombre(brut), None, "« {brut} »");
+        }
+    }
+
+    #[test]
+    fn un_collage_de_tableur_devient_un_tableau() {
+        let colle = "Joueur\tVictoires\r\ndrion\t12\r\nKevin | Lina\t3\r\n";
+        let ecrit = tableau_depuis_tabulations(colle).expect("deux colonnes, trois lignes");
+        assert_eq!(ecrit, "| Joueur | Victoires |\n|---|---|\n| drion | 12 |\n| Kevin \\| Lina | 3 |");
+        // Ce qu'on écrit se relit, et se recopie tel qu'il a été collé.
+        let t = tableau(&ecrit);
+        assert_eq!(t.en_tabulations(), "Joueur\tVictoires\ndrion\t12\nKevin | Lina\t3");
+        for pas_un_tableau in ["une ligne\tseule", "pas\nde\ntabulation", "a\tb\nc", "", "a\tb\n\nc\td"] {
+            assert_eq!(tableau_depuis_tabulations(pas_un_tableau), None, "« {pas_un_tableau:?} »");
+        }
+    }
+
+    #[test]
+    fn un_tableau_nomme_et_montre_ses_liens() {
+        let texte = "| qui | où |\n|---|---|\n| @moi | https://a.fr/x.png |";
+        assert!(me_mentionne(texte, &["moi"], "moi"));
+        assert_eq!(liens(texte), vec!["https://a.fr/x.png"]);
+    }
+
     #[test]
     fn les_adresses_d_un_message() {
         assert_eq!(
@@ -679,7 +1009,7 @@ mod tests {
     /// Remet bout à bout ce que `decouper` a découpé, marques comprises.
     fn recomposer(blocs: &[Bloc<'_>]) -> String {
         let tete = |b: &Bloc<'_>| match b {
-            Bloc::Ligne(_) | Bloc::Code { .. } => String::new(),
+            Bloc::Ligne(_) | Bloc::Code { .. } | Bloc::Tableau(_) => String::new(),
             Bloc::Citation(_) => "> ".into(),
             Bloc::Puce(_) => "- ".into(),
             Bloc::Numero { numero, .. } => format!("{numero}. "),

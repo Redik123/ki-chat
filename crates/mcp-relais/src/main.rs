@@ -124,6 +124,18 @@ fn outils() -> Value {
             },
         },
         {
+            "name": "coller",
+            "description": "Colle du texte dans le champ qui a le focus, comme Ctrl+V, sans toucher au presse-papiers de la machine.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "texte": { "type": "string" },
+                    "fenetre": { "type": "string", "enum": ["principale", "valorant", "tactique", "cartes"], "description": "Par défaut : principale" },
+                },
+                "required": ["texte"],
+            },
+        },
+        {
             "name": "touche",
             "description": "Appuie sur une touche : Enter, Escape, Tab, Backspace, Delete, ArrowUp, ArrowDown, \
                 ArrowLeft, ArrowRight, Home, End, PageUp, PageDown, F1 à F12, ou une lettre (A à Z) avec ctrl, maj ou alt.",
