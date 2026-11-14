@@ -11,7 +11,7 @@ use ki_ui::jetons::espace;
 use ki_ui::typo::Texte;
 
 use crate::icons::Icon;
-use crate::registre::{touche_enfoncee, Action, Combinaison, Groupe, Registre};
+use crate::registre::{touche_enfoncee, Action, Combinaison, Groupe, Registre, TOUCHE_COMMANDE};
 use crate::ui::{self, Taille, Ton};
 use crate::MicMode;
 use crate::KiApp;
@@ -170,7 +170,8 @@ impl KiApp {
                     rappel(ui, "Prendre une suggestion", "Tab ou Entrée");
                     rappel(ui, "Remonter, redescendre dans le fil", "Page haut, Page bas");
                     rappel(ui, "Fermer, annuler, revenir en bas du fil", "Échap");
-                    rappel(ui, "Taille de l'interface", "Ctrl +, Ctrl −, Ctrl 0");
+                    let c = TOUCHE_COMMANDE;
+                    rappel(ui, "Taille de l'interface", &format!("{c} +, {c} −, {c} 0"));
 
                     ui.add_space(espace::L);
                     ui::section_label(ui, "Partout, même en jeu");

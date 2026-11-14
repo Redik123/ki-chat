@@ -200,6 +200,10 @@ impl Action {
     }
 }
 
+/// Le nom de la touche de commande, comme elle est écrite sur le clavier :
+/// Cmd sur Mac, Ctrl ailleurs.
+pub(crate) const TOUCHE_COMMANDE: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+
 /// Des modificateurs et une touche. « Ctrl » est la touche de commande de
 /// la machine : Ctrl sous Windows et Linux, ⌘ sur un Mac.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -309,7 +313,7 @@ impl Combinaison {
     pub(crate) fn libelle(self) -> String {
         let mut parts = Vec::new();
         if self.ctrl {
-            parts.push(if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" }.to_string());
+            parts.push(TOUCHE_COMMANDE.to_string());
         }
         if self.alt {
             parts.push("Alt".to_string());
@@ -611,18 +615,20 @@ mod tests {
         // Prise au vol avec Maj, elle se range sans.
         let prise = Combinaison::tenue(Key::Slash, avec(&[CTRL, Modifiers::SHIFT]));
         assert_eq!(prise, liste);
-        assert_eq!(prise.libelle(), "Ctrl+/");
+        assert_eq!(prise.libelle(), format!("{TOUCHE_COMMANDE}+/"));
     }
 
     #[test]
     fn les_libelles_se_lisent() {
         let r = Registre::default();
-        assert_eq!(r.libelle(Action::AllerA).as_deref(), Some("Ctrl+K"));
-        assert_eq!(r.libelle(Action::Palette).as_deref(), Some("Ctrl+Maj+P"));
+        // Sur Mac, la touche de commande s'écrit Cmd : la CI le vérifie là-bas.
+        let c = TOUCHE_COMMANDE;
+        assert_eq!(r.libelle(Action::AllerA), Some(format!("{c}+K")));
+        assert_eq!(r.libelle(Action::Palette), Some(format!("{c}+Maj+P")));
         assert_eq!(r.libelle(Action::NonLuPrecedent).as_deref(), Some("Alt+Maj+↑"));
-        assert_eq!(r.libelle(Action::Reglages).as_deref(), Some("Ctrl+,"));
+        assert_eq!(r.libelle(Action::Reglages), Some(format!("{c}+,")));
         assert_eq!(r.libelle(Action::Micro), None, "pas de touche d'origine");
-        assert_eq!(Combinaison::ctrl(Key::Num3).et_maj().libelle(), "Ctrl+Maj+3");
+        assert_eq!(Combinaison::ctrl(Key::Num3).et_maj().libelle(), format!("{c}+Maj+3"));
         assert_eq!(Combinaison { ctrl: false, alt: false, maj: false, touche: Key::F2 }.libelle(), "F2");
         assert_eq!(Combinaison::alt(Key::PageDown).libelle(), "Alt+Page bas");
     }
@@ -650,7 +656,7 @@ mod tests {
         let mut r = Registre::default();
         // Changer.
         assert_eq!(r.donner(Action::AllerA, Some(Combinaison::ctrl(Key::J))), Ok(()));
-        assert_eq!(r.libelle(Action::AllerA).as_deref(), Some("Ctrl+J"));
+        assert_eq!(r.libelle(Action::AllerA), Some(format!("{TOUCHE_COMMANDE}+J")));
         assert!(r.changee(Action::AllerA) && !r.changee(Action::Chercher));
         // Une combinaison prise ne se donne pas deux fois.
         assert_eq!(r.donner(Action::Gras, Some(Combinaison::ctrl(Key::J))), Err(Refus::Prise(Action::AllerA)));
@@ -711,7 +717,7 @@ mod tests {
         assert_eq!(r.de(Action::Gras), Action::Gras.origine(), "sans modificateur");
         assert_eq!(r.de(Action::Code), Action::Code.origine(), "déjà prise par chercher");
         assert_eq!(r.de(Action::Chercher), Action::Chercher.origine());
-        assert_eq!(r.libelle(Action::Italique).as_deref(), Some("Ctrl+Maj+I"));
+        assert_eq!(r.libelle(Action::Italique), Some(format!("{TOUCHE_COMMANDE}+Maj+I")));
     }
 
     /// Lue, la touche est prise ; une action sans raccourci ne se fait pas.

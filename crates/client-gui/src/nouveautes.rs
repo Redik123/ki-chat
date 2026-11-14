@@ -109,7 +109,7 @@ const NOUVEAUTES: &[(&str, &[Ligne])] = &[
         &[
             ligne(
                 "La fenêtre se souvient",
-                "Elle se rouvre où tu l'as laissée, à sa taille. La taille de l'interface se règle (Ctrl +, Ctrl −), \
+                "Elle se rouvre où tu l'as laissée, à sa taille. La taille de l'interface se règle, \
                  ki-chat peut démarrer avec Windows, et il se relance tout seul s'il plante.",
             ),
             ligne("Sur le téléphone", "Les messages s'y lisent comme sur PC : mise en forme, spoilers, tableaux."),
@@ -180,7 +180,13 @@ impl KiApp {
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.set_width(ui.available_width() - BARRE);
-                    ui::hint(ui, "Ce qui a changé depuis ta dernière version. Ce mot ne revient pas ; la palette (Ctrl+Maj+P) le rouvre.");
+                    // La palette, avec la combinaison du moment — changée,
+                    // ou écrite Cmd sur Mac.
+                    let palette = registre.libelle(Action::Palette).map_or(String::new(), |c| format!(" ({c})"));
+                    ui::hint(
+                        ui,
+                        format!("Ce qui a changé depuis ta dernière version. Ce mot ne revient pas ; la palette des commandes{palette} le rouvre."),
+                    );
                     for (famille, lignes) in NOUVEAUTES {
                         ui.add_space(espace::L);
                         ui::section_label(ui, famille);
