@@ -112,8 +112,9 @@ const ECHANGE_MS: u64 = 5_000;
 /// Un jour, en millisecondes.
 const JOUR_MS: u64 = 86_400_000;
 const BASE: &str = "https://api.henrikdev.xyz";
-/// Par match, les autres membres liés qui y jouaient.
-type CoMembres = Vec<(String, Vec<UserId>)>;
+/// Par match, les autres membres liés qui y jouaient, chacun avec sa
+/// ligne lue dans ce même match.
+type CoMembres = Vec<(String, Vec<(UserId, MatchResume)>)>;
 /// Le pseudo sous lequel le serveur poste le fil de jeu.
 pub const PSEUDO_DU_FIL: &str = "VALORANT";
 /// Les modes annoncés ; les modes d'arcade feraient du bruit pour rien.
@@ -461,12 +462,18 @@ struct Relance {
 /// relu — et ce qui l'est déjà, pour ne pas le demander deux fois.
 ///
 /// Verrous, dans cet ordre quand il en faut plusieurs : `annonces`,
-/// `en_attente`, `en_file`, `relances`.
+/// `en_attente`, `vus_par_autrui`, `en_file`, `relances`.
 #[derive(Default)]
 struct Fil {
     /// Les matchs déjà annoncés (ou connus à la liaison), par membre.
     annonces: Mutex<BTreeMap<UserId, VecDeque<String>>>,
     en_attente: Mutex<BTreeMap<String, Attente>>,
+    /// Les matchs notés dans `annonces` pour un membre parce qu'un
+    /// coéquipier les a lus pour lui : sa ligne est dans l'annonce, sa
+    /// propre fiche ne les a pas encore. Quand elle les a, sa ligne prend
+    /// ses RR si l'annonce attend encore, et sa relance de fin de partie
+    /// les compte comme trouvés.
+    vus_par_autrui: Mutex<BTreeMap<UserId, BTreeSet<String>>>,
     /// Relectures programmées après une fin de partie.
     relances: Mutex<BTreeMap<UserId, Relance>>,
     /// Les rafraîchissements en file, par membre, avec le motif le plus
@@ -1433,34 +1440,36 @@ impl Fil {
 
     /// Les matchs de la fiche jamais vus : notés, et mis en attente
     /// d'annonce s'ils s'annoncent (mode, âge). Les coéquipiers du groupe
-    /// (`co` : match → membres) sont attendus, et relus aussitôt — sauf
-    /// s'ils sont déjà en file ou en relance, auquel cas leur lecture
-    /// vient de toute façon. Rend le nombre de matchs nouveaux, annoncés
-    /// ou non.
+    /// (`co` : match → membres, avec leur ligne lue dans ce match) entrent
+    /// dans l'annonce **tout de suite** : elle ne dépend plus de leur
+    /// propre relecture, que HenrikDev peut servir sans le match quelques
+    /// minutes encore, ou refuser d'un 429 — et un membre dont ki-chat est
+    /// fermé n'a pas d'autre relecture. Le match est noté pour eux aussi :
+    /// leur prochaine lecture ne le réannonce pas seuls. Ils sont relus
+    /// aussitôt — sauf s'ils sont déjà en file ou en relance, auquel cas
+    /// leur lecture vient de toute façon —, et en compétitif l'annonce les
+    /// attend pour leurs RR, que leur fiche seule connaît. Un coéquipier
+    /// qui avait déjà ce match (annoncé, ou connu à sa liaison) n'y entre
+    /// pas une seconde fois.
+    ///
+    /// Rend le nombre de matchs nouveaux, annoncés ou non — un match noté
+    /// par un coéquipier compte quand il arrive dans la fiche du membre :
+    /// sa relance de fin de partie a trouvé ce qu'elle cherchait.
     fn nouveaux(
         &self,
         user_id: UserId,
         fiche: &FicheValorant,
-        co: &[(String, Vec<UserId>)],
+        co: &[(String, Vec<(UserId, MatchResume)>)],
         travaux: &Sender<Travail>,
     ) -> usize {
         let mut n = 0;
         let maintenant = maintenant_ms();
         let mut annonces = self.annonces.lock().unwrap();
-        let vus = annonces.entry(user_id).or_default();
+        let mut attente = self.en_attente.lock().unwrap();
+        let mut par_autrui = self.vus_par_autrui.lock().unwrap();
         // Du plus ancien au plus récent : les annonces sortent dans l'ordre.
         for m in fiche.matchs.iter().rev() {
-            if m.id.is_empty() || vus.contains(&m.id) {
-                continue;
-            }
-            vus.push_back(m.id.clone());
-            while vus.len() > ANNONCES_GARDEES {
-                vus.pop_front();
-            }
-            n += 1;
-            let fin = m.date + m.duree_s as u64 * 1000;
-            let trop_vieux = maintenant.saturating_sub(fin) > ANNONCE_AGE_MAX.as_millis() as u64;
-            if trop_vieux || !MODES_ANNONCES.contains(&m.mode.as_str()) {
+            if m.id.is_empty() {
                 continue;
             }
             let rr = fiche
@@ -1477,30 +1486,56 @@ impl Fil {
                         },
                     )
                 });
-            let autres = co
-                .iter()
-                .find(|(id, _)| *id == m.id)
-                .map(|(_, v)| v.clone())
-                .unwrap_or_default();
-            let mut attente = self.en_attente.lock().unwrap();
+            if annonces.get(&user_id).is_some_and(|vus| vus.contains(&m.id)) {
+                // Noté pour lui par un coéquipier : le voici dans sa fiche.
+                if par_autrui.get_mut(&user_id).is_some_and(|s| s.remove(&m.id)) {
+                    n += 1;
+                    if let Some(e) = attente.get_mut(&m.id) {
+                        e.attendus.remove(&user_id);
+                        poser_ligne(&mut e.lignes, user_id, m, rr);
+                    }
+                }
+                continue;
+            }
+            noter(annonces.entry(user_id).or_default(), &m.id);
+            n += 1;
+            let fin = m.date + m.duree_s as u64 * 1000;
+            let trop_vieux = maintenant.saturating_sub(fin) > ANNONCE_AGE_MAX.as_millis() as u64;
+            if trop_vieux || !MODES_ANNONCES.contains(&m.mode.as_str()) {
+                continue;
+            }
             let e = attente.entry(m.id.clone()).or_insert_with(|| Attente {
                 depuis: Instant::now(),
                 lignes: Vec::new(),
                 attendus: BTreeSet::new(),
             });
             e.attendus.remove(&user_id);
-            if !e.lignes.iter().any(|l| l.user_id == user_id) {
+            poser_ligne(&mut e.lignes, user_id, m, rr);
+            // Seul le compétitif a des RR à attendre.
+            let classe = m.mode == "Compétitif";
+            let autres = co.iter().find(|(id, _)| *id == m.id).map(|(_, v)| v.as_slice()).unwrap_or_default();
+            for (autre, resume) in autres {
+                if e.lignes.iter().any(|l| l.user_id == *autre) {
+                    continue;
+                }
+                let siens = annonces.entry(*autre).or_default();
+                if siens.contains(&m.id) {
+                    continue;
+                }
+                noter(siens, &m.id);
+                let notes = par_autrui.entry(*autre).or_default();
+                notes.retain(|id| siens.contains(id));
+                notes.insert(m.id.clone());
                 e.lignes.push(LigneAnnonce {
-                    user_id,
-                    resume: m.clone(),
-                    rr,
+                    user_id: *autre,
+                    resume: resume.clone(),
+                    rr: None,
                     medailles: Vec::new(),
                 });
-            }
-            for autre in autres {
-                if !e.lignes.iter().any(|l| l.user_id == autre) && e.attendus.insert(autre) {
-                    self.pousser(autre, Motif::CoMembre, travaux);
+                if classe {
+                    e.attendus.insert(*autre);
                 }
+                self.pousser(*autre, Motif::CoMembre, travaux);
             }
         }
         n
@@ -1524,6 +1559,33 @@ impl Fil {
             })
             .filter(|a| !a.lignes.is_empty())
             .collect()
+    }
+}
+
+/// Note un match parmi ceux d'un membre, en gardant les
+/// [`ANNONCES_GARDEES`] plus récents.
+fn noter(vus: &mut VecDeque<String>, id: &str) {
+    vus.push_back(id.to_string());
+    while vus.len() > ANNONCES_GARDEES {
+        vus.pop_front();
+    }
+}
+
+/// La ligne du membre dans une annonce : la sienne, lue dans sa propre
+/// fiche, remplace celle qu'un coéquipier avait lue pour lui — même
+/// match, plus ses RR.
+fn poser_ligne(lignes: &mut Vec<LigneAnnonce>, user_id: UserId, m: &MatchResume, rr: Option<(i32, RangValorant)>) {
+    match lignes.iter_mut().find(|l| l.user_id == user_id) {
+        Some(l) => {
+            l.resume = m.clone();
+            l.rr = rr;
+        }
+        None => lignes.push(LigneAnnonce {
+            user_id,
+            resume: m.clone(),
+            rr,
+            medailles: Vec::new(),
+        }),
     }
 }
 
@@ -3247,19 +3309,15 @@ fn region_vlr(r: &str) -> String {
     .to_string()
 }
 
-/// Les autres membres liés qui jouaient ce match, reconnus à leur puuid.
-/// `None` s'il n'y en a pas.
-fn co_membres(m: &Value, moi: &str, lies: &[(UserId, String)]) -> Option<(String, Vec<UserId>)> {
+/// Les autres membres liés qui jouaient ce match, reconnus à leur puuid,
+/// chacun avec sa ligne lue dans ce même match : le match d'un seul
+/// membre donne celles de tout le groupe. `None` s'il n'y en a pas.
+fn co_membres(m: &Value, moi: &str, lies: &[(UserId, String)]) -> Option<(String, Vec<(UserId, MatchResume)>)> {
     let id = m["metadata"]["match_id"].as_str()?.to_string();
-    let puuids: Vec<&str> = m["players"]
-        .as_array()?
+    let autres: Vec<(UserId, MatchResume)> = lies
         .iter()
-        .filter_map(|p| p["puuid"].as_str())
-        .collect();
-    let autres: Vec<UserId> = lies
-        .iter()
-        .filter(|(_, puuid)| puuid != moi && puuids.contains(&puuid.as_str()))
-        .map(|(id, _)| *id)
+        .filter(|(_, puuid)| puuid != moi)
+        .filter_map(|(uid, puuid)| resumer_match(m, puuid, lies).map(|r| (*uid, r)))
         .collect();
     (!autres.is_empty()).then_some((id, autres))
 }
@@ -4011,10 +4069,18 @@ mod tests {
         for interdit in ["Sage", "Omen", "autre", "copain", "Nono", "Inconnu", "p1", "p2"] {
             assert!(!json.contains(interdit), "{interdit} dans {json}");
         }
+        // Les autres membres liés du match, chacun avec sa propre ligne :
+        // l'annonce les a sans attendre leur relecture.
+        let (id, co) = co_membres(&m, "moi", &lies).unwrap();
+        assert_eq!(Some(id.as_str()), m["metadata"]["match_id"].as_str());
+        let co: Vec<(u64, String, u16)> = co.into_iter().map(|(u, r)| (u, r.agent, r.kills)).collect();
+        assert_eq!(co, vec![(2, "Omen".to_string(), 9), (3, "Sage".to_string(), 3)]);
+        assert!(co_membres(&m, "moi", &lies[..1]).is_none(), "seul du groupe : personne d'autre");
         // Un match pas fini ne se résume pas.
         let mut en_cours = m.clone();
         en_cours["metadata"]["is_completed"] = serde_json::json!(false);
         assert!(resumer_match(&en_cours, "moi", &lies).is_none());
+        assert!(co_membres(&en_cours, "moi", &lies).is_none());
         // Un match d'avant la 4.10 n'a ni note ni MVP.
         assert_eq!((r.perf, r.mvp), (0, 0));
     }
@@ -5221,7 +5287,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let co = vec![("neuf".to_string(), vec![2u64])];
+        let co = vec![("neuf".to_string(), vec![(2u64, m("neuf", "Compétitif", recent))])];
         assert_eq!(fil.nouveaux(1, &fiche, &co, &tx), 3);
         // Le coéquipier 2 a été relu, et l'annonce l'attend.
         assert!(matches!(
@@ -5257,6 +5323,100 @@ mod tests {
         assert_eq!(pretes[0].lignes.len(), 2);
         assert_eq!(pretes[0].lignes[0].rr.as_ref().map(|(d, _)| *d), Some(21));
         assert!(fil.pretes().is_empty());
+    }
+
+    /// Le 15/11, cinq membres liés en classée, trois dans l'annonce : les
+    /// deux autres attendaient une relecture que HenrikDev servait sans le
+    /// match (ou refusait d'un 429). Le match d'un seul membre donne
+    /// maintenant les lignes de tout le groupe ; un retardataire y prend
+    /// ses RR tant que l'annonce attend, et ne la redit pas seul ensuite.
+    #[test]
+    fn l_annonce_compte_tout_le_groupe() {
+        let fil = Fil::default();
+        let (tx, rx) = mpsc::channel();
+        let recent = maintenant_ms() - 600_000;
+        let m = |id: &str, mode: &str, agent: &str| MatchResume {
+            id: id.into(),
+            mode: mode.into(),
+            date: recent,
+            carte: "Lotus".into(),
+            agent: agent.into(),
+            manches: (13, 9),
+            gagne: Some(true),
+            ..Default::default()
+        };
+        let rr = |id: &str, delta: i32| PointRR {
+            match_id: id.into(),
+            delta,
+            tier: 14,
+            rr: 50,
+            ..Default::default()
+        };
+        let fiche = |uid: u64, id: &str, mode: &str, delta: Option<i32>| FicheValorant {
+            matchs: vec![m(id, mode, &format!("agent{uid}"))],
+            historique_rr: delta.map(|d| rr(id, d)).into_iter().collect(),
+            ..Default::default()
+        };
+        let co = |id: &str, mode: &str, uids: &[u64]| {
+            vec![(id.to_string(), uids.iter().map(|&u| (u, m(id, mode, &format!("agent{u}")))).collect::<Vec<_>>())]
+        };
+
+        // Le premier lu voit les quatre autres dans le match.
+        assert_eq!(fil.nouveaux(1, &fiche(1, "lotus", "Compétitif", Some(18)), &co("lotus", "Compétitif", &[2, 3, 4, 5]), &tx), 1);
+        let relus: Vec<u64> = rx
+            .try_iter()
+            .filter_map(|t| match t {
+                Travail::Rafraichir { user_id, motif: Motif::CoMembre } => Some(user_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(relus, vec![2, 3, 4, 5], "les coéquipiers sont relus pour leurs RR");
+        assert!(fil.pretes().is_empty(), "en compétitif, l'annonce attend leurs RR");
+        // Le 2 arrive à temps : sa ligne prend ses RR, et sa relance a trouvé.
+        assert_eq!(fil.nouveaux(2, &fiche(2, "lotus", "Compétitif", Some(-14)), &[], &tx), 1);
+        // Les autres non : l'attente passe, l'annonce part à cinq.
+        fil.en_attente.lock().unwrap().get_mut("lotus").unwrap().depuis =
+            Instant::now().checked_sub(ANNONCE_ATTENTE).unwrap();
+        let pretes = fil.pretes();
+        assert_eq!(pretes.len(), 1);
+        let mut lignes: Vec<(u64, &str, Option<i32>)> = pretes[0]
+            .lignes
+            .iter()
+            .map(|l| (l.user_id, l.resume.agent.as_str(), l.rr.as_ref().map(|(d, _)| *d)))
+            .collect();
+        lignes.sort();
+        assert_eq!(
+            lignes,
+            vec![
+                (1, "agent1", Some(18)),
+                (2, "agent2", Some(-14)),
+                (3, "agent3", None),
+                (4, "agent4", None),
+                (5, "agent5", None),
+            ]
+        );
+        let texte = composer(&pretes[0], |id| format!("membre{id}"));
+        assert!((1..=5).all(|id| texte.contains(&format!("membre{id}"))), "{texte}");
+        // Le 3 relu après coup : rien à redire, mais sa relance a trouvé.
+        assert_eq!(fil.nouveaux(3, &fiche(3, "lotus", "Compétitif", Some(20)), &[], &tx), 1);
+        assert!(fil.pretes().is_empty(), "pas de seconde annonce pour le même match");
+        // Relu encore : plus rien de neuf.
+        assert_eq!(fil.nouveaux(3, &fiche(3, "lotus", "Compétitif", Some(20)), &[], &tx), 0);
+
+        // Hors compétitif, rien à attendre : l'annonce part avec tout le monde.
+        assert_eq!(fil.nouveaux(4, &fiche(4, "rapide", "Partie rapide", None), &co("rapide", "Partie rapide", &[5]), &tx), 1);
+        let pretes = fil.pretes();
+        assert_eq!(pretes.len(), 1);
+        assert_eq!(pretes[0].lignes.len(), 2);
+
+        // Un coéquipier qui connaissait déjà le match n'y entre pas deux
+        // fois : le 6, lié après coup, voit le 1 qui l'avait annoncé.
+        assert_eq!(fil.nouveaux(1, &fiche(1, "split", "Non classé", None), &[], &tx), 1);
+        assert_eq!(fil.pretes().len(), 1);
+        assert_eq!(fil.nouveaux(6, &fiche(6, "split", "Non classé", None), &co("split", "Non classé", &[1]), &tx), 1);
+        let pretes = fil.pretes();
+        assert_eq!(pretes.len(), 1);
+        assert_eq!(pretes[0].lignes.iter().map(|l| l.user_id).collect::<Vec<_>>(), vec![6]);
     }
 
     /// Le calendrier ne garde que l'à-venir et l'en-cours, dans l'ordre,
