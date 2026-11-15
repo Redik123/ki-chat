@@ -353,7 +353,11 @@ mod windows_impl {
                 Ok(o) => {
                     // Un curseur envoie un ordre par image : on laisse les
                     // suivants arriver, et seul le dernier sera appliqué.
-                    std::thread::sleep(Duration::from_millis(30));
+                    // Pas pour un niveau changé par un autre programme : il
+                    // est remis tout de suite.
+                    if !matches!(o, Ordre::Change { .. }) {
+                        std::thread::sleep(Duration::from_millis(30));
+                    }
                     vec![o]
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => Vec::new(),
@@ -394,6 +398,15 @@ mod windows_impl {
                                 niveau * 100.0,
                                 voulu * 100.0
                             ));
+                        }
+                        // Par le volume que le gardien tient déjà : sans
+                        // rechercher le micro, quelques millisecondes au lieu
+                        // de soixante (VALORANT baisse à chaque éclat de voix).
+                        if let Some(g) = &garde {
+                            // SAFETY : volume activé par la garde, vivant avec elle.
+                            if unsafe { g.volume.SetMasterVolumeLevelScalar(voulu, &CONTEXTE_KI_CHAT) }.is_ok() {
+                                continue;
+                            }
                         }
                         Ordre::NiveauMicro(voulu)
                     }

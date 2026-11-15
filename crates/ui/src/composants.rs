@@ -1062,7 +1062,7 @@ pub fn curseurs_a_la_largeur(ui: &mut Ui) {
 }
 
 /// Un curseur à la largeur de la colonne, sa valeur à droite. `pas` :
-/// `Some(1.0)` pour des entiers. Rend vrai au changement.
+/// `Some(1.0)` pour des entiers. Rend vrai quand l'utilisateur l'a bougé.
 pub fn curseur(
     ui: &mut Ui,
     valeur: &mut f32,
@@ -1078,7 +1078,13 @@ pub fn curseur(
             s = s.fixed_decimals(0);
         }
     }
-    ui.add(s).changed()
+    let r = ui.add(s);
+    // Un curseur à pas arrondit dès l'affichage une valeur venue d'ailleurs
+    // et la donne pour changée : le niveau du micro baissé à 73,1 % par un
+    // jeu devenait un ordre de ki-chat à 73 %, que la garde du niveau
+    // prenait pour le sien. Seul compte le geste de l'utilisateur — le
+    // pointeur, ou les flèches du clavier quand le curseur a le focus.
+    r.changed() && (r.interact_pointer_pos().is_some() || r.has_focus())
 }
 
 // ---------------------------------------------------------------------
@@ -1508,5 +1514,49 @@ mod tests {
         // Rien ne tient : une colonne ; aucune case : une colonne aussi.
         assert_eq!(colonnes_de_grille(100.0, 180.0, 12.0, 3), 1);
         assert_eq!(colonnes_de_grille(800.0, 180.0, 12.0, 0), 1);
+    }
+
+    #[test]
+    fn un_curseur_ne_se_dit_pas_bouge_quand_il_arrondit_une_valeur_venue_d_ailleurs() {
+        // egui, lui, donne l'arrondi pour un changement…
+        let (egui_change, arrondie) = poser(|ui| {
+            let mut v = 73.1f32;
+            let change = ui.add(egui::Slider::new(&mut v, 0.0..=100.0).step_by(1.0)).changed();
+            (change, v)
+        });
+        assert!(egui_change);
+        assert_eq!(arrondie, 73.0);
+        // … le curseur de ki-ui non : personne n'y a touché.
+        assert!(!poser(|ui| curseur(ui, &mut 73.1, 0.0..=100.0, " %", Some(1.0))));
+        assert!(!poser(|ui| curseur(ui, &mut -4.3, -12.0..=12.0, " dB", Some(0.5))));
+    }
+
+    #[test]
+    fn un_curseur_qu_on_clique_se_dit_bouge() {
+        let ctx = egui::Context::default();
+        let ecran = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let image = |events: Vec<egui::Event>| {
+            let (mut bouge, mut zone, mut v) = (false, egui::Rect::NOTHING, 73.1f32);
+            let entree = egui::RawInput { screen_rect: Some(ecran), events, ..Default::default() };
+            ctx.run_ui(entree, |ui| {
+                bouge = curseur(ui, &mut v, 0.0..=100.0, " %", Some(1.0));
+                zone = ui.min_rect();
+            })
+            .drop_without_applying_deltas();
+            (bouge, zone, v)
+        };
+        let (bouge, zone, _) = image(Vec::new());
+        assert!(!bouge);
+        // Un appui près du début du rail : la valeur suit le pointeur.
+        let ici = egui::pos2(zone.left() + 10.0, zone.center().y);
+        let appui = egui::Event::PointerButton {
+            pos: ici,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        let (bouge, _, v) = image(vec![egui::Event::PointerMoved(ici), appui]);
+        assert!(bouge, "le clic doit compter");
+        assert!(v < 73.0, "{v}");
     }
 }
