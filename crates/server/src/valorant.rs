@@ -489,6 +489,12 @@ pub enum Resultat {
     },
     Fiche {
         user_id: UserId,
+        /// La relecture a apporté du neuf : une partie, un rang, des RR, un
+        /// Riot ID, des médailles… Sinon personne n'a à le savoir — chaque
+        /// membre lié en ligne est relu toutes les trente minutes, et un avis
+        /// à chaque fois faisait tout redemander à ceux qui ont la page
+        /// ouverte, ki-chat réduit derrière le jeu compris.
+        neuf: bool,
     },
 }
 
@@ -2454,19 +2460,23 @@ fn apres_lecture(
             if nouveaux > 0 {
                 etat.sauver_fil();
             }
-            {
+            let neuf = {
                 // Refusées pendant la lecture : elle ne les remet pas.
                 let veut = etat.veut_medailles(user_id);
                 let mut fiches = etat.fiches.lock().unwrap();
-                let mut fiche = match fiches.remove(&user_id) {
+                let ancienne = fiches.remove(&user_id);
+                let avant = ancienne.clone();
+                let mut fiche = match ancienne {
                     Some(ancienne) => fusionner(ancienne, fiche),
                     None => fiche,
                 };
                 if !veut {
                     fiche.medailles = None;
                 }
+                let neuf = avant.is_none_or(|avant| !meme_fiche(&avant, &fiche));
                 fiches.insert(user_id, fiche);
-            }
+                neuf
+            };
             etat.sauver_fiches();
             // Le compte a changé de Riot ID — même puuid, la lecture vient
             // de le dire : le lien suit, sans requête ni geste du membre.
@@ -2487,7 +2497,7 @@ fn apres_lecture(
                     );
                 }
             }
-            Some(Resultat::Fiche { user_id })
+            Some(Resultat::Fiche { user_id, neuf })
         }
         Err(e) => {
             tracing::warn!(
@@ -2876,6 +2886,21 @@ fn fiche_archivee(matchs: &Value, points: &Value) -> FicheValorant {
 /// plafonné à [`MATCHS_GARDES`] et [`HISTORIQUE_GARDES`]. Une neuve sans
 /// match (un `v4/matches` en 429) laisse les anciens en place ; idem pour
 /// l'historique.
+/// Deux états d'une fiche disent-ils la même chose ? Les dates de relecture
+/// (de la fiche, des médailles) n'en font pas partie : relire sans rien
+/// trouver de neuf ne change rien pour qui regarde.
+fn meme_fiche(a: &FicheValorant, b: &FicheValorant) -> bool {
+    let sans_dates = |f: &FicheValorant| {
+        let mut f = f.clone();
+        f.maj = 0;
+        if let Some(m) = f.medailles.as_mut() {
+            m.maj = 0;
+        }
+        f
+    };
+    sans_dates(a) == sans_dates(b)
+}
+
 fn fusionner(ancienne: FicheValorant, neuve: FicheValorant) -> FicheValorant {
     let mut fiche = neuve;
     if fiche.niveau == 0 {
@@ -5585,14 +5610,23 @@ mod tests {
             maj: ms,
             ..Default::default()
         };
-        let r = apres_lecture(&v.etat, 1, &c1, relance, Ok((fiche, Vec::new())), travaux);
-        assert!(matches!(r, Some(Resultat::Fiche { user_id: 1 })));
+        let r = apres_lecture(&v.etat, 1, &c1, relance, Ok((fiche.clone(), Vec::new())), travaux);
+        assert!(matches!(r, Some(Resultat::Fiche { user_id: 1, neuf: true })), "une première fiche est du neuf");
         assert_eq!(
             v.etat.fil.relances.lock().unwrap().get(&1).map(|r| (r.essai, r.max)),
             Some((1, 3))
         );
         assert!(!v.etat.fil.derniere_tentative.lock().unwrap().contains_key(&1));
         assert_eq!(v.etat.fiches.lock().unwrap().get(&1).map(|f| f.maj), Some(ms));
+        // Relue plus tard sans rien de nouveau : la fiche se date, mais
+        // personne n'est prévenu. Un rang qui bouge, si.
+        let relue = FicheValorant { maj: ms + 60_000, ..fiche.clone() };
+        let r = apres_lecture(&v.etat, 1, &c1, Motif::Periodique, Ok((relue, Vec::new())), travaux);
+        assert!(matches!(r, Some(Resultat::Fiche { user_id: 1, neuf: false })), "rien de neuf : pas d'avis");
+        assert_eq!(v.etat.fiches.lock().unwrap().get(&1).map(|f| f.maj), Some(ms + 60_000));
+        let promu = FicheValorant { maj: ms + 120_000, rang: RangValorant { tier: 21, rr: 12, ..Default::default() }, ..fiche };
+        let r = apres_lecture(&v.etat, 1, &c1, Motif::Periodique, Ok((promu, Vec::new())), travaux);
+        assert!(matches!(r, Some(Resultat::Fiche { user_id: 1, neuf: true })), "un rang qui bouge : avis");
         // La dernière relance sans rien de neuf n'en reprogramme pas.
         v.etat.fil.relances.lock().unwrap().clear();
         let fiche = FicheValorant {

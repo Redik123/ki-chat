@@ -323,7 +323,9 @@ async fn main() -> anyhow::Result<()> {
                                 state.valorant_a_change();
                             }
                         }
-                        valorant::Resultat::Fiche { user_id } => {
+                        // Relue sans rien de neuf : personne n'a à le savoir.
+                        valorant::Resultat::Fiche { neuf: false, .. } => {}
+                        valorant::Resultat::Fiche { user_id, neuf: true } => {
                             // Un renommage chez Riot passe aussi par ici : son
                             // client garde le bon Riot ID de ses comptes.
                             state.send_to(

@@ -2369,9 +2369,13 @@ fn handle_msg(
         }
         ClientMsg::SoireeValorant { depuis } => {
             // Tirée des fiches du cache, comme la page du groupe : rien ne
-            // part vers HenrikDev.
-            let parties = state.valorant.soiree(depuis);
-            let _ = tx.send(crate::valorant::message_soiree(depuis, parties));
+            // part vers HenrikDev. Hors de la boucle asynchrone, comme les
+            // parties du mois : elle relaie aussi la voix.
+            let (state, tx) = (state.clone(), tx.clone());
+            tokio::task::spawn_blocking(move || {
+                let parties = state.valorant.soiree(depuis);
+                let _ = tx.send(crate::valorant::message_soiree(depuis, parties));
+            });
         }
         ClientMsg::MatchsValorant { depuis, apres } => {
             // Un curseur vient d'une page qu'on a rendue : un identifiant
@@ -2401,7 +2405,11 @@ fn handle_msg(
             // Les fiches du cache, résumées et avec leur bilan, le pseudo
             // de chacun en tête : rien ne part vers HenrikDev pour ouvrir
             // la page. `message_stats` choisit combien de matchs et de
-            // points par membre pour que la ligne tienne sous le budget.
+            // points par membre pour que la ligne tienne sous le budget —
+            // plusieurs sérialisations de ~150 Ko : hors de la boucle
+            // asynchrone, qui relaie aussi la voix.
+            let (state, tx) = (state.clone(), tx.clone());
+            tokio::task::spawn_blocking(move || {
             let pseudos: std::collections::HashMap<_, _> = state
                 .accounts
                 .list(&state.roles)
@@ -2427,6 +2435,7 @@ fn handle_msg(
             let esports = state.valorant.esports();
             let activite = state.valorant.activite();
             let _ = tx.send(crate::valorant::message_stats(resumes, esports, activite));
+            });
         }
         ClientMsg::History { limit } => {
             let Some(channel) = current_channel(state, user_id, jeton) else {
