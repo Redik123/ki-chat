@@ -69,6 +69,9 @@ pub struct EtatMateriel {
     /// Le dernier ordre que la carte a refusé, en clair — sinon l'interface
     /// affichait « réglé » sur un réglage qui n'avait pas pris.
     pub derniere_erreur: Option<String>,
+    /// Le niveau du micro que ki-chat garde (« % » Windows), s'il en garde
+    /// un : voir [`Ordre::Garder`].
+    pub niveau_garde: Option<f32>,
 }
 
 /// Ce que l'interface demande au fil du matériel.
@@ -86,6 +89,16 @@ pub enum Ordre {
     NiveauMicroDb(f32),
     /// Un gain d'amplification du micro, en dB.
     Ampli { id: String, db: f32 },
+    /// Garder le niveau du micro, en « % » Windows : un autre programme qui
+    /// le change — le contrôle automatique du gain d'une voix de jeu, le
+    /// logiciel d'une carte son — le voit remis aussitôt. Les réglages faits
+    /// par ki-chat (curseur, calibrage) déplacent le niveau gardé avec eux.
+    /// `None` : ne plus rien garder.
+    Garder(Option<f32>),
+    /// Windows signale qu'un autre programme a changé le niveau du micro
+    /// (envoyé par le gardien, pas par l'interface) : `contexte` est
+    /// l'empreinte que ce programme a donnée.
+    Change { niveau: f32, contexte: String },
     /// Réveil : la page vient de s'ouvrir.
     Eveil,
 }
@@ -116,10 +129,10 @@ impl Materiel {
         #[cfg(windows)]
         let ordres = {
             let (tx, rx) = mpsc::channel();
-            let (etat_fil, eveil_fil) = (etat.clone(), eveil.clone());
+            let (etat_fil, eveil_fil, soi) = (etat.clone(), eveil.clone(), tx.clone());
             std::thread::Builder::new()
                 .name("materiel-audio".into())
-                .spawn(move || windows_impl::boucle(etat_fil, rx, eveil_fil, depart))
+                .spawn(move || windows_impl::boucle(etat_fil, rx, eveil_fil, depart, soi))
                 .ok()
                 .map(|_| tx)
         };
@@ -155,7 +168,11 @@ impl Materiel {
                     if let Some(v) = e.entree.as_mut() {
                         v.scalaire = s.clamp(0.0, 1.0);
                     }
+                    if e.niveau_garde.is_some() {
+                        e.niveau_garde = Some(s.clamp(0.0, 1.0));
+                    }
                 }
+                Ordre::Garder(n) => e.niveau_garde = n.map(|n| n.clamp(0.0, 1.0)),
                 Ordre::NiveauMicroDb(db) => {
                     if let Some(v) = e.entree.as_mut() {
                         v.db = db.clamp(v.min_db, v.max_db);
@@ -166,7 +183,7 @@ impl Materiel {
                         g.db = caler(*db, g.min_db, g.max_db, g.pas_db);
                     }
                 }
-                Ordre::Suivre { .. } | Ordre::Eveil => {}
+                Ordre::Suivre { .. } | Ordre::Change { .. } | Ordre::Eveil => {}
             }
         }
         let _ = tx.send(ordre);
@@ -248,10 +265,64 @@ mod windows_impl {
     use crate::wasapi;
     use std::collections::{HashMap, HashSet};
     use windows::core::{Interface, GUID, PWSTR};
-    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-    use windows::Win32::Media::Audio::{
-        IAudioVolumeLevel, IConnector, IDeviceTopology, IMMDevice, IPart,
+    use windows::core::implement;
+    use windows::Win32::Media::Audio::Endpoints::{
+        IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
     };
+    use windows::Win32::Media::Audio::{
+        IAudioVolumeLevel, IConnector, IDeviceTopology, IMMDevice, IPart, AUDIO_VOLUME_NOTIFICATION_DATA,
+    };
+
+    /// L'empreinte que ki-chat donne à Windows quand il règle le niveau du
+    /// micro : un changement qui la porte est le sien, le gardien le laisse
+    /// passer.
+    const CONTEXTE_KI_CHAT: GUID = GUID::from_u128(0x6b69_6368_6174_4e69_7665_6175_4d69_6372);
+
+    /// Prévenu par Windows de chaque changement du volume du micro ; ceux
+    /// d'un autre programme partent au fil du matériel.
+    #[implement(IAudioEndpointVolumeCallback)]
+    struct Gardien {
+        ordres: mpsc::Sender<Ordre>,
+    }
+
+    impl IAudioEndpointVolumeCallback_Impl for Gardien_Impl {
+        fn OnNotify(&self, pnotify: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> windows::core::Result<()> {
+            // SAFETY : Windows passe une notification valide le temps de
+            // l'appel ; elle n'est lue que pendant celui-ci.
+            if let Some(n) = unsafe { pnotify.as_ref() } {
+                if n.guidEventContext != CONTEXTE_KI_CHAT {
+                    let _ = self.ordres.send(Ordre::Change { niveau: n.fMasterVolume, contexte: format!("{:?}", n.guidEventContext) });
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// Le gardien inscrit sur un micro, désinscrit en partant.
+    struct Garde {
+        volume: IAudioEndpointVolume,
+        rappel: IAudioEndpointVolumeCallback,
+    }
+
+    impl Garde {
+        fn poser(suivis: &(Option<String>, Option<String>), soi: &mpsc::Sender<Ordre>) -> anyhow::Result<Self> {
+            let volume = volume_de(&peripherique(suivis.0.as_deref(), true)?.0)?;
+            let rappel: IAudioEndpointVolumeCallback = Gardien { ordres: soi.clone() }.into();
+            // SAFETY : le rappel vit aussi longtemps que la garde, qui le
+            // désinscrit avant de le lâcher.
+            unsafe { volume.RegisterControlChangeNotify(&rappel)? };
+            Ok(Self { volume, rappel })
+        }
+    }
+
+    impl Drop for Garde {
+        fn drop(&mut self) {
+            // SAFETY : désinscrit le rappel inscrit par `poser`.
+            unsafe {
+                let _ = self.volume.UnregisterControlChangeNotify(&self.rappel);
+            }
+        }
+    }
     use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED};
 
     /// Le fil du matériel : dort tant que la page est fermée, relit l'état
@@ -263,12 +334,17 @@ mod windows_impl {
         rx: mpsc::Receiver<Ordre>,
         eveil: Arc<AtomicU64>,
         depart: Instant,
+        soi: mpsc::Sender<Ordre>,
     ) {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
         let mut suivis: (Option<String>, Option<String>) = (None, None);
         let mut prises = Prises::new();
+        // Le niveau du micro gardé, et le gardien inscrit sur ce micro.
+        let mut niveau_garde: Option<f32> = None;
+        let mut garde: Option<Garde> = None;
+        let mut dernier_journal: Option<Instant> = None;
         loop {
             let depuis = (depart.elapsed().as_millis() as u64).saturating_sub(eveil.load(Ordering::Relaxed));
             let eveille = depuis < SOMMEIL.as_millis() as u64;
@@ -289,17 +365,72 @@ mod windows_impl {
             }
             let mut erreur = None;
             for ordre in dernier_de_chaque(ordres) {
-                if let Ordre::Suivre { entree, sortie } = &ordre {
-                    suivis = (entree.clone(), sortie.clone());
-                    continue;
+                let ordre = match ordre {
+                    Ordre::Suivre { entree, sortie } => {
+                        suivis = (entree, sortie);
+                        // Le gardien suit le micro : il se repose plus bas.
+                        garde = None;
+                        continue;
+                    }
+                    Ordre::Garder(n) => {
+                        niveau_garde = n.map(|n| n.clamp(0.0, 1.0));
+                        if niveau_garde.is_none() {
+                            garde = None;
+                        }
+                        continue;
+                    }
+                    Ordre::Change { niveau, contexte } => {
+                        let Some(voulu) = niveau_garde else { continue };
+                        if (niveau - voulu).abs() < 0.005 {
+                            continue;
+                        }
+                        // Une fois par minute au plus dans le journal : un
+                        // programme qui baisse en boucle n'y écrit pas à chaque fois.
+                        if dernier_journal.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+                            dernier_journal = Some(Instant::now());
+                            crate::journal(format!(
+                                "niveau du micro changé par un autre programme ({:.0} % → {:.0} %, empreinte {contexte}) : remis à {:.0} %",
+                                voulu * 100.0,
+                                niveau * 100.0,
+                                voulu * 100.0
+                            ));
+                        }
+                        Ordre::NiveauMicro(voulu)
+                    }
+                    autre => autre,
+                };
+                if let (Ordre::NiveauMicro(s), Some(_)) = (&ordre, niveau_garde) {
+                    niveau_garde = Some(s.clamp(0.0, 1.0));
                 }
                 if let Err(e) = appliquer(&ordre, &suivis, &mut prises) {
                     tracing::warn!("réglage matériel refusé ({ordre:?}) : {e:#}");
                     erreur = Some(format!("la carte a refusé le réglage : {e}"));
                 }
+                // Un calibrage raisonne en dB : le niveau gardé le suit.
+                if let (Ordre::NiveauMicroDb(_), Some(_)) = (&ordre, niveau_garde) {
+                    if let Some(s) = lire_niveau(&suivis) {
+                        niveau_garde = Some(s);
+                    }
+                }
+            }
+            // Le gardien posé sur le micro suivi, et le niveau remis s'il a
+            // bougé pendant que personne ne gardait (ki-chat fermé).
+            if let (Some(voulu), None) = (niveau_garde, garde.as_ref()) {
+                match Garde::poser(&suivis, &soi) {
+                    Ok(g) => {
+                        garde = Some(g);
+                        if lire_niveau(&suivis).is_some_and(|s| (s - voulu).abs() >= 0.005) {
+                            if let Err(e) = appliquer(&Ordre::NiveauMicro(voulu), &suivis, &mut prises) {
+                                tracing::warn!("niveau du micro gardé, mais pas remis : {e:#}");
+                            }
+                        }
+                    }
+                    Err(e) => tracing::warn!("garde du niveau du micro impossible : {e:#}"),
+                }
             }
             let mut releve = lire(&suivis, &mut prises, &etat);
             releve.derniere_erreur = erreur;
+            releve.niveau_garde = niveau_garde;
             *etat.lock().unwrap() = releve;
         }
     }
@@ -330,6 +461,13 @@ mod windows_impl {
 
     fn volume_de(device: &IMMDevice) -> anyhow::Result<IAudioEndpointVolume> {
         Ok(unsafe { device.Activate(CLSCTX_ALL, None)? })
+    }
+
+    /// Le niveau du micro suivi, en « % » Windows.
+    fn lire_niveau(suivis: &(Option<String>, Option<String>)) -> Option<f32> {
+        let v = volume_de(&peripherique(suivis.0.as_deref(), true).ok()?.0).ok()?;
+        // SAFETY : lecture seule d'un volume tout juste activé.
+        unsafe { v.GetMasterVolumeLevelScalar() }.ok()
     }
 
     fn lire_volume(v: &IAudioEndpointVolume) -> anyhow::Result<Volume> {
@@ -514,15 +652,17 @@ mod windows_impl {
                         v.SetChannelVolumeLevelScalar(1, d, aucun)?;
                     }
                 }
+                // Les réglages du micro portent l'empreinte de ki-chat : le
+                // gardien ne les prend pas pour ceux d'un autre programme.
                 Ordre::NiveauMicro(s) => {
                     let v = volume_de(&peripherique(suivis.0.as_deref(), true)?.0)?;
-                    v.SetMasterVolumeLevelScalar(s.clamp(0.0, 1.0), aucun)?;
+                    v.SetMasterVolumeLevelScalar(s.clamp(0.0, 1.0), &CONTEXTE_KI_CHAT)?;
                 }
                 Ordre::NiveauMicroDb(db) => {
                     let v = volume_de(&peripherique(suivis.0.as_deref(), true)?.0)?;
                     let (mut min, mut max, mut pas) = (0f32, 0f32, 0f32);
                     v.GetVolumeRange(&mut min, &mut max, &mut pas)?;
-                    v.SetMasterVolumeLevel(caler(*db, min, max, 0.0), aucun)?;
+                    v.SetMasterVolumeLevel(caler(*db, min, max, 0.0), &CONTEXTE_KI_CHAT)?;
                 }
                 Ordre::Ampli { id, db } => {
                     let (d, _) = peripherique(suivis.0.as_deref(), true)?;
@@ -535,7 +675,7 @@ mod windows_impl {
                     let v = activer_volume(&part)?;
                     v.SetLevelUniform(caler(*db, g.min_db, g.max_db, g.pas_db), None)?;
                 }
-                Ordre::Suivre { .. } | Ordre::Eveil => {}
+                Ordre::Suivre { .. } | Ordre::Garder(_) | Ordre::Change { .. } | Ordre::Eveil => {}
             }
         }
         Ok(())

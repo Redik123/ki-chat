@@ -325,6 +325,9 @@ impl KiApp {
                     let mut pct = niveau.scalaire * 100.0;
                     if curseur(ui, &mut pct, 0.0..=100.0, " %", Some(1.0)) {
                         materiel.ordonner(Ordre::NiveauMicro(pct / 100.0));
+                        if self.audio.niveau_micro_garde.is_some() {
+                            self.audio.niveau_micro_garde = Some(pct / 100.0);
+                        }
                     }
                     ui::precision(
                         ui,
@@ -339,6 +342,18 @@ impl KiApp {
                                 ""
                             }
                         ),
+                    );
+                });
+                ui::ligne(ui, "", |ui| {
+                    let mut garder = self.audio.niveau_micro_garde.is_some();
+                    if ui::interrupteur(ui, &mut garder, "Garder ce niveau").changed() {
+                        self.audio.niveau_micro_garde = garder.then_some(niveau.scalaire);
+                    }
+                    ui::precision(
+                        ui,
+                        "Si un autre programme le change — la voix d'un jeu, le logiciel de la carte son, \
+                         un appel dans le navigateur —, ki-chat le remet aussitôt, et note dans son journal \
+                         l'empreinte du programme. Pour le changer, utilise le curseur d'ici.",
                     );
                 });
                 for g in &etat.amplis {
@@ -875,6 +890,39 @@ impl KiApp {
         let sature = ecretees >= SATURATION_SOUTENUE;
         let texte = self.conclure_calibrage(cal.crete, sature, ecretees, etat);
         self.vocal.calibrage_verdict = Some((Instant::now(), texte));
+    }
+
+    /// « Garder ce niveau » : tant que la case est cochée, le fil du matériel
+    /// suit le micro choisi et remet son niveau dès qu'un autre programme le
+    /// change — page Casque ouverte ou non, ki-chat réduit compris. Ce que le
+    /// fil garde (le curseur, un calibrage ont pu le déplacer) revient dans
+    /// les réglages, pour le lancement suivant. Sans la case, rien ne
+    /// démarre : le fil du matériel ne naît qu'au besoin.
+    pub(crate) fn garder_le_niveau_du_micro(&mut self) {
+        let voulu = self.audio.niveau_micro_garde;
+        let micro = self.audio.pref_input.clone();
+        let pose = voulu.map(|n| (micro.clone(), n.to_bits()));
+        if self.vocal.garde_posee == pose {
+            if voulu.is_some() {
+                if let Some(garde) = Materiel::global().etat().niveau_garde {
+                    if Some(garde) != voulu {
+                        self.audio.niveau_micro_garde = Some(garde);
+                        self.vocal.garde_posee = Some((micro, garde.to_bits()));
+                    }
+                }
+            }
+            return;
+        }
+        let materiel = Materiel::global();
+        if voulu.is_some() {
+            let suivi = (micro, self.audio.pref_output.clone());
+            if self.vocal.materiel_suivi.as_ref() != Some(&suivi) {
+                materiel.ordonner(Ordre::Suivre { entree: suivi.0.clone(), sortie: suivi.1.clone() });
+                self.vocal.materiel_suivi = Some(suivi);
+            }
+        }
+        materiel.ordonner(Ordre::Garder(voulu));
+        self.vocal.garde_posee = pose;
     }
 
     fn conclure_calibrage(&self, crete: f32, sature: bool, ecretees: u64, etat: &EtatMateriel) -> String {

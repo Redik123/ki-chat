@@ -4028,6 +4028,10 @@ impl KiApp {
             self.send(ClientMsg::SuivreValorant { oui });
         }
 
+        // « Garder ce niveau » du micro : posé ou retiré auprès du fil du
+        // matériel, page Casque ouverte ou non.
+        self.garder_le_niveau_du_micro();
+
         // Géométrie : on ne restaure que « maximisée », et on suit l'état
         // courant pour le réenregistrer. Cf. `main` pour le pourquoi.
         if self.restore_maximized {

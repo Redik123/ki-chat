@@ -28,6 +28,10 @@ pub(crate) struct ReglagesAudio {
     /// Le micro et la sortie choisis (`None` : ceux de Windows).
     pub(crate) pref_input: Option<String>,
     pub(crate) pref_output: Option<String>,
+    /// « Garder ce niveau » (page Casque) : le niveau du micro, en « % »
+    /// Windows, que ki-chat remet quand un autre programme le change.
+    /// `None` : la case est décochée.
+    pub(crate) niveau_micro_garde: Option<f32>,
     /// Moteur audio Windows natif (WASAPI direct) — cpal si décoché.
     pub(crate) native_audio: bool,
     /// Mode brut du micro : demande à Windows d'ignorer les effets tiers
@@ -130,6 +134,7 @@ impl ReglagesAudio {
             hotkey_sourd: PttKey::from_id(&get("hotkey_sourd", "")),
             pref_input: Some(get("input_device", "")).filter(|s| !s.is_empty()),
             pref_output: Some(get("output_device", "")).filter(|s| !s.is_empty()),
+            niveau_micro_garde: get("mic_level_hold", "").parse().ok().filter(|n: &f32| (0.0..=1.0).contains(n)),
             native_audio: get("native_audio", "on") != "off",
             raw_mic: get("raw_mic", "off") == "on",
             comms_mic: get("comms_mic", "off") == "on",
@@ -203,6 +208,7 @@ impl ReglagesAudio {
         storage.set_string("hotkey_sourd", touche(self.hotkey_sourd));
         storage.set_string("input_device", self.pref_input.clone().unwrap_or_default());
         storage.set_string("output_device", self.pref_output.clone().unwrap_or_default());
+        storage.set_string("mic_level_hold", self.niveau_micro_garde.map(|n| n.to_string()).unwrap_or_default());
         storage.set_string("native_audio", on_off(self.native_audio));
         storage.set_string("raw_mic", on_off(self.raw_mic));
         storage.set_string("comms_mic", on_off(self.comms_mic));
@@ -285,6 +291,9 @@ pub(crate) struct Vocal {
     pub(crate) calibrage_verdict: Option<(std::time::Instant, String)>,
     /// Les périphériques que suit le fil du matériel (dernier ordre donné).
     pub(crate) materiel_suivi: Option<(Option<String>, Option<String>)>,
+    /// La garde du niveau du micro posée auprès du fil du matériel : le
+    /// micro suivi et le niveau (ses bits), pour ne la reposer qu'au besoin.
+    pub(crate) garde_posee: Option<(Option<String>, u32)>,
     pub(crate) loopback: bool,
     /// Le dernier essai « enregistrer et réécouter » gardé en WAV (son
     /// numéro), et le dossier où il l'a été.
@@ -333,6 +342,7 @@ impl Vocal {
             calibrage_micro: None,
             calibrage_verdict: None,
             materiel_suivi: None,
+            garde_posee: None,
             loopback: false,
             essai_garde: 0,
             essai_dossier: None,
@@ -592,6 +602,7 @@ mod tests {
         r.hotkey_sourd = PttKey::from_id("f6");
         r.pref_input = Some("Micro d'essai".into());
         r.pref_output = Some("Casque d'essai".into());
+        r.niveau_micro_garde = Some(0.83);
         r.native_audio = !r.native_audio;
         r.raw_mic = !r.raw_mic;
         r.comms_mic = !r.comms_mic;
@@ -662,7 +673,7 @@ mod tests {
         for (cle, valeur) in &range.0 {
             assert_ne!(d_origine.0.get(cle), Some(valeur), "« {cle} » garde sa valeur d'origine dans ce test");
         }
-        assert_eq!(range.0.len(), 45, "une clé de plus ou de moins : mettre ce test à jour avec elle");
+        assert_eq!(range.0.len(), 46, "une clé de plus ou de moins : mettre ce test à jour avec elle");
     }
 
     #[test]
