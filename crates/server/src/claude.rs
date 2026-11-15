@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use ki_protocol::{ChannelId, ChannelKind, EtatClaude, MessageClaude, ModeleClaude, ServerMsg, UsageClaude, UserId};
+use ki_protocol::{ChannelId, ChannelKind, EtatClaude, FicheValorant, MessageClaude, ModeleClaude, ServerMsg, UsageClaude, UserId};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -675,11 +675,25 @@ fn outils() -> Value {
         ),
         outil(
             "stats_valorant",
-            "Le rang VALORANT et le bilan récent (7 et 30 jours) des membres qui ont lié leur compte Riot.",
+            "Les stats VALORANT des membres qui ont lié leur compte Riot : rang, RR et meilleur rang atteint, série en \
+             cours et forme des dix dernières parties, puis le bilan des parties classées sur 7 et 30 jours — victoires \
+             et défaites, K/D, KDA, ACS, ADR, tirs à la tête, KAST, premiers kills — et leurs agents, cartes et duos \
+             du mois. Pour comparer des joueurs ou faire un classement.",
             json!({
                 "pseudo": {"type": "string", "description": "Le pseudo ki-chat d'un membre, ou une chaîne vide pour tout le groupe."},
             }),
             json!(["pseudo"]),
+        ),
+        outil(
+            "parties_valorant",
+            "Les dernières parties VALORANT, une ligne chacune : date, mode, carte, agent, résultat, K/D/A, score, \
+             RR gagnés ou perdus, MVP, et les autres membres du groupe qui y jouaient. D'un membre, ou du groupe \
+             (les parties où au moins un membre jouait).",
+            json!({
+                "pseudo": {"type": "string", "description": "Le pseudo ki-chat d'un membre, ou une chaîne vide pour le groupe."},
+                "nombre": {"type": "integer", "description": "Combien de parties, de 1 à 30, les plus récentes d'abord."},
+            }),
+            json!(["pseudo", "nombre"]),
         ),
         outil(
             "notes_de_version",
@@ -1001,6 +1015,7 @@ fn etape(nom: &str, entree: &Value) -> String {
         },
         "qui_est_la" => "regarde qui est connecté".into(),
         "stats_valorant" => "consulte les stats VALORANT".into(),
+        "parties_valorant" => "regarde les parties VALORANT".into(),
         "notes_de_version" => "lit les notes de version".into(),
         _ => "réfléchit".into(),
     }
@@ -1127,6 +1142,170 @@ fn presence(membres: &[ki_protocol::Member], visibles: &HashMap<ChannelId, Strin
     lignes.join("\n")
 }
 
+/// Un nombre à une décimale près, ou un tiret quand il n'y a rien à mesurer.
+fn chiffre(v: Option<f32>, decimales: usize) -> String {
+    v.map_or_else(|| "—".into(), |v| format!("{v:.decimales$}"))
+}
+
+/// Un bilan sur une ligne : ce que la page VALORANT montre.
+fn bilan_en_texte(b: &ki_protocol::Bilan) -> String {
+    if b.matchs == 0 {
+        return "aucune partie classée".into();
+    }
+    format!(
+        "{} parties, {} V / {} D ({} % de victoires) · K/D {} · KDA {} · ACS {} · ADR {} · têtes {} % · KAST {} % · premiers kills {} par partie",
+        b.matchs,
+        b.victoires,
+        b.defaites,
+        chiffre(b.victoires_pct(), 0),
+        chiffre(b.kd(), 2),
+        chiffre(b.kda(), 2),
+        chiffre(b.acs(), 0),
+        chiffre(b.adr(), 0),
+        chiffre(b.tete_pct(), 0),
+        chiffre(b.kast_pct(), 0),
+        chiffre(b.fk_par_match(), 1),
+    )
+}
+
+/// Les stats de chaque membre : un bloc de quelques lignes.
+fn stats_en_texte(
+    membres: &[(String, FicheValorant, ki_protocol::BilanMembre)],
+    noms: impl Fn(UserId) -> Option<String>,
+) -> String {
+    let compte = |liste: &[(String, u16, u16)]| {
+        liste.iter().map(|(nom, matchs, victoires)| format!("{nom} ({matchs} parties, {victoires} V)")).collect::<Vec<_>>().join(", ")
+    };
+    membres
+        .iter()
+        .map(|(pseudo, fiche, b)| {
+            let mut lignes = vec![format!(
+                "{pseudo} ({}) : {}, {} RR{}",
+                fiche.riot_id,
+                ki_protocol::nom_de_rang(fiche.rang.tier),
+                fiche.rang.rr,
+                fiche.pic.as_ref().map_or_else(String::new, |p| format!(" · meilleur rang atteint : {}", ki_protocol::nom_de_rang(p.tier))),
+            )];
+            let forme: String = b.forme.iter().map(|r| match r { 1 => 'V', -1 => 'D', _ => 'N' }).collect();
+            let serie = match b.serie {
+                0 => String::new(),
+                s if s > 0 => format!("série : {s} victoires de suite · "),
+                s => format!("série : {} défaites de suite · ", -s),
+            };
+            if !forme.is_empty() || !serie.is_empty() {
+                lignes.push(format!("  {serie}forme (de la plus récente à la plus ancienne) : {forme}"));
+            }
+            lignes.push(format!("  7 jours : {}", bilan_en_texte(&b.sept_jours)));
+            lignes.push(format!("  30 jours : {}", bilan_en_texte(&b.trente_jours)));
+            if !b.agents.is_empty() {
+                lignes.push(format!("  agents du mois : {}", compte(&b.agents)));
+            }
+            if !b.cartes.is_empty() {
+                lignes.push(format!("  cartes du mois : {}", compte(&b.cartes)));
+            }
+            let duos: Vec<String> = b
+                .duos
+                .iter()
+                .filter_map(|(id, matchs, victoires)| Some(format!("{} ({matchs} parties, {victoires} V)", noms(*id)?)))
+                .collect();
+            if !duos.is_empty() {
+                lignes.push(format!("  joue le plus avec : {}", duos.join(", ")));
+            }
+            lignes.join("\n")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Une date de partie à l'heure du serveur, comme dans le contexte donné à
+/// Claude.
+fn date_de_partie(ms: u64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms as i64)
+        .map(|d| d.with_timezone(&chrono::Local).format("%d/%m %H:%M").to_string())
+        .unwrap_or_else(|| "?".into())
+}
+
+fn issue_en_texte(gagne: Option<bool>, (g, p): (u8, u8)) -> String {
+    match gagne {
+        Some(true) => format!("victoire {g}-{p}"),
+        Some(false) => format!("défaite {g}-{p}"),
+        None => format!("égalité {g}-{p}"),
+    }
+}
+
+fn mvp_en_texte(mvp: u8) -> &'static str {
+    match mvp {
+        ki_protocol::MVP_DU_MATCH => " · MVP du match",
+        ki_protocol::MVP_D_EQUIPE => " · MVP de l'équipe",
+        _ => "",
+    }
+}
+
+fn rr_en_texte(delta: Option<i32>) -> String {
+    match delta {
+        Some(d) if d >= 0 => format!(" · +{d} RR"),
+        Some(d) => format!(" · {d} RR"),
+        None => String::new(),
+    }
+}
+
+/// Les dernières parties d'un membre, une ligne chacune.
+fn parties_d_un_membre_en_texte(pseudo: &str, fiche: &FicheValorant, nombre: usize, noms: impl Fn(UserId) -> Option<String>) -> String {
+    let mut matchs: Vec<&ki_protocol::MatchResume> = fiche.matchs.iter().collect();
+    matchs.sort_by_key(|m| std::cmp::Reverse(m.date));
+    if matchs.is_empty() {
+        return format!("aucune partie connue pour {pseudo}");
+    }
+    let mut lignes = vec![format!("Les dernières parties de {pseudo} (heure du serveur) :")];
+    for m in matchs.into_iter().take(nombre) {
+        let delta = fiche.historique_rr.iter().find(|p| p.match_id == m.id).map(|p| p.delta);
+        let avec: Vec<String> = m.avec.iter().filter_map(|id| noms(*id)).collect();
+        lignes.push(format!(
+            "- {} · {} · {} · {} · {} · {}/{}/{} · score {}{}{}{}",
+            date_de_partie(m.date),
+            m.mode,
+            m.carte,
+            m.agent,
+            issue_en_texte(m.gagne, m.manches),
+            m.kills,
+            m.deaths,
+            m.assists,
+            m.score,
+            rr_en_texte(delta),
+            mvp_en_texte(m.mvp),
+            if avec.is_empty() { String::new() } else { format!(" · avec {}", avec.join(", ")) },
+        ));
+    }
+    lignes.join("\n")
+}
+
+/// Les dernières parties du groupe : par partie, chaque membre qui y jouait.
+fn parties_du_groupe_en_texte(mut parties: Vec<ki_protocol::PartieSoiree>, nombre: usize, noms: impl Fn(UserId) -> Option<String>) -> String {
+    parties.sort_by_key(|p| std::cmp::Reverse(p.date));
+    let mut lignes = vec!["Les dernières parties du groupe (heure du serveur) :".to_string()];
+    for p in parties.into_iter().take(nombre) {
+        let joueurs: Vec<String> = p
+            .joueurs
+            .iter()
+            .map(|j| {
+                format!(
+                    "{} ({}, {}, {}/{}/{}{}{})",
+                    noms(j.user_id).unwrap_or_else(|| format!("membre {}", j.user_id)),
+                    j.agent,
+                    issue_en_texte(j.gagne, j.manches),
+                    j.kills,
+                    j.deaths,
+                    j.assists,
+                    rr_en_texte(j.delta_rr),
+                    mvp_en_texte(j.mvp),
+                )
+            })
+            .collect();
+        lignes.push(format!("- {} · {} · {} : {}", date_de_partie(p.date), p.mode, p.carte, joueurs.join(" ; ")));
+    }
+    lignes.join("\n")
+}
+
 /// Exécute un outil pour ce membre. Une erreur est un texte que Claude lira.
 fn executer(state: &AppState, user_id: UserId, nom: &str, entree: &Value) -> Result<String, String> {
     let texte = |cle: &str| entree.get(cle).and_then(Value::as_str).map(str::trim).ok_or(format!("il manque « {cle} »"));
@@ -1183,29 +1362,41 @@ fn executer(state: &AppState, user_id: UserId, nom: &str, entree: &Value) -> Res
         }
         "stats_valorant" => {
             let voulu = texte("pseudo").unwrap_or("").to_lowercase();
-            let bilan = |b: &ki_protocol::Bilan| format!("{} matchs, {} V, {} D", b.matchs, b.victoires, b.defaites);
-            let lignes: Vec<String> = state
+            let noms = |id: UserId| state.accounts.username_of(id);
+            let membres: Vec<(String, FicheValorant, ki_protocol::BilanMembre)> = state
                 .valorant
                 .resumes(0, 0)
                 .into_iter()
-                .filter_map(|(id, fiche, b)| {
-                    let pseudo = state.accounts.username_of(id)?;
-                    (voulu.is_empty() || pseudo.to_lowercase() == voulu).then(|| {
-                        format!(
-                            "{pseudo} ({}) : {}, {} RR — 7 jours : {} — 30 jours : {}",
-                            fiche.riot_id,
-                            ki_protocol::nom_de_rang(fiche.rang.tier),
-                            fiche.rang.rr,
-                            bilan(&b.sept_jours),
-                            bilan(&b.trente_jours),
-                        )
-                    })
-                })
+                .filter_map(|(id, fiche, bilan)| Some((noms(id)?, fiche, bilan)))
+                .filter(|(pseudo, _, _)| voulu.is_empty() || pseudo.to_lowercase() == voulu)
                 .collect();
-            if lignes.is_empty() {
+            if membres.is_empty() {
                 return Ok(if voulu.is_empty() { "aucun membre n'a lié son compte Riot".into() } else { "ce membre n'a pas lié de compte Riot (ou n'existe pas)".into() });
             }
-            Ok(lignes.join("\n"))
+            Ok(stats_en_texte(&membres, noms))
+        }
+        "parties_valorant" => {
+            let voulu = texte("pseudo").unwrap_or("").to_lowercase();
+            let nombre = entree.get("nombre").and_then(Value::as_u64).unwrap_or(10).clamp(1, 30) as usize;
+            let noms = |id: UserId| state.accounts.username_of(id);
+            if voulu.is_empty() {
+                let depuis = chrono::Utc::now().timestamp_millis().max(0) as u64 - 30 * 86_400_000;
+                let parties = state.valorant.matchs_du_groupe(depuis);
+                if parties.is_empty() {
+                    return Ok("aucune partie du groupe ces trente derniers jours".into());
+                }
+                return Ok(parties_du_groupe_en_texte(parties, nombre, noms));
+            }
+            let fiche = state
+                .valorant
+                .resumes(0, 0)
+                .into_iter()
+                .find(|(id, _, _)| noms(*id).is_some_and(|p| p.to_lowercase() == voulu))
+                .and_then(|(id, _, _)| Some((id, state.valorant.fiche(id)?)));
+            match fiche {
+                Some((id, fiche)) => Ok(parties_d_un_membre_en_texte(&noms(id).unwrap_or_default(), &fiche, nombre, noms)),
+                None => Ok("ce membre n'a pas lié de compte Riot (ou n'existe pas)".into()),
+            }
         }
         "notes_de_version" => rendre_notes(&versions_publiees(&state.claude)?, texte("version").unwrap_or("")),
         autre => Err(format!("outil inconnu : {autre}")),
@@ -1231,6 +1422,53 @@ mod tests {
         let mut state = AppState::new("changeme".into(), dir.to_str().unwrap(), quota, quota, 512).unwrap();
         state.claude = Claude::avec(dir.to_str().unwrap(), cle.map(str::to_string), url.to_string());
         Arc::new(state)
+    }
+
+    /// Claude lit le bilan complet d'un membre — pas seulement son rang —, et
+    /// ses parties avec les RR, le MVP et les coéquipiers du groupe.
+    #[test]
+    fn claude_lit_les_vraies_stats_valorant() {
+        let partie = |id: &str, date: u64, gagne: bool| ki_protocol::MatchResume {
+            id: id.into(),
+            date,
+            carte: "Ascent".into(),
+            mode: "Compétitif".into(),
+            agent: "Jett".into(),
+            kills: 24,
+            deaths: 12,
+            assists: 6,
+            score: 6_000,
+            manches: (13, 9),
+            gagne: Some(gagne),
+            tetes: 30,
+            tirs: 100,
+            mvp: ki_protocol::MVP_DU_MATCH,
+            avec: vec![2],
+            ..Default::default()
+        };
+        let maintenant = chrono::Utc::now().timestamp_millis() as u64;
+        let fiche = FicheValorant {
+            riot_id: "Jerem#EUW".into(),
+            rang: ki_protocol::RangValorant { tier: 18, rr: 57, ..Default::default() },
+            matchs: vec![partie("a", maintenant - 7_200_000, false), partie("b", maintenant - 3_600_000, true)],
+            historique_rr: vec![ki_protocol::PointRR { match_id: "b".into(), delta: 21, ..Default::default() }],
+            ..Default::default()
+        };
+        let mut bilan = ki_protocol::BilanMembre { serie: 1, forme: vec![1, -1], agents: vec![("Jett".into(), 2, 1)], duos: vec![(2, 2, 1)], ..Default::default() };
+        for m in &fiche.matchs {
+            bilan.sept_jours.ajouter(m);
+        }
+        let noms = |id: UserId| (id == 2).then(|| "Redik".to_string());
+        let stats = stats_en_texte(&[("Jerem".into(), fiche.clone(), bilan)], noms);
+        assert!(stats.contains("Jerem (Jerem#EUW) : Diamant 1, 57 RR"), "{stats}");
+        assert!(stats.contains("forme (de la plus récente à la plus ancienne) : VD"), "{stats}");
+        assert!(stats.contains("7 jours : 2 parties, 1 V / 1 D (50 % de victoires) · K/D 2.00"), "{stats}");
+        assert!(stats.contains("têtes 30 %"), "{stats}");
+        assert!(stats.contains("30 jours : aucune partie classée"), "{stats}");
+        assert!(stats.contains("joue le plus avec : Redik (2 parties, 1 V)"), "{stats}");
+        let parties = parties_d_un_membre_en_texte("Jerem", &fiche, 1, noms);
+        assert!(parties.contains("Compétitif · Ascent · Jett · victoire 13-9 · 24/12/6 · score 6000 · +21 RR · MVP du match · avec Redik"), "{parties}");
+        assert_eq!(parties.lines().count(), 2, "une seule partie demandée : la plus récente\n{parties}");
     }
 
     /// Ce qu'une fausse API a reçu : pour chaque requête, ses en-têtes en
