@@ -249,6 +249,9 @@ pub struct Lien {
 pub struct AvisValorant {
     a_dire: bool,
     dernier: Option<Instant>,
+    /// Ceux à qui un avis est dû mais qui étaient en partie : il leur part
+    /// quand ils reviennent aux menus.
+    retenus: std::collections::BTreeSet<UserId>,
 }
 
 impl AvisValorant {
@@ -256,7 +259,7 @@ impl AvisValorant {
     pub const ECART: std::time::Duration = std::time::Duration::from_secs(10);
 
     pub const fn new() -> Self {
-        Self { a_dire: false, dernier: None }
+        Self { a_dire: false, dernier: None, retenus: std::collections::BTreeSet::new() }
     }
 
     /// Une fiche a changé : à dire au prochain avis.
@@ -275,6 +278,34 @@ impl AvisValorant {
         } else {
             false
         }
+    }
+
+    /// Faut-il prévenir ce membre maintenant ? `neuf` : un avis part à cette
+    /// tournée. `suit` : une de ses connexions montre la page VALORANT.
+    /// `en_partie` : il est en sélection des agents ou en partie — alors
+    /// l'avis l'attend. Prévenu, sa page redemande d'un coup les stats du
+    /// groupe, la soirée, les parties du mois et les fiches ouvertes
+    /// (quelques centaines de Ko) : une rafale sur sa ligne qui fait sauter
+    /// le ping de son jeu, au moment même où la partie suivante démarre.
+    pub fn pour(&mut self, neuf: bool, id: UserId, suit: bool, en_partie: bool) -> bool {
+        if !(neuf || self.retenus.contains(&id)) {
+            return false;
+        }
+        if !suit {
+            self.retenus.remove(&id);
+            return false;
+        }
+        if en_partie {
+            self.retenus.insert(id);
+            return false;
+        }
+        self.retenus.remove(&id);
+        true
+    }
+
+    /// Un avis attend-il la fin d'une partie ?
+    pub fn a_retenu(&self) -> bool {
+        !self.retenus.is_empty()
     }
 }
 
@@ -1314,15 +1345,32 @@ impl AppState {
     /// est assez loin, prévient les connexions qui suivent la page
     /// VALORANT — elles seules. Rend le nombre de connexions prévenues.
     pub fn dire_valorant(&self) -> usize {
-        if !self.avis_valorant.lock().unwrap().a_dire(Instant::now()) {
-            return 0;
-        }
+        let neuf = {
+            let mut avis = self.avis_valorant.lock().unwrap();
+            let neuf = avis.a_dire(Instant::now());
+            if !neuf && !avis.a_retenu() {
+                return 0;
+            }
+            neuf
+        };
         let Some(line) = encode(&ServerMsg::ValorantChange) else { return 0 };
+        // Toujours `users` puis l'avis : rien ne les prend dans l'autre ordre.
         let users = self.users.lock().unwrap();
+        let mut avis = self.avis_valorant.lock().unwrap();
+        avis.retenus.retain(|id| users.contains_key(id));
         let mut prevenues = 0;
-        for l in users.values().flat_map(|u| &u.liens).filter(|l| l.suit_valorant) {
-            let _ = l.tx.send_line(&line);
-            prevenues += 1;
+        for (id, u) in users.iter() {
+            let suit = u.liens.iter().any(|l| l.suit_valorant);
+            let en_partie = u
+                .jeu
+                .as_ref()
+                .is_some_and(|j| matches!(j.etat, ki_protocol::JeuEtat::EnJeu | ki_protocol::JeuEtat::PreGame));
+            if avis.pour(neuf, *id, suit, en_partie) {
+                for l in u.liens.iter().filter(|l| l.suit_valorant) {
+                    let _ = l.tx.send_line(&line);
+                    prevenues += 1;
+                }
+            }
         }
         prevenues
     }
@@ -1750,6 +1798,22 @@ mod tests {
         }
         assert!(avis.a_dire(t0 + AvisValorant::ECART), "tout ce qui s'est noté part d'un coup");
         assert!(!avis.a_dire(t0 + AvisValorant::ECART + s(60)), "et rien ne reste à dire");
+    }
+
+    /// En partie, l'avis attend : il part quand le joueur revient aux menus,
+    /// une seule fois. Celui qui ne suit pas la page n'est jamais prévenu.
+    #[test]
+    fn un_avis_attend_la_fin_de_la_partie() {
+        let mut avis = AvisValorant::new();
+        assert!(avis.pour(true, 1, true, false), "aux menus : prévenu tout de suite");
+        assert!(!avis.pour(true, 2, true, true), "en partie : retenu");
+        assert!(avis.a_retenu());
+        assert!(!avis.pour(false, 2, true, true), "toujours en partie");
+        assert!(avis.pour(false, 2, true, false), "revenu aux menus : prévenu");
+        assert!(!avis.pour(false, 2, true, false), "une seule fois");
+        assert!(!avis.pour(true, 3, false, true), "ne suit pas la page");
+        assert!(!avis.pour(false, 1, true, false), "rien de neuf, rien de retenu");
+        assert!(!avis.a_retenu());
     }
 
     /// Les réactions ont leur budget à elles : une rafale de huit passe,
