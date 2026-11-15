@@ -29,7 +29,11 @@
 //!   le roster différentiel (P5.3) doit faire tomber.
 //! - **les pertes montantes** que le serveur signale à chaque émetteur
 //!   (`NetQuality`) : si elles montent, le relais ne suit plus.
-//! - **le RTT** mesuré par QUIC, avant et pendant la charge.
+//! - **le délai du relais** : d'un client qui parle aux autres, le temps
+//!   qu'une trame met à traverser le serveur (médiane, p95, p99, pire). Tous
+//!   les clients vivent dans ce processus : l'heure d'envoi de chaque trame est
+//!   retenue, ceux qui la reçoivent la retrouvent par (émetteur, compteur).
+//!   C'est ce qu'un joueur ressent en ping de voix, à la boucle locale près.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -46,7 +50,11 @@ const TRAME_MS: u64 = 20;
 /// Le scellé ajoute 16 octets d'étiquette, l'en-tête 19 : 195 sur le fil.
 const CHARGE_UTILE: usize = 160;
 
-#[derive(Default)]
+/// Le délai du relais se range par tranches de 25 µs, jusqu'à 100 ms (la
+/// dernière tranche prend tout ce qui dépasse).
+const TRANCHE_US: u64 = 25;
+const TRANCHES: usize = 4_000;
+
 struct Compteurs {
     connectes: AtomicU64,
     echecs: AtomicU64,
@@ -62,6 +70,63 @@ struct Compteurs {
     /// (les entiers se totalisent, les flottants dérivent).
     pertes_centiemes: AtomicU64,
     rapports_pertes: AtomicU64,
+    /// L'heure d'envoi de chaque trame, par (émetteur, compteur) : ceux qui la
+    /// reçoivent en tirent le délai du relais. Élaguée toutes les 5 s.
+    envois: std::sync::Mutex<std::collections::HashMap<(u64, u64), Instant>>,
+    /// Le délai du relais, en tranches de [`TRANCHE_US`].
+    delais: Box<[AtomicU64]>,
+}
+
+impl Compteurs {
+    fn new() -> Self {
+        Self {
+            connectes: AtomicU64::new(0),
+            echecs: AtomicU64::new(0),
+            datagrammes_envoyes: AtomicU64::new(0),
+            datagrammes_recus: AtomicU64::new(0),
+            controle_messages: AtomicU64::new(0),
+            controle_octets: AtomicU64::new(0),
+            rosters: AtomicU64::new(0),
+            pertes_centiemes: AtomicU64::new(0),
+            rapports_pertes: AtomicU64::new(0),
+            envois: Default::default(),
+            delais: (0..TRANCHES).map(|_| AtomicU64::new(0)).collect(),
+        }
+    }
+
+    /// Une trame reçue : si son envoi est connu, son délai se range.
+    fn recue(&self, datagramme: &[u8]) {
+        if datagramme.len() < ki_protocol::VOICE_HEADER_LEN {
+            return;
+        }
+        let lire = |a: usize| u64::from_le_bytes(datagramme[a..a + 8].try_into().unwrap_or_default());
+        let parti = self.envois.lock().unwrap().get(&(lire(3), lire(11))).copied();
+        if let Some(parti) = parti {
+            let us = parti.elapsed().as_micros() as u64;
+            self.delais[((us / TRANCHE_US) as usize).min(TRANCHES - 1)].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Le délai sous lequel tombe la fraction `q` des trames, en ms ; et le pire.
+    fn quantiles(&self, qs: &[f64]) -> (u64, Vec<f64>, f64) {
+        let comptes: Vec<u64> = self.delais.iter().map(|a| a.load(Ordering::Relaxed)).collect();
+        let total: u64 = comptes.iter().sum();
+        let ms = |i: usize| ((i as u64 + 1) * TRANCHE_US) as f64 / 1000.0;
+        let valeurs = qs
+            .iter()
+            .map(|q| {
+                let seuil = (total as f64 * q).ceil() as u64;
+                let mut cumul = 0;
+                comptes.iter().position(|n| {
+                    cumul += n;
+                    cumul >= seuil.max(1)
+                })
+                .map_or(0.0, ms)
+            })
+            .collect();
+        let pire = comptes.iter().rposition(|n| *n > 0).map_or(0.0, ms);
+        (total, valeurs, pire)
+    }
 }
 
 struct Options {
@@ -149,7 +214,7 @@ async fn main() -> anyhow::Result<()> {
 
     let opts = options()?;
     minuteur_fin();
-    let c = Arc::new(Compteurs::default());
+    let c = Arc::new(Compteurs::new());
     println!(
         "charge : {} clients ({} muets) sur {}, salon vocal {}, {} s",
         opts.clients, opts.muets, opts.serveur, opts.salon, opts.secondes
@@ -194,6 +259,8 @@ async fn main() -> anyhow::Result<()> {
                 let envoyes = c.datagrammes_envoyes.load(Ordering::Relaxed);
                 let recus = c.datagrammes_recus.load(Ordering::Relaxed);
                 let octets = c.controle_octets.load(Ordering::Relaxed);
+                // Les envois de plus d'une seconde ne seront plus reçus.
+                c.envois.lock().unwrap().retain(|_, t| t.elapsed() < Duration::from_secs(1));
                 println!(
                     "  {:>3} connectés · voix {:>6}/s émis, {:>6}/s reçus · \
                      contrôle {:>7} o/s",
@@ -253,6 +320,13 @@ fn bilan(c: &Compteurs, opts: &Options) {
     if rapports > 0 {
         let moyenne = c.pertes_centiemes.load(Ordering::Relaxed) as f64 / rapports as f64 / 100.0;
         println!("pertes montantes   {moyenne:.2} % en moyenne (dit par le serveur)");
+    }
+    let (mesures, q, pire) = c.quantiles(&[0.5, 0.95, 0.99, 0.999]);
+    if mesures > 0 {
+        println!(
+            "délai du relais    médiane {:.2} ms · p95 {:.2} · p99 {:.2} · p99,9 {:.2} · pire {:.2} ms ({mesures} trames)",
+            q[0], q[1], q[2], q[3], pire
+        );
     }
     println!(
         "contrôle reçu      {} messages, {} Kio — dont {rosters} rosters complets",
@@ -349,8 +423,9 @@ async fn un_client(
     let receveur = {
         let (c, conn) = (c.clone(), conn.clone());
         tokio::spawn(async move {
-            while conn.read_datagram().await.is_ok() {
+            while let Ok(datagramme) = conn.read_datagram().await {
                 c.datagrammes_recus.fetch_add(1, Ordering::Relaxed);
+                c.recue(&datagramme);
             }
         })
     };
@@ -407,6 +482,7 @@ async fn emettre(
         ki_protocol::write_voice_header(&mut paquet, user_id, compteur);
         paquet[ki_protocol::VOICE_HEADER_LEN..].copy_from_slice(&scelle);
 
+        c.envois.lock().unwrap().insert((user_id, compteur), Instant::now());
         if conn.send_datagram(paquet.into()).is_ok() {
             c.datagrammes_envoyes.fetch_add(1, Ordering::Relaxed);
         }
