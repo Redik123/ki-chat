@@ -280,8 +280,10 @@ pub(crate) fn message_block(
                 if msg.edited {
                     ui.label(Texte::Minuscule.riche(ui, "(modifié)"));
                 }
-                // Les images partagées s'affichent sous le message.
-                for chunk in markup::liens(&msg.text) {
+                // Les images partagées s'affichent sous le message. Sans
+                // « http », pas de lien : inutile de redécouper le message.
+                let liens = if msg.text.contains("http") { markup::liens(&msg.text) } else { Vec::new() };
+                for chunk in liens {
                     if images::looks_like_image(chunk) {
                         if image_preview(ui, chunk, previews) {
                             action =
@@ -677,7 +679,7 @@ pub(crate) fn message_body(
                 markup::Bloc::Code { langue: Some(langue), code } if langue.eq_ignore_ascii_case("graphique") => {
                     // Un graphique mal formé reste un bloc de code : rien ne
                     // se perd, et son auteur voit ce qui cloche.
-                    match markup::graphique(code) {
+                    match graphique_lu(ui, code, (cle, i)) {
                         Some(g) => crate::graphique::dessiner(ui, &g, (cle, i)),
                         None => bloc_de_code(ui, Some(langue), code, (cle, i)),
                     }
@@ -699,6 +701,27 @@ pub(crate) fn message_body(
             i += 1;
         }
     });
+}
+
+/// Le graphique décrit par `code`, lu une fois et gardé d'une image à
+/// l'autre : le JSON ne se relit que si le message change.
+fn graphique_lu(ui: &egui::Ui, code: &str, cle: ((UserId, u64), usize)) -> Option<std::sync::Arc<markup::Graphique>> {
+    let id = egui::Id::unique(("graphique-lu", cle, empreinte(code)));
+    if let Some(g) = ui.data(|d| d.get_temp::<Option<std::sync::Arc<markup::Graphique>>>(id)) {
+        return g;
+    }
+    let g = markup::graphique(code).map(std::sync::Arc::new);
+    ui.data_mut(|d| d.insert_temp(id, g.clone()));
+    g
+}
+
+/// Une empreinte du texte, pour qu'un message modifié ne reprenne pas ce
+/// qu'on avait calculé pour l'ancien.
+fn empreinte(texte: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    texte.hash(&mut h);
+    h.finish()
 }
 
 /// Ce qu'un bloc impose à tous ses fragments : la taille et le gras d'un
@@ -932,15 +955,41 @@ fn tableau_de_message(ui: &mut egui::Ui, t: &markup::Tableau<'_>, cle: ((UserId,
     let mesure = |ui: &egui::Ui, texte: &str, taille: f32| {
         ui.fonts_mut(|f| f.layout_no_wrap(texte.to_owned(), egui::FontId::proportional(taille), TEXT).size().x)
     };
-    let chiffrees: Vec<bool> = (0..colonnes).map(|c| t.est_chiffree(c)).collect();
+    // La largeur des colonnes et ce qu'elles contiennent ne changent qu'avec
+    // le message : mesurées une fois — une mise en page par case, à chaque
+    // image, pour chaque tableau à l'écran, coûtait plus que tout le reste.
+    let empreinte_tableau = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        t.entetes.iter().for_each(|e| e.brut.hash(&mut h));
+        t.lignes.iter().flatten().for_each(|c| c.brut.hash(&mut h));
+        h.finish()
+    };
+    let id_mesures = egui::Id::unique(("tableau-de-message-mesures", cle, empreinte_tableau));
+    let (largeurs, chiffrees) = match ui.data(|d| d.get_temp::<std::sync::Arc<(Vec<f32>, Vec<bool>)>>(id_mesures)) {
+        Some(m) => m,
+        None => {
+            let largeurs: Vec<f32> = (0..colonnes)
+                .map(|c| {
+                    // L'en-tête s'écrit en petites capitales, et garde la
+                    // place de la flèche du tri.
+                    let tete = mesure(ui, &t.entetes[c].brut.to_uppercase(), texte::MINUSCULE) + 16.0;
+                    let corps = t.lignes.iter().map(|l| mesure(ui, l[c].brut, texte::CORPS)).fold(0.0, f32::max);
+                    tete.max(corps).clamp(36.0, LARGEUR_MAX).ceil()
+                })
+                .collect();
+            let chiffrees: Vec<bool> = (0..colonnes).map(|c| t.est_chiffree(c)).collect();
+            let m = std::sync::Arc::new((largeurs, chiffrees));
+            ui.data_mut(|d| d.insert_temp(id_mesures, m.clone()));
+            m
+        }
+    }
+    .as_ref()
+    .clone();
     let mut tableau = Tableau::new(("tableau-de-message", cle)).hauteur_ligne(LIGNE);
     let mut large = 2.0 * espace::M + espace::M * colonnes.saturating_sub(1) as f32;
     for c in 0..colonnes {
-        // L'en-tête s'écrit en petites capitales, et garde la place de la
-        // flèche du tri.
-        let tete = mesure(ui, &t.entetes[c].brut.to_uppercase(), texte::MINUSCULE) + 16.0;
-        let corps = t.lignes.iter().map(|l| mesure(ui, l[c].brut, texte::CORPS)).fold(0.0, f32::max);
-        let largeur = tete.max(corps).clamp(36.0, LARGEUR_MAX).ceil();
+        let largeur = largeurs[c];
         large += largeur;
         let mut colonne = Colonne::new(t.entetes[c].brut, largeur).triable();
         if chiffrees[c] {

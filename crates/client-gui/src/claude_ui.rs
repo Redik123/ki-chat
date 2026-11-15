@@ -339,7 +339,12 @@ fn conversation(ui: &mut egui::Ui, cle: &str, messages: &[MessageClaude], membre
         if let Some(etape) = attente {
             tour(ui, membre, true, None, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    // Le tourniquet d'egui redessine à chaque image de l'écran
+                    // (280 par seconde sur un écran rapide), le temps de toute
+                    // la réponse : celui-ci se contente de vingt.
+                    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
+                    ui::spinner(ui.painter(), rect.center(), 6.0, ui.input(|i| i.time), ki_ui::jetons::couleur::TEXT_DIM);
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
                     ui.label(Texte::Libelle.riche_ton(ui, Ton::Discret, format!("{etape}…")));
                 });
             });

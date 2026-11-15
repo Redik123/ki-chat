@@ -1525,7 +1525,15 @@ impl KiApp {
             esports: d.esports.clone(),
             activite: d.activite.clone(),
             moi: self.session.my_id,
-            membres: self.session.members.clone(),
+            // Sans ce qui bouge à chaque prise de parole : la page n'en lit
+            // rien, et sa fenêtre détachée se redessinait à chaque mot dit
+            // en vocal — plusieurs fois par seconde en pleine partie.
+            membres: self
+                .session
+                .members
+                .iter()
+                .map(|m| Member { speaking: false, muted: false, streaming: None, ..m.clone() })
+                .collect(),
             rangs: self.rangs.clone(),
             catalogue: self.catalogue.clone(),
             soiree: d.soiree.clone(),
