@@ -60,6 +60,8 @@ pub struct Reseau {
 }
 
 impl Reseau {
+    /// Sans fichier : pour les tests. Le serveur passe par [`ouvrir`](Self::ouvrir).
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
     }
