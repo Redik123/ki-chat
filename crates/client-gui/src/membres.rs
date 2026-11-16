@@ -54,6 +54,45 @@ pub(crate) fn palier_de(member: &Member) -> Option<u8> {
     fiche.or(presence).filter(|t| *t >= 3)
 }
 
+/// Un membre a changé de palier VALORANT : sa fiche, relue par le serveur
+/// après une partie, porte un autre rang qu'avant (classé avant comme
+/// après — un « non classé » de passage n'est pas un palier).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PassageDePalier {
+    pub(crate) user_id: UserId,
+    pub(crate) nom: String,
+    pub(crate) avant: u8,
+    pub(crate) apres: u8,
+}
+
+impl PassageDePalier {
+    /// Entre la fiche d'avant et celle qui arrive, s'il y a un palier passé.
+    pub(crate) fn entre(avant: &Member, apres: &Member) -> Option<Self> {
+        let (a, b) = (avant.rang_valorant?, apres.rang_valorant?);
+        (avant.user_id == apres.user_id && a >= 3 && b >= 3 && a != b).then(|| Self {
+            user_id: apres.user_id,
+            nom: apres.username.clone(),
+            avant: a,
+            apres: b,
+        })
+    }
+
+    pub(crate) fn monte(&self) -> bool {
+        self.apres > self.avant
+    }
+
+    /// La phrase du toast et de l'overlay ; `moi` : c'est le sien.
+    pub(crate) fn texte(&self, moi: bool) -> String {
+        let rang = ki_protocol::nom_de_rang(self.apres);
+        match (self.monte(), moi) {
+            (true, true) => format!("▲ Tu passes {rang}"),
+            (true, false) => format!("▲ {} passe {rang}", self.nom),
+            (false, true) => format!("▼ Tu redescends en {rang}"),
+            (false, false) => format!("▼ {} redescend en {rang}", self.nom),
+        }
+    }
+}
+
 /// Joue-t-il sur un autre compte que celui de sa fiche ? Seulement quand
 /// le serveur le dit (`Member::compte_joue`).
 pub(crate) fn sur_un_autre_compte(member: &Member) -> bool {
@@ -1014,6 +1053,30 @@ impl KiApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un rang qui bouge, classé avant comme après, est un palier ; un
+    /// « non classé » de passage, un rang inchangé ou une fiche absente
+    /// n'en sont pas.
+    #[test]
+    fn un_palier_se_voit_entre_deux_fiches() {
+        let membre = |rang: Option<u8>| -> Member {
+            serde_json::from_value(serde_json::json!({
+                "user_id": 4, "username": "Kayou", "speaking": false, "rang_valorant": rang,
+            }))
+            .unwrap()
+        };
+        let p = PassageDePalier::entre(&membre(Some(14)), &membre(Some(15))).expect("Or 3 → Platine 1");
+        assert!(p.monte());
+        assert_eq!(p.texte(false), "▲ Kayou passe Platine 1");
+        assert_eq!(p.texte(true), "▲ Tu passes Platine 1");
+        let p = PassageDePalier::entre(&membre(Some(15)), &membre(Some(14))).expect("Platine 1 → Or 3");
+        assert_eq!(p.texte(false), "▼ Kayou redescend en Or 3");
+        assert_eq!(p.texte(true), "▼ Tu redescends en Or 3");
+        assert_eq!(PassageDePalier::entre(&membre(Some(15)), &membre(Some(15))), None);
+        assert_eq!(PassageDePalier::entre(&membre(Some(0)), &membre(Some(15))), None, "le premier classement n'en est pas un");
+        assert_eq!(PassageDePalier::entre(&membre(Some(15)), &membre(Some(0))), None);
+        assert_eq!(PassageDePalier::entre(&membre(None), &membre(Some(15))), None);
+    }
 
     /// Sur un autre compte que celui de sa fiche, le badge prend le palier
     /// de la présence et la ligne de partie le dit ; un compte principal ou

@@ -281,6 +281,8 @@ pub(crate) struct DonneesValo {
     pub(crate) valorant_avant: Option<JeuEtat>,
     /// Le dernier ennui des médailles consigné : on ne le répète pas.
     pub(crate) medailles_ennui: String,
+    /// Les paliers déjà annoncés depuis le lancement (membre, rang atteint).
+    pub(crate) paliers_annonces: HashSet<(ki_protocol::UserId, u8)>,
 }
 
 impl DonneesValo {

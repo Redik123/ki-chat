@@ -7,7 +7,8 @@ use crate::{
     KiApp, NonLu, HISTORIQUE_PREMIERE_PAGE, MES_COMPTES_MAX,
 };
 use crate::fil::{clean_record, clean_reply, reaction_locale};
-use crate::membres::{couleur_de_membre, est_bot};
+use crate::membres::{couleur_de_membre, est_bot, PassageDePalier};
+use crate::ui::Ton;
 use crate::salons::VoicePrompt;
 use crate::theme::TEXT_DIM;
 
@@ -581,13 +582,22 @@ impl KiApp {
         match msg {
             ServerMsg::Members { members } => {
                 self.fetch_missing_avatars(&members);
-                self.session.members = members
+                let members: Vec<_> = members
                     .into_iter()
                     .map(|mut member| {
                         member.username = safe_name(&member.username);
                         member
                     })
                     .collect();
+                let paliers: Vec<_> = members
+                    .iter()
+                    .filter_map(|m| {
+                        let avant = self.session.members.iter().find(|a| a.user_id == m.user_id)?;
+                        PassageDePalier::entre(avant, m)
+                    })
+                    .collect();
+                self.session.members = members;
+                self.annoncer_paliers(paliers);
                 // La couleur de chaque auteur est résolue **ici**, une fois
                 // par roster, et plus dans le fil à chaque message et à
                 // chaque image. Changer un rôle recolore donc toujours les
@@ -609,7 +619,11 @@ impl KiApp {
                 self.fetch_missing_avatars(std::slice::from_ref(&member));
                 self.author_colors.insert(member.user_id, couleur_de_membre(&member));
                 match self.session.members.iter_mut().find(|m| m.user_id == member.user_id) {
-                    Some(place) => *place = member,
+                    Some(place) => {
+                        let palier = PassageDePalier::entre(place, &member);
+                        *place = member;
+                        self.annoncer_paliers(palier.into_iter().collect());
+                    }
                     None => {
                         // Nouveau venu : inséré à sa place, la liste étant
                         // triée par pseudo comme le serveur la produit. La
@@ -642,6 +656,35 @@ impl KiApp {
             }
             // L'aiguillage de `handle_server_msg` n'envoie ici que ce qui précède.
             autre => debug_assert!(false, "message mal aiguillé : {autre:?}"),
+        }
+    }
+
+    /// Les paliers VALORANT passés, vus quand le serveur renvoie la fiche
+    /// d'un membre relue après sa partie : un toast pour chacun, et dans
+    /// l'overlay — en jeu — pour soi et ceux du même salon vocal. Un même
+    /// palier ne s'annonce qu'une fois par lancement : une fiche qui hésite
+    /// entre deux rangs ne fait pas pleuvoir les toasts.
+    fn annoncer_paliers(&mut self, paliers: Vec<PassageDePalier>) {
+        let mut en_jeu = Vec::new();
+        for p in paliers {
+            if !self.donnees_valo.paliers_annonces.insert((p.user_id, p.apres)) {
+                continue;
+            }
+            let moi = Some(p.user_id) == self.session.my_id;
+            let texte = p.texte(moi);
+            let pres = moi
+                || self.session.voice_channel.is_some_and(|salon| {
+                    self.session.members.iter().any(|m| m.user_id == p.user_id && m.voice == Some(salon))
+                });
+            if pres {
+                en_jeu.push(texte.clone());
+            }
+            let ton = if p.monte() { Ton::Accent } else { Ton::Info };
+            let maintenant = self.app_ctx.input(|i| i.time);
+            self.toasts.ajouter(ton, texte, maintenant);
+        }
+        if !en_jeu.is_empty() {
+            self.overlay.annoncer(en_jeu.join(" · "));
         }
     }
 
