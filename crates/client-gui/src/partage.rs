@@ -79,9 +79,11 @@ impl Reglages {
     pub fn load(get: impl Fn(&str, &str) -> String) -> Self {
         let d = Self::default();
         let source = match get("stream_source", "").split_once(':') {
-            Some(("fenetre", titre)) if !titre.is_empty() => {
-                CaptureSource::Window(titre.to_string())
-            }
+            Some(("fenetre", titre)) if !titre.is_empty() => CaptureSource::Window(ki_video::Fenetre {
+                titre: titre.to_string(),
+                processus: get("stream_source_exe", ""),
+                handle: 0,
+            }),
             Some(("ecran", n)) => CaptureSource::Monitor(n.parse().unwrap_or(0)),
             _ => CaptureSource::Monitor(0),
         };
@@ -106,11 +108,14 @@ impl Reglages {
     }
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
-        let source = match &self.source {
-            CaptureSource::Monitor(n) => format!("ecran:{n}"),
-            CaptureSource::Window(t) => format!("fenetre:{t}"),
+        let (source, programme) = match &self.source {
+            CaptureSource::Monitor(n) => (format!("ecran:{n}"), String::new()),
+            CaptureSource::Window(f) => (format!("fenetre:{}", f.titre), f.processus.clone()),
         };
         storage.set_string("stream_source", source);
+        // Le programme de la fenêtre : de quoi la retrouver au prochain
+        // lancement si son titre a changé.
+        storage.set_string("stream_source_exe", programme);
         storage.set_string("stream_max_height", self.max_height.to_string());
         storage.set_string("stream_fps", self.fps.to_string());
         storage.set_string("stream_kbps", self.kbps.to_string());
@@ -251,7 +256,7 @@ fn libelle(source: &CaptureSource, sources: &Sources) -> String {
             .find(|e| e.index == *n)
             .map(|e| format!("Écran {n} — {}", e.name))
             .unwrap_or_else(|| format!("Écran {n}")),
-        CaptureSource::Window(t) => format!("Fenêtre : {t}"),
+        CaptureSource::Window(f) => format!("Fenêtre : {}", f.titre),
     }
 }
 
@@ -259,6 +264,14 @@ fn libelle(source: &CaptureSource, sources: &Sources) -> String {
 /// si quelque chose a changé.
 pub fn reglages_ui(ui: &mut egui::Ui, r: &mut Reglages, sources: &mut Sources) -> bool {
     let mut change = false;
+
+    // La fenêtre choisie a changé de titre depuis (un onglet, une carte) :
+    // le sélecteur montre le titre d'aujourd'hui.
+    if let CaptureSource::Window(choisie) = &mut r.source {
+        if let Some(f) = sources.fenetres.iter().find(|f| f.handle != 0 && f.handle == choisie.handle) {
+            choisie.titre.clone_from(&f.title);
+        }
+    }
 
     ui::field_label(ui, "Source");
     ui.horizontal(|ui| {
@@ -285,7 +298,7 @@ pub fn reglages_ui(ui: &mut egui::Ui, r: &mut Reglages, sources: &mut Sources) -
                     ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, "Fenêtres"));
                 }
                 for f in &sources.fenetres {
-                    let s = CaptureSource::Window(f.title.clone());
+                    let s = CaptureSource::Window(f.cible());
                     let txt = if f.process.is_empty() {
                         f.title.clone()
                     } else {
@@ -1625,11 +1638,15 @@ mod tests {
     }
 
     /// Les réglages survivent à l'aller-retour par le stockage, la source
-    /// « fenêtre » avec son titre — deux-points compris.
+    /// « fenêtre » avec son titre — deux-points compris — et son programme.
     #[test]
     fn les_reglages_font_l_aller_retour_par_le_stockage() {
         let r = Reglages {
-            source: CaptureSource::Window("Valorant : partie classée".into()),
+            source: CaptureSource::Window(ki_video::Fenetre {
+                titre: "Valorant : partie classée".into(),
+                processus: "VALORANT-Win64-Shipping.exe".into(),
+                handle: 0,
+            }),
             max_height: 720,
             fps: 60,
             kbps: 8000,
@@ -1656,6 +1673,8 @@ mod tests {
         r.save(&mut Memoire(&mut cle_valeur));
         let relu = Reglages::load(|k, d| cle_valeur.get(k).cloned().unwrap_or_else(|| d.to_string()));
         assert_eq!(relu, r);
+        let CaptureSource::Window(f) = &relu.source else { panic!("une fenêtre") };
+        assert_eq!(f.processus, "VALORANT-Win64-Shipping.exe");
 
         // Un stockage vide donne les défauts.
         let defaut = Reglages::load(|_, d| d.to_string());

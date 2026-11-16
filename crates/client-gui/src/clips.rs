@@ -228,7 +228,7 @@ pub fn dossier_par_defaut() -> PathBuf {
 pub fn resoudre_source(source: &Source) -> (CaptureSource, String) {
     match source {
         Source::Ecran(n) => (CaptureSource::Monitor(*n), "Écran".into()),
-        Source::Fenetre(t) => (CaptureSource::Window(t.clone()), nom_sur(t)),
+        Source::Fenetre(t) => (CaptureSource::Window(ki_video::Fenetre::par_titre(t.clone())), nom_sur(t)),
         Source::Auto => {
             for f in ki_video::list_windows() {
                 if let Some(nom) = crate::jeux::reconnaitre(&f.process) {
@@ -236,7 +236,7 @@ pub fn resoudre_source(source: &Source) -> (CaptureSource, String) {
                     // d'un jeu finit dans celui du fichier, et « Hunt:
                     // Showdown » y ouvrait, sur NTFS, un flux de données
                     // alternatif au lieu d'un fichier.
-                    return (CaptureSource::Window(f.title), nom_sur(nom));
+                    return (CaptureSource::Window(f.cible()), nom_sur(nom));
                 }
             }
             (CaptureSource::Monitor(0), "Écran".into())
@@ -840,7 +840,7 @@ impl Enregistreur {
             reglages.fps,
             reglages.qualite.label(),
             match &moi.source {
-                CaptureSource::Window(t) => format!("fenêtre « {t} »"),
+                CaptureSource::Window(f) => format!("fenêtre « {} »", f.titre),
                 CaptureSource::Monitor(n) => format!("écran {n}"),
             }
         ));

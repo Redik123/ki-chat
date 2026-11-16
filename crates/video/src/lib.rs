@@ -19,7 +19,7 @@ mod nvenc_ffi;
 pub mod scale;
 pub mod stats;
 
-pub use capture::{list_monitors, list_windows, CaptureSource, MonitorInfo, WindowInfo};
+pub use capture::{list_monitors, list_windows, CaptureSource, Fenetre, MonitorInfo, WindowInfo};
 #[cfg(windows)]
 pub use clip_gpu::ClipGpu;
 pub use nvenc::{avertissement_pilote, inventaire, inventaire_lancer, inventaire_pret, sonde};

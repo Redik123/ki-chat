@@ -75,7 +75,7 @@ pub fn list_windows() -> Vec<WindowInfo> {
                 return None;
             }
             let process = w.process_name().unwrap_or_default();
-            Some(WindowInfo { title, process })
+            Some(WindowInfo { title, process, handle: w.as_raw_hwnd() as isize })
         })
         .collect()
 }
@@ -243,23 +243,42 @@ pub fn start_capture(
             let m = Monitor::from_index(*i).map_err(|e| anyhow::anyhow!("écran {i} : {e}"))?;
             lancer(m, cursor, fps, flags)
         }
-        CaptureSource::Window(title) => {
-            // Le titre exact d'abord, puis aux espaces de bord près :
-            // `list_windows` rend les titres nettoyés, et celui de VALORANT
-            // finit par deux espaces — la recherche exacte ne le trouvait
-            // jamais.
-            let w = Window::from_name(title)
-                .ok()
-                .or_else(|| {
-                    Window::enumerate()
-                        .ok()?
-                        .into_iter()
-                        .find(|w| w.title().is_ok_and(|t| t.trim() == title.trim()))
-                })
-                .ok_or_else(|| anyhow::anyhow!("fenêtre « {title} » introuvable — fermée ?"))?;
+        CaptureSource::Window(f) => {
+            let w = retrouver(f).ok_or_else(|| anyhow::anyhow!("fenêtre « {} » introuvable — fermée ?", f.titre))?;
             lancer(w, cursor, fps, flags)
         }
     }
+}
+
+/// Retrouve la fenêtre choisie. Par son handle tant qu'elle vit, même si
+/// son titre a changé — et si c'est bien le même programme : Windows
+/// redonne les handles des fenêtres fermées. Puis par son titre exact, puis
+/// aux espaces de bord près (`list_windows` rend les titres nettoyés, et
+/// celui de VALORANT finit par deux espaces). Enfin, pour un réglage relu
+/// d'un autre lancement dont le titre a changé : la fenêtre de son
+/// programme, s'il n'en a qu'une.
+pub(crate) fn retrouver(f: &super::Fenetre) -> Option<Window> {
+    let du_programme = |w: &Window| w.process_name().is_ok_and(|p| p == f.processus);
+    if f.handle != 0 {
+        let w = Window::from_raw_hwnd(f.handle as *mut std::ffi::c_void);
+        if w.is_valid() && (f.processus.is_empty() || du_programme(&w)) {
+            return Some(w);
+        }
+    }
+    if let Ok(w) = Window::from_name(&f.titre) {
+        return Some(w);
+    }
+    let fenetres = Window::enumerate().ok()?;
+    if let Some(w) = fenetres.iter().find(|w| w.title().is_ok_and(|t| t.trim() == f.titre.trim())) {
+        return Some(*w);
+    }
+    if f.processus.is_empty() {
+        return None;
+    }
+    let mut siennes =
+        fenetres.into_iter().filter(|w| du_programme(w) && w.title().is_ok_and(|t| !t.trim().is_empty()));
+    let seule = siennes.next()?;
+    siennes.next().is_none().then_some(seule)
 }
 
 /// Les options que ce Windows accepte. Ce qu'il n'a pas reste au défaut —
@@ -310,4 +329,33 @@ where
     );
     ScreenGrab::start_free_threaded(settings)
         .map_err(|e| anyhow::anyhow!("démarrage de la capture : {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sur les vraies fenêtres du bureau (sans rien capturer) : une fenêtre
+    /// se retrouve par son handle sous un titre qui n'est plus le sien, et
+    /// un réglage sans handle retrouve la fenêtre d'un programme qui n'en a
+    /// qu'une. Ignoré par défaut : il dépend de ce qui est ouvert.
+    #[test]
+    #[ignore = "lit les fenêtres ouvertes de la machine"]
+    fn une_fenetre_se_retrouve_par_son_handle_et_son_programme() {
+        let fenetres = list_windows();
+        let f = fenetres.first().expect("au moins une fenêtre ouverte");
+        let mut cible = f.cible();
+        cible.titre = "un titre qui n'existe plus".into();
+        let w = retrouver(&cible).expect("retrouvée par son handle");
+        assert_eq!(w.as_raw_hwnd() as isize, f.handle);
+
+        let seule = fenetres
+            .iter()
+            .find(|f| !f.process.is_empty() && fenetres.iter().filter(|g| g.process == f.process).count() == 1)
+            .expect("un programme à une seule fenêtre");
+        let relu = super::super::Fenetre { titre: "ancien titre".into(), processus: seule.process.clone(), handle: 0 };
+        let w = retrouver(&relu).expect("retrouvée par son programme");
+        assert_eq!(w.process_name().unwrap(), seule.process);
+        assert!(retrouver(&super::super::Fenetre::par_titre("ancien titre")).is_none());
+    }
 }

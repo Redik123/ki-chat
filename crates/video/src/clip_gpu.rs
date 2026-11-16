@@ -36,7 +36,7 @@ use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context};
-use windows::core::{Interface, BOOL, HSTRING};
+use windows::core::{Interface, BOOL};
 use windows::Foundation::TypedEventHandler;
 use windows::Graphics::Capture::{
     Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
@@ -60,7 +60,6 @@ use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerforma
 use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
-use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowW, GetWindowTextW, IsWindowVisible};
 
 use crate::nvenc::Nvenc;
 use crate::{journal, CaptureSource, ConfigClip, EncodedFrame, FrameEmit, StageStats};
@@ -449,9 +448,10 @@ pub(crate) fn element(source: &CaptureSource) -> anyhow::Result<(GraphicsCapture
                 let item: GraphicsCaptureItem = interop.CreateForMonitor(ecran).context("capture de l'écran")?;
                 Ok((item.clone(), item))
             }
-            CaptureSource::Window(titre) => {
-                let fenetre = fenetre_par_titre(titre)
-                    .ok_or_else(|| anyhow!("fenêtre « {titre} » introuvable — fermée ?"))?;
+            CaptureSource::Window(f) => {
+                let fenetre = crate::capture::retrouver(f)
+                    .map(|w| HWND(w.as_raw_hwnd()))
+                    .ok_or_else(|| anyhow!("fenêtre « {} » introuvable — fermée ?", f.titre))?;
                 let item: GraphicsCaptureItem =
                     interop.CreateForWindow(fenetre).context("capture de la fenêtre")?;
                 let ecran = MonitorFromWindow(fenetre, MONITOR_DEFAULTTONEAREST);
@@ -479,39 +479,6 @@ fn moniteur(rang: usize) -> anyhow::Result<HMONITOR> {
         let _ = EnumDisplayMonitors(None, None, Some(rappel), LPARAM(&mut ecrans as *mut _ as isize));
     }
     ecrans.get(rang - 1).copied().ok_or_else(|| anyhow!("écran {rang} introuvable"))
-}
-
-/// Une fenêtre visible par son titre : exact d'abord, puis aux espaces de
-/// bord près — l'inventaire des fenêtres rend les titres nettoyés, et
-/// celui de VALORANT finit par deux espaces.
-fn fenetre_par_titre(titre: &str) -> Option<HWND> {
-    if let Ok(h) = unsafe { FindWindowW(None, &HSTRING::from(titre)) } {
-        if !h.is_invalid() {
-            return Some(h);
-        }
-    }
-    struct Recherche {
-        titre: String,
-        trouvee: Option<HWND>,
-    }
-    unsafe extern "system" fn rappel(h: HWND, l: LPARAM) -> BOOL {
-        let r = unsafe { &mut *(l.0 as *mut Recherche) };
-        if !unsafe { IsWindowVisible(h) }.as_bool() {
-            return true.into();
-        }
-        let mut tampon = [0u16; 512];
-        let n = unsafe { GetWindowTextW(h, &mut tampon) };
-        if n > 0 && String::from_utf16_lossy(&tampon[..n as usize]).trim() == r.titre {
-            r.trouvee = Some(h);
-            return false.into();
-        }
-        true.into()
-    }
-    let mut r = Recherche { titre: titre.trim().to_string(), trouvee: None };
-    unsafe {
-        let _ = EnumWindows(Some(rappel), LPARAM(&mut r as *mut _ as isize));
-    }
-    r.trouvee
 }
 
 /// Ce que la conversion produit.
