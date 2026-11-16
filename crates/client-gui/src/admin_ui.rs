@@ -254,26 +254,63 @@ pub(crate) fn ban_summary(account: &AccountInfo) -> String {
 /// traduction se fait ici. Un verbe inconnu (serveur plus récent que le
 /// client) s'affiche tel quel plutôt que de disparaître.
 pub(crate) fn audit_label(action: &str) -> String {
-    match action {
-        "invite.create" => "invitation créée".into(),
-        "invite.use" => "compte créé".into(),
-        "invite.revoke" => "invitation révoquée".into(),
-        "member.kick" => "expulsion".into(),
-        "member.ban" => "bannissement".into(),
-        "member.unban" => "ban annulé".into(),
-        "member.password_reset" => "mot de passe réinitialisé".into(),
-        "server.info" => "identité du serveur".into(),
-        "fichiers.delete" => "fichiers supprimés".into(),
-        other => other.to_string(),
-    }
+    LIBELLES_AUDIT
+        .iter()
+        .find(|(code, _)| *code == action)
+        .map_or_else(|| action.to_string(), |(_, libelle)| (*libelle).to_string())
 }
 
-/// Couleur d'un verbe : rouge pour ce qui sanctionne, accent pour ce qui
-/// ouvre un accès. Le journal se parcourt à l'œil avant de se lire.
+/// Ce que le serveur écrit au journal, dit en français. Une action que
+/// cette version ne connaît pas (un serveur plus récent) se montre telle
+/// quelle.
+const LIBELLES_AUDIT: &[(&str, &str)] = &[
+    ("invite.create", "invitation créée"),
+    ("invite.use", "compte créé"),
+    ("invite.revoke", "invitation révoquée"),
+    ("member.kick", "expulsion"),
+    ("member.ban", "bannissement"),
+    ("member.unban", "ban annulé"),
+    ("member.password_reset", "mot de passe réinitialisé"),
+    ("member.roles", "rôles d'un membre"),
+    ("role.create", "rôle créé"),
+    ("role.edit", "rôle modifié"),
+    ("role.delete", "rôle supprimé"),
+    ("channel.create", "salon créé"),
+    ("channel.edit", "salon modifié"),
+    ("channel.delete", "salon supprimé"),
+    ("channel.reorder", "salons réordonnés"),
+    ("channel.voice_password", "mot de passe d'un vocal"),
+    ("voice.move", "déplacé en vocal"),
+    ("message.delete", "message supprimé"),
+    ("server.info", "identité du serveur"),
+    ("server.adresse_web", "adresse web du serveur"),
+    ("server.fil_valorant", "fil VALORANT"),
+    ("server.musique", "réglage de la musique"),
+    ("musique.ajouter", "morceau ajouté"),
+    ("fichiers.delete", "fichiers supprimés"),
+    ("files.purge", "purge automatique"),
+    ("diag.lecture", "diagnostics lus"),
+    ("diag.suppression", "diagnostics supprimés"),
+    ("diag.purge", "purge des diagnostics"),
+    ("claude.acces", "accès à Claude"),
+    ("claude.reglages", "réglages de Claude"),
+    ("valorant.unlink", "compte Riot délié"),
+    ("porte.open", "porte ouverte"),
+    ("porte.request", "invité à la porte"),
+    ("porte.accept", "invité accepté"),
+    ("porte.refuse", "invité refusé"),
+    ("porte.kick", "invité renvoyé"),
+    ("porte.vocal", "invité en vocal"),
+    ("porte.close", "porte fermée"),
+];
+
+/// Couleur d'un verbe : rouge pour ce qui sanctionne ou efface, accent pour
+/// ce qui ouvre un accès. Le journal se parcourt à l'œil avant de se lire.
 pub(crate) fn audit_tone(action: &str) -> egui::Color32 {
     match action {
-        "member.kick" | "member.ban" | "fichiers.delete" => DANGER,
-        "invite.create" | "invite.use" => ACCENT,
+        "member.kick" | "member.ban" | "fichiers.delete" | "message.delete" | "channel.delete" | "role.delete"
+        | "porte.kick" | "diag.suppression" => DANGER,
+        "invite.create" | "invite.use" | "porte.open" | "porte.accept" => ACCENT,
         _ => TEXT_DIM,
     }
 }
@@ -2022,5 +2059,34 @@ impl KiApp {
         } else if cancel || boite.fermee {
             self.admin.ban = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Chaque action que le serveur écrit au journal a son libellé : sans
+    /// lui, l'onglet Journal montrait « channel.reorder » tel quel. Les
+    /// actions sont relues dans les sources du serveur.
+    #[test]
+    fn chaque_action_du_journal_se_dit_en_francais() {
+        let racine = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../server/src");
+        let mut manquantes = std::collections::BTreeSet::new();
+        for entree in std::fs::read_dir(&racine).unwrap().flatten() {
+            let texte = std::fs::read_to_string(entree.path()).unwrap_or_default();
+            // `audit.record("x.y", …)`, ou `.record(` puis l'action à la ligne.
+            for (i, _) in texte.match_indices(".record(") {
+                let suite = texte[i + 8..].trim_start();
+                let Some(reste) = suite.strip_prefix('"') else { continue };
+                let Some(fin) = reste.find('"') else { continue };
+                let action = &reste[..fin];
+                if action.contains('.') && audit_label(action) == action {
+                    manquantes.insert(action.to_string());
+                }
+            }
+        }
+        assert!(manquantes.is_empty(), "actions sans libellé : {manquantes:?}");
+        assert_eq!(audit_label("une.action.future"), "une.action.future", "l'inconnue reste lisible");
     }
 }
