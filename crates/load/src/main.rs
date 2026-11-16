@@ -366,6 +366,7 @@ async fn un_client(
             invite: Some(invite.to_string()),
             protocole: ki_protocol::PROTOCOLE,
             appareil: ki_protocol::Appareil::Pc,
+            version: env!("CARGO_PKG_VERSION").to_string(),
         })
         .await?;
 

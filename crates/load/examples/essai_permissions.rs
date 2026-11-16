@@ -42,6 +42,7 @@ impl Compte {
             invite: Some(invite.into()),
             protocole: ki_protocol::PROTOCOLE,
             appareil: Default::default(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
         })
         .await?;
         let id = attendre(&mut c, |m| match m {

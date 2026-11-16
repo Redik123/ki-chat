@@ -169,6 +169,7 @@ async fn un_bot(
             invite: Some(opts.invite.clone()),
             protocole: ki_protocol::PROTOCOLE,
             appareil: ki_protocol::Appareil::Pc,
+            version: env!("CARGO_PKG_VERSION").to_string(),
         })
         .await?;
     let (mut writer, mut reader) = client.split();

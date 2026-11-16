@@ -232,9 +232,12 @@ pub struct Credentials {
     pub invite: Option<String>,
     /// Empreinte du certificat retenue lors des connexions précédentes.
     /// Vide = on ne connaît pas encore ce serveur.
-    pub fingerprint: String,    /// D'où l'on se connecte : un compte peut l'être à la fois depuis un PC
+    pub fingerprint: String,
+    /// D'où l'on se connecte : un compte peut l'être à la fois depuis un PC
     /// et depuis un téléphone.
     pub appareil: ki_protocol::Appareil,
+    /// La version de l'appli, dite au serveur (`Auth::version`).
+    pub version: String,
 }
 
 /// Ce qui doit **survivre à une coupure** : le moteur voix et ses attaches.
@@ -676,6 +679,7 @@ async fn run(
         invite: creds.invite,
         protocole: ki_protocol::PROTOCOLE,
         appareil: creds.appareil,
+        version: creds.version,
     };
     if client.send_msg(&auth).await.is_err() {
         emit(Event::ConnectFailed("échec de l'authentification".into()));

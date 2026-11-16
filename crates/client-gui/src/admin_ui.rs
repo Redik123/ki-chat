@@ -910,6 +910,10 @@ impl KiApp {
                 if let Some(j) = &m.jeu {
                     mots.push(ki_protocol::safe_display(j, 80));
                 }
+                // L'appli de chacun, par appareil : qui est resté en arrière.
+                if !m.clients.is_empty() {
+                    mots.push(ki_protocol::safe_display(&m.clients.join(", "), 80));
+                }
                 ui.label(dim(ui, mots.join(" · ")));
             }
         });

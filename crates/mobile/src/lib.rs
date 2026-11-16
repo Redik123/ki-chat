@@ -608,6 +608,7 @@ fn lancer(app: &AppHandle, partage: &Partage) {
             invite: id.invitation.clone(),
             fingerprint: id.empreinte.clone(),
             appareil: Appareil::Mobile,
+            version: env!("CARGO_PKG_VERSION").to_string(),
         },
         a.reglages.prefs(),
         a.lien.clone(),

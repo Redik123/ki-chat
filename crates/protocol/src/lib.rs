@@ -162,6 +162,11 @@ pub enum ClientMsg {
         /// le PC par défaut.
         #[serde(default)]
         appareil: Appareil,
+        /// La version de l'appli (« 0.2.1 ») : l'administration voit qui
+        /// est resté en arrière avant de fermer une porte aux anciennes.
+        /// Vide pour un client antérieur.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        version: String,
     },
     /// Ouvrir un salon textuel (ce qu'on lit et où l'on écrit).
     Join { channel: ChannelId },
@@ -4041,6 +4046,10 @@ pub struct TableauMembre {
     pub diffuse: bool,
     /// Sa ligne de jeu, telle que la liste des membres la montre.
     pub jeu: Option<String>,
+    /// Ses applis connectées, une par appareil : « PC 0.2.1 », « mobile
+    /// 0.2.0 », « PC (avant 0.2.1) » pour une version qui ne se disait pas.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub clients: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -2996,6 +2996,7 @@ impl KiApp {
                     .map(|s| s.cert_fingerprint.clone())
                     .unwrap_or_default(),
                 appareil: ki_protocol::Appareil::Pc,
+                version: env!("CARGO_PKG_VERSION").to_string(),
             },
             self.voice_prefs(),
             self.link.clone(),

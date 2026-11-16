@@ -226,6 +226,9 @@ pub struct Lien {
     /// ce qu'un client plus ancien ne lirait pas lui part sous une forme
     /// qu'il connaît.
     pub protocole: u32,
+    /// La version de l'appli (`Auth::version`), bornée ; vide pour un
+    /// client d'avant 0.2.1.
+    pub version: String,
     /// Jeton de session : identifie la connexion, et authentifie les envois
     /// HTTP de fichiers.
     pub jeton: u64,

@@ -175,6 +175,7 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
         invite,
         protocole,
         appareil,
+        version,
     }) = serde_json::from_str::<ClientMsg>(&first)
     else {
         send_direct(
@@ -357,6 +358,7 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
     let lien = crate::state::Lien {
         appareil,
         protocole,
+        version: version_lisible(&version),
         jeton: voice_token,
         tx: tx.clone(),
         conn: conn.clone(),
@@ -642,6 +644,13 @@ enum Classe {
 /// La classe de coût de chaque message. Les **sorties** — du vocal, d'une
 /// diffusion, d'un visionnage — restent légères quoi qu'il arrive : refuser
 /// une sortie laisse quelqu'un dedans sans qu'il le sache.
+/// La version annoncée par un client, telle qu'on la garde : elle arrive
+/// avant toute authentification, donc de n'importe qui — des caractères
+/// visibles seulement, et pas plus de 24.
+pub(crate) fn version_lisible(version: &str) -> String {
+    version.chars().filter(|c| c.is_ascii_graphic()).take(24).collect()
+}
+
 fn classe_de(msg: &ClientMsg) -> Classe {
     match msg {
         ClientMsg::Search { .. }

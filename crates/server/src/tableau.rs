@@ -44,6 +44,17 @@ pub async fn reseau(State(state): State<Arc<AppState>>, headers: HeaderMap) -> i
     axum::Json(state.reseau.tableau()).into_response()
 }
 
+/// « PC 0.2.1 », « mobile 0.2.0 » ; une version qui ne se disait pas
+/// encore : « PC (avant 0.2.1) ».
+fn client_lisible(appareil: ki_protocol::Appareil, version: &str) -> String {
+    let ou = if appareil == ki_protocol::Appareil::Mobile { "mobile" } else { "PC" };
+    if version.is_empty() {
+        format!("{ou} (avant 0.2.1)")
+    } else {
+        format!("{ou} {version}")
+    }
+}
+
 /// Tout ce que le tableau montre, relevé d'un coup.
 pub fn composer(state: &AppState) -> TableauAdmin {
     let channels = state.channels.list();
@@ -66,6 +77,7 @@ pub fn composer(state: &AppState) -> TableauAdmin {
                 vocal: u.voice.and_then(nom_salon),
                 diffuse: u.streaming.is_some(),
                 jeu: u.jeu.as_ref().map(|j| j.ligne()),
+                clients: u.liens.iter().map(|l| client_lisible(l.appareil, &l.version)).collect(),
             });
         }
     }
@@ -203,5 +215,19 @@ mod tests {
         assert_eq!(plein.nombre, 2);
         assert_eq!(plein.octets, 500);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Ce que l'administration lit de l'appli de chacun : l'appareil et la
+    /// version, ou qu'elle ne se disait pas encore. La version annoncée
+    /// est bornée : elle arrive avant toute authentification.
+    #[test]
+    fn le_tableau_dit_l_appli_de_chacun() {
+        use ki_protocol::Appareil;
+        assert_eq!(client_lisible(Appareil::Pc, "0.2.1"), "PC 0.2.1");
+        assert_eq!(client_lisible(Appareil::Mobile, "0.2.1"), "mobile 0.2.1");
+        assert_eq!(client_lisible(Appareil::Autre, ""), "PC (avant 0.2.1)");
+        assert_eq!(crate::quic::version_lisible("0.2.1\n<b>"), "0.2.1<b>");
+        assert_eq!(crate::quic::version_lisible("0.2.1 \u{202e}x"), "0.2.1x");
+        assert_eq!(crate::quic::version_lisible(&"9".repeat(100)).len(), 24);
     }
 }

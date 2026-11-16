@@ -74,6 +74,7 @@ async fn main() -> anyhow::Result<()> {
             invite,
             protocole: ki_protocol::PROTOCOLE,
             appareil,
+            version: env!("CARGO_PKG_VERSION").to_string(),
         })
         .await?;
 
