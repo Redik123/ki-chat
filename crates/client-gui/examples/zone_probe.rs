@@ -12,8 +12,8 @@
 //! Ce qu'elle a mesuré (Windows 11, eframe 0.32), et qui a fixé `zone.rs` :
 //! B (`Visible(false)`) fige `update()` et `Visible(true)` ne rouvre pas ;
 //! C (minimisée + DeleteTab) et D (cloak + DeleteTab) laissent `update()`
-//! tourner et se rouvrent proprement. Le journal va dans `JOURNAL` (un
-//! chemin de session de l'auteur : à changer si on la relance ailleurs).
+//! tourner et se rouvrent proprement. Le journal va dans `zone_probe.log`,
+//! dans le dossier temporaire.
 //!
 //! Phases :
 //! A (0-3 s)   fenêtre visible, mesure de référence ;
@@ -44,7 +44,9 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-const JOURNAL: &str = r"C:\Users\drion\AppData\Local\Temp\claude\I--dev-ki-chat\4dc055f7-57db-48b7-8e0d-5566bc630538\scratchpad\zone_probe.log";
+fn journal_chemin() -> std::path::PathBuf {
+    std::env::temp_dir().join("zone_probe.log")
+}
 
 /// Les phases, dans l'ordre ; le fil pose l'index, `update()` le lit.
 const PHASES: [&str; 6] = ["A-visible", "B-cachee", "C-minimisee-sans-onglet", "D-cloak", "E-tray", "fin"];
@@ -75,13 +77,13 @@ fn phase() -> &'static str {
 fn journal(ligne: &str) {
     let texte = format!("t={:6.2} {ligne}", secondes());
     println!("{texte}");
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(JOURNAL) {
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(journal_chemin()) {
         let _ = writeln!(f, "{texte}");
     }
 }
 
 fn main() -> eframe::Result {
-    let _ = std::fs::remove_file(JOURNAL);
+    let _ = std::fs::remove_file(journal_chemin());
     DEPART.get_or_init(Instant::now);
     journal("sonde zone : démarrage");
     let options = eframe::NativeOptions {

@@ -1,18 +1,15 @@
-# Le build de libopus (audiopus_sys) passe par cmake. La machine a deux
-# Visual Studio (2022 et 2026) : le générateur choisi suit le compilateur le
-# plus récent (VS 18 2026), il faut donc le cmake de VS 2026 — celui de
-# VS 2022 (3.x) ne connaît pas ce générateur.
+# Le build de libopus (audiopus_sys) passe par cmake, et openh264 se sert de
+# nasm s'il le trouve (encodage ~3× plus rapide). Leurs chemins dépendent de
+# la machine : ils vont dans le config.toml de CARGO_HOME de chacun (par
+# exemple %USERPROFILE%\.cargo\config.toml), pas ici — ce dépôt est public.
+# Exemple, quand cmake ou nasm ne sont pas au PATH :
 #
-# Pas de `force` : une variable CMAKE déjà posée dans l'environnement l'emporte.
-# C'est ce qui permet à l'intégration continue — où Visual Studio n'est pas au
-# même endroit, ni de la même année — d'utiliser son propre cmake sans que ce
-# fichier, taillé pour une machine précise, lui mente.
+#   [env]
+#   CMAKE = "C:\\...\\CMake\\bin\\cmake.exe"
+#   NASM = "C:\\...\\NASM\\nasm.exe"
+#
+# La CI pose les siens (setup-nasm, cmake de l'image).
 [env]
-CMAKE = "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe"
-# nasm : l'assembleur qui accélère l'encodage openh264 (~3×). Installé par
-# winget, mais pas mis au PATH — on pointe le build dessus. La CI a le sien
-# (ilammy/setup-nasm) : pas de `force`, l'environnement l'emporte.
-NASM = "C:\\Users\\drion\\AppData\\Local\\bin\\NASM\\nasm.exe"
 # Le libopus embarqué dans audiopus_sys déclare cmake_minimum_required < 3.5,
 # que cmake 4.x refuse par défaut. Cette variable rétablit la compatibilité.
 CMAKE_POLICY_VERSION_MINIMUM = { value = "3.5", force = true }

@@ -1,0 +1,7 @@
+# Fins de ligne. Le dépôt garde des LF ; avec core.autocrlf=true, une copie
+# Windows reçoit des CRLF. Les scripts lancés par un shell Unix (Git Bash,
+# WSL, montage dans Docker) gardent leurs LF même extraits sous Windows, et
+# gradlew ne paraît plus modifié après une génération par Tauri.
+*.sh     text eol=lf
+gradlew  text eol=lf
+*.bat    text eol=crlf
