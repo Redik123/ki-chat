@@ -586,7 +586,7 @@ impl KiApp {
                                 Texte::Minuscule.riche_ton(ui, Ton::Accent, "perso"),
                             );
                         }
-                        if ui.small_button("▶").on_hover_text("écouter").clicked()
+                        if ui::Bouton::icone_seule(Icon::Play).cote(18.0).bulle("écouter").show(ui).clicked()
                         {
                             // La préécoute ignore la coupure de
                             // l'événement, pas le volume.

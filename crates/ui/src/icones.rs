@@ -67,19 +67,21 @@ pub enum Icon {
     Repondre,
     /// Trois points : le reste des gestes.
     Points,
+    /// Lecture puis une barre : passer à la suivante (la musique).
+    Suivante,
 }
 
 impl Icon {
     /// Toutes, dans l'ordre de l'énumération : le choix d'une icône pour une
     /// touche du Loupedeck.
-    pub const TOUTES: [Icon; 44] = [
+    pub const TOUTES: [Icon; 45] = [
         Icon::Star, Icon::Mic, Icon::MicOff, Icon::Headphones, Icon::Gear, Icon::Sliders, Icon::Crown,
         Icon::Paperclip, Icon::Copy, Icon::Plus, Icon::Refresh, Icon::Play, Icon::Target, Icon::Logout,
         Icon::Hash, Icon::User, Icon::Close, Icon::ArrowUp, Icon::ArrowDown, Icon::Ban, Icon::Key,
         Icon::Volume, Icon::Send, Icon::Check, Icon::Warning, Icon::Info, Icon::Chat, Icon::Pencil,
         Icon::Trash, Icon::Server, Icon::Loupe, Icon::HeadphonesOff, Icon::Screen, Icon::Pause,
         Icon::Download, Icon::ChevronLeft, Icon::ChevronRight, Icon::Repeat, Icon::Film, Icon::Telephone,
-        Icon::Sourire, Icon::Cartes, Icon::Repondre, Icon::Points,
+        Icon::Sourire, Icon::Cartes, Icon::Repondre, Icon::Points, Icon::Suivante,
     ];
 }
 
@@ -330,6 +332,10 @@ impl Pen<'_> {
                 self.head(tip, (-a.sin(), a.cos()), 3.6, 2.6);
             }
             Icon::Play => self.solid(&[(8.5, 5.0), (19.0, 12.0), (8.5, 19.0)]),
+            Icon::Suivante => {
+                self.solid(&[(5.5, 5.0), (15.0, 12.0), (5.5, 19.0)]);
+                self.rrect(16.0, 5.0, 19.0, 19.0, 1.0, true);
+            }
             Icon::Pause => {
                 self.rrect(6.0, 5.0, 10.0, 19.0, 1.2, true);
                 self.rrect(14.0, 5.0, 18.0, 19.0, 1.2, true);

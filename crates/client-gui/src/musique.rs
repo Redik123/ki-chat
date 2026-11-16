@@ -86,11 +86,11 @@ impl KiApp {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = espace::M;
             ui.add_enabled_ui(peut, |ui| {
-                let (glyphe, aide) = if etat.lecture { ("⏸", "pause") } else { ("▶", "lecture") };
-                if ui.add(egui::Button::new(RichText::new(glyphe).size(texte::TITRE)).frame(false)).on_hover_text(aide).clicked() {
+                let (icone, aide) = if etat.lecture { (Icon::Pause, "pause") } else { (Icon::Play, "lecture") };
+                if ui::Bouton::icone_seule(icone).bulle(aide).show(ui).clicked() {
                     self.commander_musique(if etat.lecture { C::Pause } else { C::Lecture });
                 }
-                if ui.add(egui::Button::new(RichText::new("⏭").size(texte::TITRE)).frame(false)).on_hover_text("suivante").clicked() {
+                if ui::Bouton::icone_seule(Icon::Suivante).bulle("suivante").show(ui).clicked() {
                     self.commander_musique(C::Suivant);
                 }
             });
@@ -272,10 +272,10 @@ impl KiApp {
                                 if ui::Bouton::icone_seule(Icon::Trash).cote(18.0).bulle("supprimer la playlist").show(ui).clicked() {
                                     self.commander_musique(C::PlaylistSupprimer { nom: pl.nom.clone() });
                                 }
-                                if ui.small_button("+").on_hover_text("à la suite de la file").clicked() {
+                                if ui::Bouton::icone_seule(Icon::Plus).cote(18.0).bulle("à la suite de la file").show(ui).clicked() {
                                     self.commander_musique(C::PlaylistCharger { nom: pl.nom.clone(), remplacer: false });
                                 }
-                                if ui.small_button("▶").on_hover_text("jouer à la place de la file").clicked() {
+                                if ui::Bouton::icone_seule(Icon::Play).cote(18.0).bulle("jouer à la place de la file").show(ui).clicked() {
                                     self.commander_musique(C::PlaylistCharger { nom: pl.nom.clone(), remplacer: true });
                                 }
                             });
@@ -349,12 +349,12 @@ impl KiApp {
                                 .on_hover_text(format!("{} · {}", mmss(p.duree_s as u64), p.url));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.add_enabled_ui(peut, |ui| {
-                                    if ui.small_button("▶").on_hover_text("jouer maintenant").clicked() {
+                                    if ui::Bouton::icone_seule(Icon::Play).cote(18.0).bulle("jouer maintenant").show(ui).clicked() {
                                         self.commander_musique(C::AjouterPiste { piste: p.clone(), maintenant: true });
                                     }
                                 });
                                 ui.add_enabled_ui(peut_ajouter, |ui| {
-                                    if ui.small_button("+").on_hover_text("ajouter à la file").clicked() {
+                                    if ui::Bouton::icone_seule(Icon::Plus).cote(18.0).bulle("ajouter à la file").show(ui).clicked() {
                                         self.commander_musique(C::AjouterPiste { piste: p.clone(), maintenant: false });
                                     }
                                 });
