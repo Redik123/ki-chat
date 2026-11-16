@@ -1005,6 +1005,7 @@ impl KiApp {
                 cadence: partage::Cadence::new(),
                 journal_flux: std::time::Instant::now(),
                 pilote_averti: false,
+                confirmer_arret: false,
             },
             overlay: overlay::Overlay::load(get),
             regard: diffusion_ui::MonRegard {

@@ -161,7 +161,9 @@ impl KiApp {
                     };
                     if ui::Bouton::icone_seule(s_icon).cote(38.0).couleur_si(s_tint).bulle(s_tip).show(ui).clicked() && in_voice {
                         if self.diffusion.live.is_some() {
-                            self.arreter_diffusion();
+                            // Un clic de trop sur la barre ne coupe pas le
+                            // stream des copains : la fenêtre demande.
+                            self.diffusion.confirmer_arret = true;
                         } else if self.diffusion.attente.is_none() {
                             self.diffusion.ouverte = !self.diffusion.ouverte;
                             if self.diffusion.ouverte {

@@ -53,6 +53,10 @@ pub(crate) struct MaDiffusion {
     /// L'avertissement « pilote NVIDIA trop ancien pour NVENC » a été
     /// montré (une fois par session).
     pub(crate) pilote_averti: bool,
+    /// « Arrêter la diffusion ? » est posé : la croix de « Tu diffuses »,
+    /// Échap ou le bouton de la barre l'ont demandé, sans le geste franc du
+    /// bouton « Arrêter ».
+    pub(crate) confirmer_arret: bool,
 }
 
 /// Le stream que je regarde : son flux, son image, son volume, sa fenêtre.
@@ -412,6 +416,7 @@ impl KiApp {
         }
         self.diffusion.attente = None;
         self.diffusion.texture = None;
+        self.diffusion.confirmer_arret = false;
         self.send(ClientMsg::StreamStop);
     }
 
@@ -691,8 +696,34 @@ impl KiApp {
                         }
                     });
                 });
-            if arreter || !ouvert {
+            if arreter {
                 self.arreter_diffusion();
+            } else if !ouvert {
+                // La croix ou Échap : on peut fermer par mégarde, on demande.
+                self.diffusion.confirmer_arret = true;
+            }
+            if self.diffusion.confirmer_arret && self.diffusion.live.is_some() {
+                let mut decision: Option<bool> = None;
+                let boite = ki_ui::fenetre::Modale::new("arreter_diffusion", "Arrêter la diffusion ?")
+                    .largeur(360.0)
+                    .show(ctx, |ui| {
+                        ui::hint(ui, qui_regarde.as_deref().unwrap_or("ton écran n'est plus partagé au salon"));
+                        ui.add_space(espace::M);
+                        ui.horizontal(|ui| {
+                            if ui::Bouton::new("Arrêter").icone(Icon::Close).teinte(Ton::Danger).show(ui).clicked() {
+                                decision = Some(true);
+                            }
+                            if ui::Bouton::new("Continuer").show(ui).clicked() {
+                                decision = Some(false);
+                            }
+                        });
+                    });
+                match decision {
+                    Some(true) => self.arreter_diffusion(),
+                    Some(false) => self.diffusion.confirmer_arret = false,
+                    None if boite.fermee => self.diffusion.confirmer_arret = false,
+                    None => {}
+                }
             }
             if reglages {
                 self.diffusion.ouverte = true;
