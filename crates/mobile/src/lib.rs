@@ -1574,10 +1574,9 @@ fn media(partage: &Partage, requete: &tauri::http::Request<Vec<u8>>) -> tauri::h
 }
 
 // ---------------------------------------------------------------------------
-// Mises à jour (comme le PC : la dernière release GitHub, vérifiée)
+// Mises à jour (comme le PC : la dernière release publiée, vérifiée)
 // ---------------------------------------------------------------------------
 
-const DEPOT: &str = "Redik123/ki-chat";
 const APK: &str = "ki-chat-android.apk";
 
 /// Une version plus récente, telle que la release l'annonce.
@@ -1604,11 +1603,24 @@ fn agent_https() -> ureq::Agent {
 }
 
 /// La dernière release, si elle est plus récente que cette appli et porte
-/// un APK signé.
+/// un APK signé. Les sources sont celles du PC (la forge du groupe, puis
+/// GitHub en secours) : la première qui répond fait foi.
 fn derniere_release() -> anyhow::Result<Option<MajDispo>> {
+    let mut derniere_erreur = None;
+    for source in &ki_core::maj::SOURCES {
+        match release_depuis(source.api) {
+            Ok(trouve) => return Ok(trouve),
+            Err(e) => derniere_erreur = Some(e),
+        }
+    }
+    Err(derniere_erreur.unwrap_or_else(|| anyhow::anyhow!("aucune source de releases")))
+}
+
+/// La dernière release d'une source, si elle est plus récente.
+fn release_depuis(url: &str) -> anyhow::Result<Option<MajDispo>> {
     let rep: serde_json::Value = agent_https()
-        .get(&format!("https://api.github.com/repos/{DEPOT}/releases/latest"))
-        .set("Accept", "application/vnd.github+json")
+        .get(url)
+        .set("Accept", "application/json")
         .call()?
         .into_json()?;
     let version = rep["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();

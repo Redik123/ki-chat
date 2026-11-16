@@ -9,6 +9,32 @@
 
 use sha2::Digest as _;
 
+/// Un endroit où les releases sont publiées.
+pub struct SourceReleases {
+    /// La dernière release (ni brouillon ni pré-version), en JSON. Forgejo et
+    /// GitHub répondent sous la même forme : `tag_name`, `body`, et `assets`
+    /// avec `name`, `size` et `browser_download_url`.
+    pub api: &'static str,
+    /// La même, en page web, pour qui préfère faire à la main.
+    pub page: &'static str,
+}
+
+/// Où chercher la dernière release, dans l'ordre : la forge du groupe, puis
+/// GitHub en secours. Le compte GitHub est suspendu depuis le 16 novembre
+/// 2026 ; s'il revient, les deux sources se valent. Ce n'est jamais
+/// l'adresse qui fait confiance à un fichier, c'est la signature du
+/// manifeste (voir [`verifier_manifeste`]).
+pub const SOURCES: [SourceReleases; 2] = [
+    SourceReleases {
+        api: "https://git.baws.fun/api/v1/repos/Drion/ki-chat/releases/latest",
+        page: "https://git.baws.fun/Drion/ki-chat/releases/latest",
+    },
+    SourceReleases {
+        api: "https://api.github.com/repos/Redik123/ki-chat/releases/latest",
+        page: "https://github.com/Redik123/ki-chat/releases/latest",
+    },
+];
+
 /// La clé publique des releases, la même que celle du PC
 /// (`RELEASE_PUBKEY_HEX` de client-gui) : une seule clé signe toutes les
 /// plateformes.

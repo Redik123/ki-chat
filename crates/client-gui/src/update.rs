@@ -29,8 +29,6 @@ use std::time::Duration;
 
 use eframe::egui;
 
-/// Dépôt qui publie les releases.
-const REPO: &str = "Redik123/ki-chat";
 /// Nom de l'actif attaché à chaque release, et sa plateforme telle que son
 /// manifeste la nomme. Un par plateforme : le client ne regarde que le sien.
 /// À côté de l'actif, la release publie `<actif>.manifeste` et sa signature
@@ -104,7 +102,8 @@ pub fn current() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// Une release plus récente, telle que GitHub la décrit.
+/// Une release plus récente, telle que sa source (la forge du groupe, ou
+/// GitHub en secours) la décrit.
 #[derive(Clone)]
 pub struct Release {
     /// Étiquette débarrassée de son `v` : `0.2.0`.
@@ -226,7 +225,7 @@ impl Updater {
 
     /// Page des releases, pour l'utilisateur qui préfère faire à la main.
     pub fn releases_page() -> String {
-        format!("https://github.com/{REPO}/releases/latest")
+        ki_core::maj::SOURCES[0].page.to_string()
     }
 }
 
@@ -274,14 +273,29 @@ fn agent_https() -> ureq::AgentBuilder {
     ureq::AgentBuilder::new().https_only(true)
 }
 
-/// Interroge GitHub. `Ok(None)` = on est déjà à jour.
+/// Interroge les sources dans l'ordre (la forge du groupe, puis GitHub) :
+/// la première qui répond fait foi. `Ok(None)` = on est déjà à jour.
 fn fetch_latest() -> anyhow::Result<Option<Release>> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    let mut derniere_erreur = None;
+    for source in &ki_core::maj::SOURCES {
+        match fetch_depuis(source.api) {
+            Ok(trouve) => return Ok(trouve),
+            Err(e) => {
+                tracing::debug!("mises à jour : {} ne répond pas ({e:#})", source.api);
+                derniere_erreur = Some(e);
+            }
+        }
+    }
+    Err(derniere_erreur.unwrap_or_else(|| anyhow::anyhow!("aucune source de releases")))
+}
+
+/// La dernière release d'une source, si elle est plus récente.
+fn fetch_depuis(url: &str) -> anyhow::Result<Option<Release>> {
     let body: serde_json::Value = agent_https()
         .build()
-        .get(&url)
+        .get(url)
         .set("User-Agent", AGENT)
-        .set("Accept", "application/vnd.github+json")
+        .set("Accept", "application/json")
         .timeout(TIMEOUT)
         .call()?
         .into_json()?;
