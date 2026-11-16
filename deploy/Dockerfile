@@ -115,6 +115,12 @@ COPY --from=outils /outils/yt-dlp /outils/ffmpeg /outils/ffprobe /outils/deno /u
 ENV KI_HTTP_PORT=8080 \
     KI_UDP_PORT=9987 \
     KI_DATA_DIR=/data
+# L'image que Watchtower suit (`ghcr.io/…-server:latest`), donnée par la CI
+# pour la branche principale : le serveur la surveille et prévient les
+# connectés avant chaque redémarrage (crates/server/src/relance.rs). Vide
+# ailleurs : pas de veille.
+ARG KI_IMAGE=""
+ENV KI_IMAGE=$KI_IMAGE
 # KI_TOKEN (code d'invitation) : au lancement, jamais en dur dans l'image.
 
 # Comptes, historique, fichiers partagés, identité du serveur et clé privée

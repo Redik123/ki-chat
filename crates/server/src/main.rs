@@ -67,6 +67,7 @@ mod musique;
 mod porte;
 mod processus;
 mod quic;
+mod relance;
 mod reseau;
 mod roles;
 mod sauvegarde;
@@ -198,6 +199,10 @@ async fn main() -> anyhow::Result<()> {
         tokio::spawn(async move {
             attendre_signal_d_arret().await;
             tracing::info!("arrêt demandé");
+            // Ceux qui sont là apprennent pourquoi la connexion tombe, avant
+            // qu'elle tombe : le temps que la ligne parte.
+            state.broadcast_all(&ki_protocol::ServerMsg::Info { message: relance::AVIS_ARRET.into() });
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
             quitter(&state, 0).await;
         });
     }
@@ -229,6 +234,9 @@ async fn main() -> anyhow::Result<()> {
     // congédiées.
     tokio::spawn(porte::boucle(state.clone()));
     tokio::spawn(stream::boucle(state.clone()));
+    // L'image du serveur : une nouvelle publiée, et Watchtower redémarre le
+    // serveur dans les cinq minutes — les connectés sont prévenus avant.
+    tokio::spawn(relance::boucle(state.clone()));
     // Les tables de cartes des salons vocaux : le tour qui expire, l'absent
     // qui ne revient pas.
     tokio::spawn(cartes::boucle(state.clone()));

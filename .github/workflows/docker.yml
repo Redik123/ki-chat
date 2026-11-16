@@ -92,6 +92,11 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # L'image que Watchtower suit : le serveur la surveille pour
+          # prévenir les connectés avant chaque redémarrage. Seulement pour
+          # `latest` — une image de version ne redémarre sur rien.
+          build-args: |
+            KI_IMAGE=${{ github.ref == 'refs/heads/main' && format('{0}:latest', steps.image.outputs.name) || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
