@@ -3395,9 +3395,14 @@ fn handle_msg(
                 return;
             }
             let name = role.name.clone();
+            let id = role.id;
             match state.roles.edit(role) {
                 Ok(()) => {
-                    state.audit.record("role.edit", username, &name, "");
+                    let detail = match (existing.as_ref(), state.roles.get(id)) {
+                        (Some(avant), Some(apres)) => crate::audit::ecart_role(avant, &apres),
+                        _ => String::new(),
+                    };
+                    state.audit.record("role.edit", username, &name, &detail);
                     state.broadcast_all(&ServerMsg::Roles {
                         roles: state.roles.list(),
                     });
@@ -3510,18 +3515,15 @@ fn handle_msg(
                 .iter()
                 .filter_map(|id| state.roles.get(*id))
                 .fold(0, |acc, r| acc | r.perms);
-            let held_before = state.roles.perms_of(&state.accounts.roles_of(&target));
+            let roles_avant = state.accounts.roles_of(&target);
+            let held_before = state.roles.perms_of(&roles_avant);
             if grantable(state, user_id, granted & !held_before, tx).is_none() {
                 return;
             }
             match state.accounts.set_roles(&target, wanted.clone()) {
                 Ok(()) => {
-                    state.audit.record(
-                        "member.roles",
-                        username,
-                        &target,
-                        &format!("{} rôle(s)", wanted.len()),
-                    );
+                    let detail = crate::audit::ecart_roles_membre(&roles_avant, &wanted, |id| nom_de_role(state, id));
+                    state.audit.record("member.roles", username, &target, &detail);
                     refresh_everyone(state);
                     state.reconcile_memberships();
                     send_admin_info(state, user_id, tx);
@@ -3565,9 +3567,17 @@ fn handle_msg(
                 return;
             }
             let name = channel.name.clone();
+            let avant = state.channels.get(channel.id);
+            let id = channel.id;
             match state.channels.edit(channel) {
                 Ok(()) => {
-                    state.audit.record("channel.edit", username, &name, "");
+                    let detail = match (avant, state.channels.get(id)) {
+                        (Some(avant), Some(apres)) => {
+                            crate::audit::ecart_salon(&avant, &apres, |id| nom_de_role(state, id))
+                        }
+                        _ => String::new(),
+                    };
+                    state.audit.record("channel.edit", username, &name, &detail);
                     state.reconcile_memberships();
                 }
                 Err(e) => {
@@ -3906,4 +3916,10 @@ fn refresh_everyone(state: &Arc<AppState>) {
     for id in ids {
         state.refresh_member(id);
     }
+}
+
+/// Le nom d'un rôle pour le journal ; un rôle disparu entre-temps se dit
+/// par son numéro.
+fn nom_de_role(state: &AppState, id: ki_protocol::RoleId) -> String {
+    state.roles.get(id).map_or_else(|| format!("rôle {id}"), |r| r.name)
 }

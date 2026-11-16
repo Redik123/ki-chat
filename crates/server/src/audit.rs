@@ -163,6 +163,102 @@ impl Audit {
     }
 }
 
+// ---------------------------------------------------------------------
+// Ce qu'une modification a changé
+// ---------------------------------------------------------------------
+//
+// « role.edit » et « channel.edit » ne disaient que le nom de la cible, et
+// « member.roles » un nombre de rôles : le journal racontait qu'on avait
+// touché à quelque chose, jamais quoi. Le détail dit maintenant l'avant et
+// l'après de ce qui a bougé, et rien du reste.
+
+/// « nom « Modo » → « Modérateur » · rang 40 → 50 · + Bannir · − Écrire »,
+/// ou « rien de changé ».
+pub fn ecart_role(avant: &ki_protocol::RoleInfo, apres: &ki_protocol::RoleInfo) -> String {
+    let mut morceaux = Vec::new();
+    if avant.name != apres.name {
+        morceaux.push(format!("nom « {} » → « {} »", avant.name, apres.name));
+    }
+    if avant.color != apres.color {
+        morceaux.push(format!("couleur {} → {}", couleur(avant.color), couleur(apres.color)));
+    }
+    if avant.rank != apres.rank {
+        morceaux.push(format!("rang {} → {}", avant.rank, apres.rank));
+    }
+    let ajoutees = noms_des_permissions(apres.perms & !avant.perms);
+    if !ajoutees.is_empty() {
+        morceaux.push(format!("+ {}", ajoutees.join(", ")));
+    }
+    let retirees = noms_des_permissions(avant.perms & !apres.perms);
+    if !retirees.is_empty() {
+        morceaux.push(format!("− {}", retirees.join(", ")));
+    }
+    joindre(morceaux)
+}
+
+/// « nom « jeux » → « gaming » · ouvert à tout le monde → Modo, VIP ·
+/// place 4 → 1 », ou « rien de changé ».
+pub fn ecart_salon(
+    avant: &ki_protocol::ChannelInfo,
+    apres: &ki_protocol::ChannelInfo,
+    nom_role: impl Fn(ki_protocol::RoleId) -> String,
+) -> String {
+    let mut morceaux = Vec::new();
+    if avant.name != apres.name {
+        morceaux.push(format!("nom « {} » → « {} »", avant.name, apres.name));
+    }
+    if avant.allowed_roles != apres.allowed_roles {
+        let qui = |roles: &Option<Vec<ki_protocol::RoleId>>| match roles {
+            None => "tout le monde".to_string(),
+            Some(r) if r.is_empty() => "personne".to_string(),
+            Some(r) => r.iter().map(|id| nom_role(*id)).collect::<Vec<_>>().join(", "),
+        };
+        morceaux.push(format!("ouvert à {} → {}", qui(&avant.allowed_roles), qui(&apres.allowed_roles)));
+    }
+    if avant.position != apres.position {
+        morceaux.push(format!("place {} → {}", avant.position + 1, apres.position + 1));
+    }
+    joindre(morceaux)
+}
+
+/// Les rôles posés et retirés d'un membre : « + Modo · − Membre », ou
+/// « rien de changé ».
+pub fn ecart_roles_membre(
+    avant: &[ki_protocol::RoleId],
+    apres: &[ki_protocol::RoleId],
+    nom_role: impl Fn(ki_protocol::RoleId) -> String,
+) -> String {
+    let noms = |ids: Vec<&ki_protocol::RoleId>| ids.into_iter().map(|id| nom_role(*id)).collect::<Vec<_>>().join(", ");
+    let poses: Vec<_> = apres.iter().filter(|id| !avant.contains(id)).collect();
+    let retires: Vec<_> = avant.iter().filter(|id| !apres.contains(id)).collect();
+    let mut morceaux = Vec::new();
+    if !poses.is_empty() {
+        morceaux.push(format!("+ {}", noms(poses)));
+    }
+    if !retires.is_empty() {
+        morceaux.push(format!("− {}", noms(retires)));
+    }
+    joindre(morceaux)
+}
+
+fn couleur(c: Option<u32>) -> String {
+    c.map_or_else(|| "par défaut".to_string(), |c| format!("#{c:06x}"))
+}
+
+/// Les intitulés des permissions de ce masque, dans l'ordre de l'interface ;
+/// un bit inconnu ne se dit pas.
+fn noms_des_permissions(bits: u64) -> Vec<&'static str> {
+    ki_protocol::perm::ALL.iter().filter(|(bit, _, _)| bits & bit != 0).map(|(_, nom, _)| *nom).collect()
+}
+
+fn joindre(morceaux: Vec<String>) -> String {
+    if morceaux.is_empty() {
+        "rien de changé".to_string()
+    } else {
+        morceaux.join(" · ")
+    }
+}
+
 /// Caractères gardés du détail d'une entrée. Le détail recopiait tel quel ce
 /// que l'action portait — une adresse de morceau, un nom de playlist, jusqu'à
 /// 160 Kio : trois cents messages suffisaient alors à faire tourner, donc à
@@ -304,6 +400,47 @@ fn rotate_if_large(path: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// L'avant et l'après de ce qui a bougé, et rien du reste.
+    #[test]
+    fn le_journal_dit_ce_qui_a_change() {
+        use ki_protocol::perm;
+        let role = |name: &str, color: Option<u32>, rank: u16, perms: u64| ki_protocol::RoleInfo {
+            id: 3,
+            name: name.into(),
+            color,
+            rank,
+            perms,
+            system: false,
+        };
+        let avant = role("Modo", Some(0xff0000), 40, perm::SEND_MESSAGE | perm::KICK);
+        assert_eq!(ecart_role(&avant, &avant), "rien de changé");
+        let apres = role("Modérateur", None, 50, perm::KICK | perm::BAN);
+        assert_eq!(
+            ecart_role(&avant, &apres),
+            "nom « Modo » → « Modérateur » · couleur #ff0000 → par défaut · rang 40 → 50 · + Bannir · − Écrire"
+        );
+
+        let nom = |id: ki_protocol::RoleId| ["", "Membre", "VIP", "Modo"][id as usize].to_string();
+        let salon = |name: &str, allowed_roles: Option<Vec<ki_protocol::RoleId>>, position: u32| ki_protocol::ChannelInfo {
+            id: 7,
+            name: name.into(),
+            kind: ki_protocol::ChannelKind::Text,
+            position,
+            locked: false,
+            allowed_roles,
+            expire_le: None,
+        };
+        let avant = salon("jeux", None, 3);
+        assert_eq!(ecart_salon(&avant, &avant, nom), "rien de changé");
+        assert_eq!(
+            ecart_salon(&avant, &salon("gaming", Some(vec![3, 2]), 0), nom),
+            "nom « jeux » → « gaming » · ouvert à tout le monde → Modo, VIP · place 4 → 1"
+        );
+
+        assert_eq!(ecart_roles_membre(&[1, 2], &[1, 3], nom), "+ Modo · − VIP");
+        assert_eq!(ecart_roles_membre(&[1], &[1], nom), "rien de changé");
+    }
 
     fn scratch(nom: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ki-audit-{}-{nom}", std::process::id()));
