@@ -55,11 +55,19 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=ki-cargo-registry-$TA
 # Les outils du bot musique, par architecture. yt-dlp et deno publient des
 # empreintes signées ; ffmpeg (BtbN) un fichier de sommes : on vérifie les
 # trois, un téléchargement corrompu ou détourné fait échouer le build.
+# ffmpeg suit une branche de version (`FFMPEG`), pas `master` : master
+# changeait de comportement d'un build à l'autre — en novembre 2026, la
+# coupe des clips retombait sur la trame clé d'avant et le son partait une
+# seconde avant l'image. Une branche de version ne reçoit que des
+# correctifs (dont ceux de sécurité : ffmpeg lit des fichiers envoyés par
+# les membres). BtbN ne garde que les deux dernières : le jour où celle-ci
+# disparaît, le build échoue au téléchargement et on monte d'un cran.
 # `--platform=$BUILDPLATFORM` : les outils (curl, tar, unzip, sha256sum) tournent
 # sur la machine de build native sans émulation QEMU, et téléchargent les binaires
 # correspondant à $TARGETARCH.
 FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS outils
 ARG TARGETARCH
+ARG FFMPEG=9.0
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends curl ca-certificates xz-utils unzip; \
@@ -73,9 +81,10 @@ RUN set -eux; \
     curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o yt-dlp "https://github.com/yt-dlp/yt-dlp/releases/latest/download/$yt"; \
     curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o SHA2-256SUMS "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS"; \
     grep " $yt\$" SHA2-256SUMS | sed "s| $yt\$| yt-dlp|" | sha256sum -c -; \
-    curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o ffmpeg.tar.xz "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-$ff-gpl.tar.xz"; \
+    ffa="ffmpeg-n$FFMPEG-latest-$ff-gpl-$FFMPEG.tar.xz"; \
+    curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o ffmpeg.tar.xz "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/$ffa"; \
     curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o checksums.sha256 "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/checksums.sha256"; \
-    grep " ffmpeg-master-latest-$ff-gpl.tar.xz\$" checksums.sha256 | sed "s| ffmpeg-master-latest-$ff-gpl.tar.xz\$| ffmpeg.tar.xz|" | sha256sum -c -; \
+    grep " $ffa\$" checksums.sha256 | sed "s| $ffa\$| ffmpeg.tar.xz|" | sha256sum -c -; \
     tar -xJf ffmpeg.tar.xz --wildcards --strip-components=2 '*/bin/ffmpeg' '*/bin/ffprobe'; \
     curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o deno.zip "https://github.com/denoland/deno/releases/latest/download/deno-$deno-unknown-linux-gnu.zip"; \
     curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o deno.zip.sha256sum "https://github.com/denoland/deno/releases/latest/download/deno-$deno-unknown-linux-gnu.zip.sha256sum"; \
