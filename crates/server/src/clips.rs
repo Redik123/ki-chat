@@ -138,7 +138,10 @@ pub async fn fin(
         let racine = std::path::Path::new(&nom)
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
-            .filter(|r| !r.is_empty())
+            // Ni vide, ni le nom d'un fichier que le dossier d'un clip
+            // porte déjà : un clip nommé « source » avait sa sortie sur sa
+            // propre source, « export » sur l'export de l'atelier.
+            .filter(|r| !r.is_empty() && !matches!(r.to_lowercase().as_str(), "source" | "export" | "telephone" | "poster"))
             .unwrap_or_else(|| "clip".into());
         format!("{racine}.mp4")
     };

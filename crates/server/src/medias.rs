@@ -517,7 +517,7 @@ pub async fn upload_fin(
         return (StatusCode::BAD_REQUEST, "téléversement invalide").into_response();
     }
     let partiel = dossier_partiel(&state, user_id, &params.upload);
-    let nom = files::sanitize(&params.name);
+    let nom = files::nom_d_envoi(&params.name);
     let nom_ferme = nom.clone();
     let racine = PathBuf::from(&state.data_dir).join("files");
     let quota = state.files_quota.max_bytes;
@@ -675,7 +675,12 @@ pub(crate) fn reprendre_dans(state: &AppState, racine: &Path) {
     for e in entrees.flatten() {
         let dossier = e.path();
         if let Some(m) = lire_meta(&dossier) {
+            // Une fiche ne désigne que des fichiers de son dossier : une
+            // source ou une sortie qui en sortirait n'est pas une fiche du
+            // serveur, on n'y touche pas.
+            let fiche_saine = [&m.source, &m.sortie].into_iter().flatten().all(|n| files::nom_simple(n));
             if m.etat == "en_preparation"
+                && fiche_saine
                 && m.source.as_ref().is_some_and(|s| dossier.join(s).is_file())
             {
                 state.medias.deposer(dossier);
@@ -1022,6 +1027,13 @@ fn normaliser(outils: &Outils, dossier: &Path) -> Result<Meta, String> {
     let mut meta = lire_meta(dossier).ok_or("fiche absente")?;
     let source = meta.source.clone().ok_or("fiche sans source")?;
     let sortie = meta.sortie.clone().ok_or("fiche sans sortie")?;
+    // Avant tout : la source et la sortie sont des fichiers de CE dossier.
+    // Plus bas, un échec les supprime — une fiche qui désignerait
+    // `../../users.json` ferait supprimer les comptes. On s'arrête ici, sans
+    // rien lire, écrire ni effacer.
+    if !files::nom_simple(&source) || !files::nom_simple(&sortie) || source == sortie {
+        return Err("fiche invalide : la source et la sortie doivent être deux fichiers du dossier".into());
+    }
     let chemin_source = dossier.join(&source);
     let chemin_sortie = dossier.join(&sortie);
     let resultat = (|| -> Result<(), String> {
@@ -1198,6 +1210,59 @@ fn purger_partiels_depuis(data_dir: &str, age_max: Duration) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// L'attaque du fichier nommé `meta.json` : une « fiche » qui désigne des
+    /// fichiers hors de son dossier ne fait rien lire, rien écrire, rien
+    /// supprimer — ni au démarrage, ni si elle arrivait quand même à la
+    /// fabrique. Avant, l'échec de la conversion supprimait les deux chemins.
+    #[test]
+    fn une_fiche_qui_sort_de_son_dossier_ne_touche_a_rien() {
+        let racine = std::env::temp_dir().join(format!("ki-medias-fiche-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&racine);
+        let dossier = racine.join("files").join("0000000000000001");
+        std::fs::create_dir_all(&dossier).unwrap();
+        let (comptes, journal) = (racine.join("comptes.json"), racine.join("journal.jsonl"));
+        std::fs::write(&comptes, b"les comptes").unwrap();
+        std::fs::write(&journal, b"le journal").unwrap();
+        // Des outils qui n'existent pas : la conversion échouerait, et c'est
+        // le chemin de l'échec qui supprimait.
+        let outils = Outils { ffmpeg: "ffmpeg-absent".into(), ffprobe: "ffprobe-absent".into() };
+        let absolu = |p: &Path| p.to_string_lossy().into_owned();
+        let fiches = [
+            serde_json::json!({ "etat": "en_preparation", "source": "../../comptes.json", "sortie": "../../journal.jsonl" }),
+            serde_json::json!({ "etat": "en_preparation", "source": absolu(&comptes), "sortie": absolu(&journal) }),
+            serde_json::json!({ "etat": "en_preparation", "source": "video.mov", "sortie": "../../journal.jsonl" }),
+            serde_json::json!({ "etat": "en_preparation", "source": "../../comptes.json", "sortie": "clip.mp4", "garder_source": true }),
+            // La même des deux côtés : l'échec supprimerait la source.
+            serde_json::json!({ "etat": "en_preparation", "source": "video.mov", "sortie": "video.mov" }),
+        ];
+        std::fs::write(dossier.join("video.mov"), b"une video").unwrap();
+        let quota = files::Quota { max_bytes: 0, ttl_days: 0 };
+        let state = AppState::new("changeme".into(), racine.to_str().unwrap(), quota, quota, 512).unwrap();
+        for fiche in &fiches {
+            let ecrite = serde_json::to_vec(fiche).unwrap();
+            std::fs::write(dossier.join("meta.json"), &ecrite).unwrap();
+            let erreur = normaliser(&outils, &dossier).expect_err("une fiche invalide ne se convertit pas");
+            assert!(erreur.contains("fiche invalide"), "{fiche} : {erreur}");
+            assert_eq!(std::fs::read(&comptes).unwrap(), b"les comptes", "{fiche}");
+            assert_eq!(std::fs::read(&journal).unwrap(), b"le journal", "{fiche}");
+            assert_eq!(std::fs::read(dossier.join("video.mov")).unwrap(), b"une video", "{fiche}");
+            assert_eq!(std::fs::read(dossier.join("meta.json")).unwrap(), ecrite, "la fiche elle-même n'est pas réécrite");
+            // Et le démarrage ne la met pas en file — sauf la dernière, dont
+            // les noms sont sains : c'est la fabrique qui la refuse.
+            reprendre_dans(&state, &racine.join("files"));
+        }
+        assert_eq!(state.medias.resume().en_file, 1, "seule la fiche aux noms simples repart");
+
+        // Une vraie fiche du serveur, elle, reprend comme avant.
+        let vraie = racine.join("files").join("0000000000000002");
+        std::fs::create_dir_all(&vraie).unwrap();
+        std::fs::write(vraie.join("source.mov"), b"une video").unwrap();
+        std::fs::write(vraie.join("meta.json"), br#"{"etat":"en_preparation","source":"source.mov","sortie":"clip.mp4"}"#).unwrap();
+        std::fs::remove_file(dossier.join("meta.json")).unwrap();
+        reprendre_dans(&state, &racine.join("files"));
+        assert_eq!(state.medias.resume().en_file, 2);
+    }
 
     #[test]
     fn video_names_are_recognised() {

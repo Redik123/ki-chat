@@ -115,6 +115,47 @@ pub fn sanitize(name: &str) -> String {
     }
 }
 
+/// Le nom sous lequel un fichier envoyé est rangé : nettoyé ([`sanitize`]),
+/// et jamais celui d'un fichier que le serveur écrit lui-même dans le même
+/// dossier.
+///
+/// Un membre envoyait un fichier nommé `meta.json` : au redémarrage, la
+/// fabrique des vidéos le lisait comme **sa** fiche de conversion, avec la
+/// source et la sortie que le membre y avait écrites — et supprimait ces
+/// deux chemins, où qu'ils soient sur le serveur. Un tel nom est donc
+/// préfixé : le fichier reste ce qu'il est, il ne peut plus passer pour une
+/// fiche, un poster ou une source.
+pub fn nom_d_envoi(name: &str) -> String {
+    let nom = sanitize(name);
+    if nom_reserve(&nom) {
+        format!("fichier-{nom}").chars().take(120).collect()
+    } else {
+        nom
+    }
+}
+
+/// Les noms que le serveur pose dans le dossier d'un fichier partagé : les
+/// fiches (`meta.json` des vidéos, `export.json` des clips, `protect.json`),
+/// le poster, et la source mise de côté le temps d'une conversion
+/// (`source.<ext>`). Sans la casse : sous Windows, `META.JSON` est le même
+/// fichier.
+pub(crate) fn nom_reserve(nom: &str) -> bool {
+    let bas = nom.to_lowercase();
+    matches!(bas.as_str(), "meta.json" | "export.json" | "protect.json" | "poster.jpg")
+        || bas == "source"
+        || bas.starts_with("source.")
+}
+
+/// Un simple nom de fichier : un seul composant, sans séparateur ni retour
+/// au dossier parent. C'est tout ce qu'une fiche a le droit de désigner.
+pub(crate) fn nom_simple(nom: &str) -> bool {
+    use std::path::Component;
+    let mut composants = FsPath::new(nom).components();
+    !nom.is_empty()
+        && !nom.contains(['/', '\\'])
+        && matches!((composants.next(), composants.next()), (Some(Component::Normal(_)), None))
+}
+
 /// POST /upload?name=<nom> — corps brut, en-tête x-ki-token = jeton voix (hex).
 ///
 /// La session et la place d'envoi sont des extracteurs d'en-têtes : axum les
@@ -161,7 +202,7 @@ pub async fn upload(
         }
     }
 
-    let name = sanitize(&params.name);
+    let name = nom_d_envoi(&params.name);
     let file_id = nouvel_id();
     let dir = files_dir(&state).join(&file_id);
     if let Err(e) = tokio::fs::create_dir_all(&dir).await {
@@ -484,7 +525,7 @@ fn genre_de(nom: &str) -> &'static str {
 fn principal(dir: &FsPath) -> Option<String> {
     if let Ok(texte) = std::fs::read_to_string(dir.join("meta.json")) {
         if let Ok(meta) = serde_json::from_str::<crate::medias::Meta>(&texte) {
-            if let Some(sortie) = meta.sortie.filter(|s| dir.join(s).is_file()) {
+            if let Some(sortie) = meta.sortie.filter(|s| nom_simple(s) && dir.join(s).is_file()) {
                 return Some(sortie);
             }
         }
@@ -689,6 +730,50 @@ mod tests {
 
     fn days(n: u64) -> Duration {
         Duration::from_secs(n * 86_400)
+    }
+
+    /// Un fichier envoyé ne prend jamais le nom d'un fichier du serveur : il
+    /// passerait pour une fiche de conversion, un poster, une source.
+    #[test]
+    fn un_envoi_ne_prend_pas_le_nom_d_un_fichier_du_serveur() {
+        for (envoye, range) in [
+            ("meta.json", "fichier-meta.json"),
+            ("META.JSON", "fichier-META.JSON"),
+            ("export.json", "fichier-export.json"),
+            ("protect.json", "fichier-protect.json"),
+            ("poster.jpg", "fichier-poster.jpg"),
+            ("source.mp4", "fichier-source.mp4"),
+            ("Source.MOV", "fichier-Source.MOV"),
+            ("source", "fichier-source"),
+            // Le nettoyage d'abord : ce qui devient un nom réservé l'est.
+            (".meta.json", "fichier-meta.json"),
+        ] {
+            assert_eq!(nom_d_envoi(envoye), range, "{envoye}");
+        }
+        for libre in ["notes.json", "meta.json.txt", "ma-source.mp4", "sources.zip", "poster.png", "capture.png"] {
+            assert_eq!(nom_d_envoi(libre), libre);
+        }
+        assert!(nom_d_envoi(&format!("source.{}", "a".repeat(200))).chars().count() <= 120);
+    }
+
+    #[test]
+    fn une_fiche_ne_designe_qu_un_simple_nom_de_fichier() {
+        for oui in ["clip.mp4", "source.mov", "été 2026.mp4", "a"] {
+            assert!(nom_simple(oui), "{oui}");
+        }
+        for non in [
+            "",
+            ".",
+            "..",
+            "../users.json",
+            "../../clips/0123456789abcdef/source.mp4",
+            "/data/users.json",
+            "C:\\Windows\\win.ini",
+            "sous/dossier.mp4",
+            "sous\\dossier.mp4",
+        ] {
+            assert!(!nom_simple(non), "{non}");
+        }
     }
 
     #[test]
