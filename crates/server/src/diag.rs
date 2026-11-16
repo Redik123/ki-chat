@@ -159,6 +159,20 @@ pub async fn upload(
     if body.is_empty() {
         return (StatusCode::BAD_REQUEST, "lot vide").into_response();
     }
+    // Un lot toutes les dix minutes au mieux chez un client honnête : six
+    // d'un coup (un démarrage, un plantage, une reconnexion), puis un par
+    // demi-minute. Sans budget, une boucle remplissait le disque entre deux
+    // purges.
+    let dans_le_budget = state
+        .diag_budget
+        .lock()
+        .unwrap()
+        .entry(user_id)
+        .or_insert_with(|| crate::state::TokenBucket::new(1.0 / 30.0, 6.0))
+        .take();
+    if !dans_le_budget {
+        return (StatusCode::TOO_MANY_REQUESTS, "trop de lots de diagnostics — plus tard").into_response();
+    }
     // Du texte, rien d'autre : ces fichiers se relisent au pager et se
     // grep-ent. Un client qui envoie du binaire n'est pas notre client.
     let Ok(texte) = std::str::from_utf8(&body) else {
@@ -166,8 +180,8 @@ pub async fn upload(
     };
 
     let version = version_propre(headers.get("x-ki-version").and_then(|v| v.to_str().ok()));
-    let dir = diag_dir(&state).join(&version);
-    let chemin = dir.join(fichier_de(user_id, &username));
+    let racine = diag_dir(&state);
+    let nom_de_fichier = fichier_de(user_id, &username);
     let recu = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -185,6 +199,8 @@ pub async fn upload(
     // mieux par client volontaire), mais un write n'a rien à faire sur la
     // boucle qui relaie la voix de tout le monde.
     let resultat = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        let dir = dossier_de_version(&racine, &version);
+        let chemin = dir.join(nom_de_fichier);
         std::fs::create_dir_all(&dir)?;
         rotate_si_plein(&chemin)?;
         use std::io::Write;
@@ -203,6 +219,28 @@ pub async fn upload(
     match resultat {
         Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
         _ => (StatusCode::INTERNAL_SERVER_ERROR, "archivage indisponible").into_response(),
+    }
+}
+
+/// Les dossiers de version que les archives peuvent compter. Il y a une
+/// release par jour ou presque, et la purge retire les vieilles : au-delà,
+/// ce ne sont plus des versions de ki-chat.
+const VERSIONS_MAX: usize = 64;
+
+/// Le dossier d'un lot : celui de sa version s'il existe déjà ou s'il reste
+/// de la place pour une version de plus, « inconnue » sinon. `version_propre`
+/// borne la forme d'une version, pas leur nombre — un quadrillion de
+/// dossiers possibles, que la purge (en octets et en âge) ne voyait pas.
+fn dossier_de_version(racine: &FsPath, version: &str) -> PathBuf {
+    let dir = racine.join(version);
+    if dir.is_dir() {
+        return dir;
+    }
+    let deja = std::fs::read_dir(racine).map(|d| d.flatten().filter(|e| e.path().is_dir()).count()).unwrap_or(0);
+    if deja >= VERSIONS_MAX {
+        racine.join("inconnue")
+    } else {
+        dir
     }
 }
 

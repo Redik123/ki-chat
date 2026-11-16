@@ -760,6 +760,10 @@ pub struct AppState {
     /// Les places des envois de fichiers lus en même temps : voir
     /// `limites_http::ENVOIS_SIMULTANES`.
     pub envois_http: Arc<tokio::sync::Semaphore>,
+    /// Et celles que chaque membre tient : `limites_http::ENVOIS_PAR_MEMBRE`.
+    pub envois_par_membre: Arc<Mutex<HashMap<UserId, usize>>>,
+    /// Le budget des lots de diagnostics de chaque membre (`diag`).
+    pub diag_budget: Mutex<HashMap<UserId, TokenBucket>>,
 }
 
 impl AppState {
@@ -820,6 +824,8 @@ impl AppState {
             envois_http: Arc::new(tokio::sync::Semaphore::new(
                 crate::limites_http::ENVOIS_SIMULTANES,
             )),
+            envois_par_membre: Default::default(),
+            diag_budget: Mutex::new(HashMap::new()),
         })
     }
 

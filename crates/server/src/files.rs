@@ -16,7 +16,7 @@ use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use axum::body::{Body, Bytes};
+use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -158,27 +158,22 @@ pub(crate) fn nom_simple(nom: &str) -> bool {
 
 /// POST /upload?name=<nom> — corps brut, en-tête x-ki-token = jeton voix (hex).
 ///
-/// La session et la place d'envoi sont des extracteurs d'en-têtes : axum les
-/// passe **avant** de lire le corps, qui n'est donc jamais lu pour un inconnu
-/// (voir `limites_http`).
+/// La place d'envoi est un extracteur d'en-têtes : axum le passe **avant**
+/// de lire le corps. Il vérifie la session et le droit de partager — une
+/// permission comme une autre, affichée dans l'éditeur de rôles, donc
+/// appliquée — : le corps n'est jamais lu pour un inconnu ni pour un membre
+/// sans ce droit, et il est lu sous délai (voir `limites_http`).
 pub async fn upload(
     State(state): State<Arc<AppState>>,
-    crate::limites_http::Session { user_id, username }: crate::limites_http::Session,
-    _place: crate::limites_http::PlaceEnvoi,
+    place: crate::limites_http::PlaceEnvoi,
     Query(params): Query<UploadParams>,
-    body: Bytes,
+    body: Body,
 ) -> impl IntoResponse {
-    // Le partage de fichiers est une permission comme une autre : elle
-    // s'affiche dans l'éditeur de rôles, elle doit donc être appliquée. Ce
-    // chemin passe par HTTP et non par le flux de contrôle, d'où le contrôle
-    // ici plutôt que dans `handle_msg`.
-    if !state.holds(user_id, ki_protocol::perm::UPLOAD_FILE) {
-        return (
-            StatusCode::FORBIDDEN,
-            "tu n'as pas le droit de partager des fichiers",
-        )
-            .into_response();
-    }
+    let (user_id, username) = (place.user_id, place.username.clone());
+    let body = match crate::limites_http::lire_corps(body, MAX_FILE_SIZE).await {
+        Ok(b) => b,
+        Err(r) => return r.into_response(),
+    };
     if body.is_empty() {
         return (StatusCode::BAD_REQUEST, "fichier vide").into_response();
     }

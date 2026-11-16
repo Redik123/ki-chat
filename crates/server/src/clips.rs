@@ -255,6 +255,9 @@ fn legende_propre(legende: &str) -> Result<Option<String>, (StatusCode, String)>
     }
 }
 
+/// Les messages qu'un même clip peut porter (ses partages et repartages).
+const PARTAGES_MAX: usize = 50;
+
 /// Le salon d'un partage : textuel, visible du membre, avec le droit d'y
 /// écrire.
 fn salon_ouvert(
@@ -293,6 +296,12 @@ fn poster_lien(
         None => url.to_string(),
     };
     let texte = ki_protocol::clean_chat(&texte).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    // Le même budget que le chat : ce message en est un. Sans lui, partager
+    // un clip en boucle inondait un salon que l'anti-spam protège.
+    let dans_le_budget = state.users.lock().unwrap().get_mut(&user_id).is_some_and(|u| u.chat_budget.take());
+    if !dans_le_budget {
+        return Err((StatusCode::TOO_MANY_REQUESTS, "tu écris trop vite — attends un instant".into()));
+    }
     Ok(state.poster_membre(channel, user_id, username, &texte))
 }
 
@@ -632,6 +641,11 @@ pub async fn partager(
     let fichier = files::sanitize(&d.fichier);
     if !fichier_connu(&dossier_clip, &meta, &fichier) {
         return (StatusCode::NOT_FOUND, "ce fichier n'existe pas (encore)").into_response();
+    }
+    // La fiche retient chaque message qui porte le clip : bornée, elle ne
+    // grossit pas sans fin.
+    if meta.messages.len() >= PARTAGES_MAX {
+        return (StatusCode::TOO_MANY_REQUESTS, "ce clip a déjà été partagé bien des fois").into_response();
     }
     if let Err(r) = salon_ouvert(&state, user_id, d.channel) {
         return r.into_response();

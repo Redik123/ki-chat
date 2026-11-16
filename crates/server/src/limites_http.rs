@@ -69,25 +69,118 @@ impl FromRequestParts<Arc<AppState>> for Session {
 /// morceau : huit à la fois, c'est au pire 200 Mo, et jamais davantage.
 pub const ENVOIS_SIMULTANES: usize = 8;
 
+/// Et par membre : quatre, comme les envois par morceaux qu'il peut tenir
+/// ouverts. Sans cette borne, un seul compte prenait les huit places — et
+/// les gardait, en annonçant un corps qu'il n'envoyait jamais.
+pub const ENVOIS_PAR_MEMBRE: usize = 4;
+
+/// Le temps laissé au corps d'un envoi : pas plus de trente secondes sans
+/// un octet, pas plus de dix minutes en tout. hyper ne borne que les
+/// en-têtes ; sans ces deux délais, une place d'envoi se tenait indéfiniment.
+const CORPS_SILENCE: Duration = Duration::from_secs(30);
+const CORPS_TOTAL: Duration = Duration::from_secs(10 * 60);
+
 /// Une place parmi les envois en cours, prise **avant** de lire le corps et
-/// rendue avec la requête. Plus de place : 503, et le client réessaie.
+/// rendue avec la requête. Elle dit aussi **qui** envoie : la session et le
+/// droit de partager sont vérifiés ici, sur les seuls en-têtes — un membre
+/// sans ce droit ne prend pas de place, et ne fait rien lire.
+///
+/// Plus de place : 503 (le serveur) ou 429 (ce membre), et le client réessaie.
 pub struct PlaceEnvoi {
+    pub user_id: UserId,
+    pub username: String,
     _permis: tokio::sync::OwnedSemaphorePermit,
+    _sienne: PlaceDuMembre,
+}
+
+/// La place d'un membre parmi ses propres envois, rendue en tombant.
+struct PlaceDuMembre {
+    compte: Arc<Mutex<HashMap<UserId, usize>>>,
+    user_id: UserId,
+}
+
+impl PlaceDuMembre {
+    fn prendre(compte: &Arc<Mutex<HashMap<UserId, usize>>>, user_id: UserId) -> Option<Self> {
+        let mut c = compte.lock().unwrap();
+        let siennes = c.entry(user_id).or_insert(0);
+        if *siennes >= ENVOIS_PAR_MEMBRE {
+            return None;
+        }
+        *siennes += 1;
+        Some(PlaceDuMembre { compte: compte.clone(), user_id })
+    }
+}
+
+impl Drop for PlaceDuMembre {
+    fn drop(&mut self) {
+        let mut c = self.compte.lock().unwrap();
+        if let Some(n) = c.get_mut(&self.user_id) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                c.remove(&self.user_id);
+            }
+        }
+    }
 }
 
 impl FromRequestParts<Arc<AppState>> for PlaceEnvoi {
     type Rejection = (StatusCode, &'static str);
 
     async fn from_request_parts(
-        _parts: &mut Parts,
+        parts: &mut Parts,
         state: &Arc<AppState>,
     ) -> Result<Self, Self::Rejection> {
+        let Session { user_id, username } = Session::from_request_parts(parts, state).await?;
+        if !state.holds(user_id, ki_protocol::perm::UPLOAD_FILE) {
+            tracing::warn!("envoi refusé : {username} (id {user_id}) n'a pas le droit de partager");
+            return Err((StatusCode::FORBIDDEN, "tu n'as pas le droit de partager des fichiers"));
+        }
+        let Some(sienne) = PlaceDuMembre::prendre(&state.envois_par_membre, user_id) else {
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                "trop d'envois en cours de ta part — attends qu'ils finissent",
+            ));
+        };
         match state.envois_http.clone().try_acquire_owned() {
-            Ok(permis) => Ok(PlaceEnvoi { _permis: permis }),
+            Ok(permis) => Ok(PlaceEnvoi { user_id, username, _permis: permis, _sienne: sienne }),
             Err(_) => Err((
                 StatusCode::SERVICE_UNAVAILABLE,
                 "trop d'envois en cours sur le serveur — réessaie dans un instant",
             )),
+        }
+    }
+}
+
+/// Lit le corps d'un envoi, `max` octets au plus, sans attendre
+/// indéfiniment : [`CORPS_SILENCE`] sans rien recevoir, ou [`CORPS_TOTAL`]
+/// en tout, et la requête est rendue — avec sa place.
+pub async fn lire_corps(corps: axum::body::Body, max: usize) -> Result<bytes::Bytes, (StatusCode, &'static str)> {
+    lire_corps_sous(corps, max, CORPS_SILENCE, CORPS_TOTAL).await
+}
+
+/// [`lire_corps`], avec ses deux délais en clair — pour les tests.
+async fn lire_corps_sous(
+    corps: axum::body::Body,
+    max: usize,
+    silence: Duration,
+    total: Duration,
+) -> Result<bytes::Bytes, (StatusCode, &'static str)> {
+    use futures_util::StreamExt as _;
+    let mut flux = corps.into_data_stream();
+    let mut lu: Vec<u8> = Vec::new();
+    let fin = tokio::time::Instant::now() + total;
+    loop {
+        let reste = fin.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(silence.min(reste), flux.next()).await {
+            Err(_) => return Err((StatusCode::REQUEST_TIMEOUT, "envoi trop lent ou interrompu — réessaie")),
+            Ok(None) => return Ok(bytes::Bytes::from(lu)),
+            Ok(Some(Err(_))) => return Err((StatusCode::BAD_REQUEST, "envoi interrompu")),
+            Ok(Some(Ok(bloc))) => {
+                if lu.len() + bloc.len() > max {
+                    return Err((StatusCode::PAYLOAD_TOO_LARGE, "fichier trop gros"));
+                }
+                lu.extend_from_slice(&bloc);
+            }
         }
     }
 }
@@ -235,6 +328,53 @@ mod tests {
     use super::*;
 
     const IP: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(203, 0, 113, 7));
+
+    /// Un membre ne tient pas plus de places d'envoi que son plafond, et une
+    /// requête finie rend la sienne.
+    #[test]
+    fn un_membre_ne_prend_pas_toutes_les_places_d_envoi() {
+        let compte: Arc<Mutex<HashMap<UserId, usize>>> = Default::default();
+        let siennes: Vec<PlaceDuMembre> =
+            (0..ENVOIS_PAR_MEMBRE).map(|_| PlaceDuMembre::prendre(&compte, 7).expect("sous le plafond")).collect();
+        assert!(PlaceDuMembre::prendre(&compte, 7).is_none());
+        assert!(PlaceDuMembre::prendre(&compte, 8).is_some(), "un autre membre passe");
+        drop(siennes);
+        assert!(PlaceDuMembre::prendre(&compte, 7).is_some());
+        assert!(compte.lock().unwrap().is_empty(), "rien ne traîne une fois tout rendu");
+    }
+
+    /// Un corps qui n'arrive pas ne tient pas la requête : le silence est
+    /// borné, la durée totale aussi, et la taille comme avant.
+    #[tokio::test]
+    async fn le_corps_d_un_envoi_ne_se_fait_pas_attendre() {
+        use axum::body::Body;
+        use futures_util::StreamExt as _;
+        type Bloc = Result<bytes::Bytes, std::io::Error>;
+        let bloc = |n: usize| -> Bloc { Ok(bytes::Bytes::from(vec![7u8; n])) };
+        // Les délais du test : 150 ms de silence, 600 ms en tout.
+        let (silence, total) = (Duration::from_millis(150), Duration::from_millis(600));
+        let lire = |corps: Body, max: usize| lire_corps_sous(corps, max, silence, total);
+
+        let entier = Body::from_stream(futures_util::stream::iter([bloc(10), bloc(20)]));
+        assert_eq!(lire(entier, 100).await.unwrap().len(), 30);
+        let trop = Body::from_stream(futures_util::stream::iter([bloc(60), bloc(60)]));
+        assert_eq!(lire(trop, 100).await.unwrap_err().0, StatusCode::PAYLOAD_TOO_LARGE);
+
+        // Dix octets, puis plus rien : le silence est borné.
+        let muet = Body::from_stream(futures_util::stream::iter([bloc(10)]).chain(futures_util::stream::pending::<Bloc>()));
+        let debut = std::time::Instant::now();
+        assert_eq!(lire(muet, 100).await.unwrap_err().0, StatusCode::REQUEST_TIMEOUT);
+        assert!(debut.elapsed() < total, "rendu au silence, pas à la durée totale : {:?}", debut.elapsed());
+
+        // Un octet toutes les 50 ms : jamais muet, mais pas éternel.
+        let goutte = Body::from_stream(futures_util::stream::unfold((), |()| async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Some((Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"x")), ()))
+        }));
+        let debut = std::time::Instant::now();
+        assert_eq!(lire(goutte, 1 << 20).await.unwrap_err().0, StatusCode::REQUEST_TIMEOUT);
+        assert!(debut.elapsed() >= total && debut.elapsed() < total * 4, "{:?}", debut.elapsed());
+    }
 
     /// Une adresse ne tient pas plus de connexions que son plafond, et une
     /// connexion fermée rend sa place.

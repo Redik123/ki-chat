@@ -22,7 +22,6 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::body::Bytes;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
@@ -425,20 +424,20 @@ pub(crate) fn authentifier(
 /// `POST /upload/partiel?upload=<id>&index=<n>` : un morceau.
 pub async fn upload_partiel(
     State(state): State<Arc<AppState>>,
-    // Session et place d'envoi : lues dans les en-têtes, **avant** le corps.
-    _session: crate::limites_http::Session,
-    _place: crate::limites_http::PlaceEnvoi,
+    // La place d'envoi : session et droit de partager, lus dans les
+    // en-têtes **avant** le corps — lu, lui, sous délai.
+    place: crate::limites_http::PlaceEnvoi,
     Query(params): Query<ParamsMorceau>,
-    headers: HeaderMap,
-    body: Bytes,
+    body: axum::body::Body,
 ) -> impl IntoResponse {
-    let (user_id, _) = match authentifier(&state, &headers) {
-        Ok(u) => u,
-        Err(r) => return r.into_response(),
-    };
+    let user_id = place.user_id;
     if !upload_valide(&params.upload) || params.index >= MORCEAUX_MAX {
         return (StatusCode::BAD_REQUEST, "téléversement invalide").into_response();
     }
+    let body = match crate::limites_http::lire_corps(body, MORCEAU_MAX).await {
+        Ok(b) => b,
+        Err(r) => return r.into_response(),
+    };
     if body.is_empty() || body.len() > MORCEAU_MAX {
         return (StatusCode::BAD_REQUEST, "morceau vide ou trop gros").into_response();
     }
