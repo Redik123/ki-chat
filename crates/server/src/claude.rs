@@ -308,8 +308,13 @@ impl Claude {
     fn avec(data_dir: &str, cle: Option<String>, url: String) -> Self {
         let dossier = PathBuf::from(data_dir).join("claude");
         let lire = |chemin: &std::path::Path| std::fs::read(chemin).ok();
-        let reglages: Reglages = lire(&dossier.join("reglages.json"))
-            .and_then(|o| serde_json::from_slice(&o).ok())
+        let chemin_reglages = dossier.join("reglages.json");
+        let reglages: Reglages = lire(&chemin_reglages)
+            .and_then(|o| {
+                serde_json::from_slice(&o)
+                    .map_err(|e| crate::store::mettre_de_cote(&chemin_reglages, &e))
+                    .ok()
+            })
             .filter(|r: &Reglages| modele(&r.modele).is_some())
             .unwrap_or_default();
         let mut comptes = HashMap::new();
@@ -320,7 +325,11 @@ impl Claude {
                 Some(Ok(compte)) => {
                     comptes.insert(id, compte);
                 }
-                _ => tracing::warn!("Claude : {nom} illisible, laissé tel quel"),
+                // Sa prochaine conversation le réécrirait : mis de côté avant.
+                Some(Err(e)) => {
+                    crate::store::mettre_de_cote(&entree.path(), &e);
+                }
+                None => tracing::warn!("Claude : {nom} illisible, laissé tel quel"),
             }
         }
         Self {

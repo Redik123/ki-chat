@@ -49,7 +49,7 @@ impl Lus {
                 Err(e) => {
                     // Un fichier abîmé ne vaut pas un refus de démarrer : on
                     // repart de rien, et chacun se retrouve « à jour ».
-                    tracing::warn!("lus.json illisible ({e}), repères de lecture remis à zéro");
+                    crate::store::mettre_de_cote(&path, &e);
                     Table::new()
                 }
             },

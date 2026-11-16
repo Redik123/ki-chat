@@ -22,7 +22,10 @@ impl ServerMeta {
     pub fn open(data_dir: &str) -> anyhow::Result<Self> {
         let path = PathBuf::from(data_dir).join("server.json");
         let info = match std::fs::read_to_string(&path) {
-            Ok(json) => serde_json::from_str(&json).unwrap_or_default(),
+            Ok(json) => serde_json::from_str(&json).unwrap_or_else(|e| {
+                crate::store::mettre_de_cote(&path, &e);
+                ServerInfo::default()
+            }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => ServerInfo::default(),
             Err(e) => return Err(e).context("lecture de server.json"),
         };

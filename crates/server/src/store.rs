@@ -19,6 +19,37 @@
 use std::io::Write;
 use std::path::Path;
 
+/// Un fichier d'état qu'on ne sait plus lire, et qu'on va remplacer par du
+/// neuf, est d'abord **mis de côté** : renommé en
+/// `nom.illisible-AAAAMMJJ-HHMMSS`, à côté. Sans ça, la première écriture
+/// effaçait pour toujours ce qu'il contenait — server.json remis à zéro
+/// puis réécrit, les comptes Riot liés oubliés —, alors qu'un fichier
+/// abîmé se répare souvent à la main.
+///
+/// La politique, une seule pour tout le serveur :
+/// - ce sans quoi le serveur n'a pas de sens (comptes, salons, rôles)
+///   refuse de démarrer, et le fichier reste là, à réparer ;
+/// - le reste (identité affichée, VALORANT, repères de lecture, Claude)
+///   repart de zéro **après** cette mise de côté, et le dit au journal.
+///
+/// Rend le chemin de la copie, ou `None` si le renommage a échoué (le
+/// journal le dit aussi).
+pub fn mettre_de_cote(path: &Path, erreur: &dyn std::fmt::Display) -> Option<std::path::PathBuf> {
+    let nom = path.file_name()?.to_string_lossy().into_owned();
+    let date = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let copie = path.with_file_name(format!("{nom}.illisible-{date}"));
+    match std::fs::rename(path, &copie) {
+        Ok(()) => {
+            tracing::warn!("{nom} illisible ({erreur}) : mis de côté sous {}, reparti de zéro", copie.display());
+            Some(copie)
+        }
+        Err(e) => {
+            tracing::error!("{nom} illisible ({erreur}), et pas mis de côté ({e}) : reparti de zéro");
+            None
+        }
+    }
+}
+
 /// Écrit `bytes` dans `path` de façon atomique **et durable**.
 ///
 /// Le fichier temporaire est un frère du fichier visé, pas un fichier de
@@ -81,6 +112,24 @@ fn ecrire(path: &Path, bytes: &[u8], prive: bool) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un fichier illisible part à côté, entier, sous un nom daté : la
+    /// réécriture qui suit ne l'efface plus.
+    #[test]
+    fn un_fichier_illisible_est_mis_de_cote() {
+        let dir = std::env::temp_dir().join(format!("ki-store-illisible-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("server.json");
+        std::fs::write(&path, b"{ pas du json").unwrap();
+        let copie = mettre_de_cote(&path, &"erreur").expect("mis de côté");
+        assert!(!path.exists(), "la place est libre pour le neuf");
+        assert_eq!(std::fs::read(&copie).unwrap(), b"{ pas du json");
+        let nom = copie.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(nom.starts_with("server.json.illisible-"), "{nom}");
+        assert_eq!(mettre_de_cote(&path, &"erreur"), None, "rien à mettre de côté");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Nombre de temporaires restés dans le dossier.
     fn leftovers(dir: &Path) -> usize {

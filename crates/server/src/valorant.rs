@@ -2128,10 +2128,7 @@ pub fn message_stats(
 fn lire<T: serde::de::DeserializeOwned>(chemin: &std::path::Path) -> BTreeMap<UserId, T> {
     match std::fs::read_to_string(chemin) {
         Ok(texte) => serde_json::from_str(&texte).unwrap_or_else(|e| {
-            tracing::warn!(
-                "VALORANT : {} illisible ({e}), reparti de zéro",
-                chemin.display()
-            );
+            crate::store::mettre_de_cote(chemin, &e);
             BTreeMap::new()
         }),
         Err(_) => BTreeMap::new(),
