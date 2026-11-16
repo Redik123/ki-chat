@@ -7,7 +7,10 @@
 # plus les trois outils du bot musique : yt-dlp, ffmpeg, deno (voir
 # PLAN-MUSIQUE.md) — téléchargés au build, empreintes vérifiées.
 
-FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm AS build
+# Le compilateur de la CI (RUST_TOOLCHAIN dans ci.yml), et pas « rust:1 » :
+# le serveur déployé était compilé par la dernière version sortie, que la
+# CI n'avait jamais vue. La CI vérifie que les deux restent égaux.
+FROM --platform=$BUILDPLATFORM rust:1.99.1-slim-bookworm AS build
 ARG TARGETPLATFORM
 WORKDIR /src
 

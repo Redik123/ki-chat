@@ -230,6 +230,13 @@ jobs:
             echo "::error::versions décalées : Cargo.toml $depot, crates/mobile/Cargo.toml $appli, tauri.conf.json $tauri"
             exit 1
           fi
+          # Le compilateur de l'image du serveur : celui que la CI essaie.
+          image=$(grep -m1 -oP 'rust:\K[0-9.]+(?=-slim)' deploy/Dockerfile)
+          echo "compilateur : CI $RUST_TOOLCHAIN, image du serveur $image"
+          if [[ "$image" != "$RUST_TOOLCHAIN" ]]; then
+            echo "::error::deploy/Dockerfile compile en Rust $image, la CI en $RUST_TOOLCHAIN"
+            exit 1
+          fi
 
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
