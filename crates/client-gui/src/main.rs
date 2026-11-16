@@ -860,8 +860,9 @@ impl KiApp {
         // avec le modèle de carte et la version du pilote sous les yeux.
         ki_video::inventaire_lancer();
         // Les photos s'accumulent au fil des changements : on borne le
-        // dossier une fois par démarrage.
-        photos::prune();
+        // dossier une fois par démarrage — sur un fil, la première image
+        // n'a pas à attendre un parcours de dossier.
+        std::thread::spawn(photos::prune);
 
         let get = |key: &str, default: &str| -> String {
             cc.storage
@@ -1067,6 +1068,9 @@ impl KiApp {
                 ouverte: false,
                 partage: None,
                 liste: Vec::new(),
+                liste_demandee: 0,
+                liste_lue: 0,
+                liste_recue: Default::default(),
                 vignettes: HashMap::new(),
                 vignettes_en_vol: std::collections::HashSet::new(),
                 vignettes_recues: Default::default(),
@@ -3259,23 +3263,19 @@ impl KiApp {
         }
     }
 
-    /// Texture du logo d'un serveur, montée à la première demande.
-    fn server_icon(
-        &mut self,
-        ctx: &egui::Context,
-        server: &servers::Server,
-    ) -> Option<egui::TextureHandle> {
-        if let Some(cached) = self.lanceur.icon_textures.get(&server.id) {
+    /// Texture du logo d'un serveur du carnet, montée à la première demande.
+    /// Par son identifiant : l'en-tête de la colonne de gauche la demande à
+    /// chaque image, et clonait pour ça la fiche entière du serveur, logo
+    /// en base64 compris.
+    fn server_icon(&mut self, ctx: &egui::Context, id: u64) -> Option<egui::TextureHandle> {
+        if let Some(cached) = self.lanceur.icon_textures.get(&id) {
             return cached.clone();
         }
+        let server = self.lanceur.book.iter().find(|s| s.id == id)?;
         let texture = server.icon.as_deref().and_then(servers::decode_icon).map(|image| {
-            ctx.load_texture(
-                format!("server-icon-{}", server.id),
-                image,
-                egui::TextureOptions::LINEAR,
-            )
+            ctx.load_texture(format!("server-icon-{id}"), image, egui::TextureOptions::LINEAR)
         });
-        self.lanceur.icon_textures.insert(server.id, texture.clone());
+        self.lanceur.icon_textures.insert(id, texture.clone());
         texture
     }
 

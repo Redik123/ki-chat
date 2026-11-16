@@ -474,7 +474,7 @@ impl KiApp {
         for server in &book {
             let selected = self.lanceur.selected == Some(server.id);
             let reach = self.lanceur.probes.reach(server.id);
-            let icon = self.server_icon(ctx, server);
+            let icon = self.server_icon(ctx, server.id);
             match server_row(ui, server, selected, reach, icon.as_ref()) {
                 RowAction::Select => self.select_server(server.id),
                 RowAction::Edit => self.lanceur.draft = Some(ServerDraft::edit(server)),

@@ -31,6 +31,12 @@ pub(crate) struct Clips {
     /// La boîte « Partager le clip », quand elle est ouverte.
     pub(crate) partage: Option<PartageClip>,
     pub(crate) liste: Vec<clips::ClipInfo>,
+    /// La lecture du dossier, sur un fil : le numéro de la dernière
+    /// demandée (seule elle compte), celui de la dernière arrivée, et ce
+    /// que le fil rapporte.
+    pub(crate) liste_demandee: u64,
+    pub(crate) liste_lue: u64,
+    pub(crate) liste_recue: ListeRecue,
     pub(crate) vignettes: HashMap<std::path::PathBuf, Option<egui::TextureHandle>>,
     pub(crate) vignettes_en_vol: std::collections::HashSet<std::path::PathBuf>,
     pub(crate) vignettes_recues: VignettesRecues,
@@ -50,6 +56,15 @@ pub(crate) struct Clips {
 /// Les vignettes de clips décodées par les fils de fond : (chemin du clip,
 /// image ou `None` si illisible).
 pub(crate) type VignettesRecues = std::sync::Arc<std::sync::Mutex<Vec<(std::path::PathBuf, Option<egui::ColorImage>)>>>;
+
+/// La liste du dossier des clips lue par un fil de fond : (numéro de la
+/// demande, clips).
+pub(crate) type ListeRecue = std::sync::Arc<std::sync::Mutex<Option<(u64, Vec<clips::ClipInfo>)>>>;
+
+/// Les vignettes décodées (ou fabriquées par ffmpeg) en même temps, au
+/// plus : une galerie de trois cents clips sans vignettes en lançait quatre
+/// de plus à chaque image.
+const VIGNETTES_EN_VOL_MAX: usize = 4;
 
 /// Ce que le fil de « Retirer du serveur » rapporte : le nom du clip, ou l'erreur.
 pub(crate) type RetraitClip = std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>>;
@@ -229,12 +244,36 @@ impl KiApp {
         }
     }
 
+    /// Relit le dossier des clips sur un fil : une fiche et une vignette à
+    /// regarder par clip, de quoi figer l'interface sur un gros dossier.
+    /// La liste arrive dans [`Self::preparer_vignettes_clips`].
     pub(crate) fn rafraichir_clips(&mut self) {
-        self.clips.liste = clips::lister(&self.clips.reglages.dossier_effectif());
+        self.clips.liste_demandee += 1;
+        let numero = self.clips.liste_demandee;
+        let dossier = self.clips.reglages.dossier_effectif();
+        let slot = self.clips.liste_recue.clone();
+        let ctx = self.app_ctx.clone();
+        std::thread::spawn(move || {
+            let liste = clips::lister(&dossier);
+            *slot.lock().unwrap() = Some((numero, liste));
+            ctx.request_repaint();
+        });
+    }
+
+    /// La liste lue par le fil, si elle est là et que c'est la dernière
+    /// demandée ; les vignettes des clips disparus s'en vont avec.
+    fn recevoir_liste_clips(&mut self) {
+        let Some((numero, liste)) = self.clips.liste_recue.lock().unwrap().take() else { return };
+        if numero != self.clips.liste_demandee {
+            return;
+        }
+        self.clips.liste_lue = numero;
+        self.clips.liste = liste;
         let vivants: std::collections::HashSet<std::path::PathBuf> =
             self.clips.liste.iter().map(|c| c.chemin.clone()).collect();
         self.clips.vignettes.retain(|k, _| vivants.contains(k));
     }
+
 
     pub(crate) fn ouvrir_clips(&mut self) {
         self.clips.ouverte = true;
@@ -245,6 +284,7 @@ impl KiApp {
     /// qui manquent — décodage du JPEG, ou fabrication depuis la première
     /// image du clip s'il n'en a pas encore.
     pub(crate) fn preparer_vignettes_clips(&mut self, ctx: &egui::Context) {
+        self.recevoir_liste_clips();
         let arrivees = std::mem::take(&mut *self.clips.vignettes_recues.lock().unwrap());
         for (chemin, image) in arrivees {
             self.clips.vignettes_en_vol.remove(&chemin);
@@ -257,15 +297,13 @@ impl KiApp {
             });
             self.clips.vignettes.insert(chemin, texture);
         }
-        let mut lancees = 0;
         for c in &self.clips.liste {
-            if lancees >= 4
-                || self.clips.vignettes.contains_key(&c.chemin)
-                || self.clips.vignettes_en_vol.contains(&c.chemin)
-            {
+            if self.clips.vignettes_en_vol.len() >= VIGNETTES_EN_VOL_MAX {
+                break;
+            }
+            if self.clips.vignettes.contains_key(&c.chemin) || self.clips.vignettes_en_vol.contains(&c.chemin) {
                 continue;
             }
-            lancees += 1;
             self.clips.vignettes_en_vol.insert(c.chemin.clone());
             let chemin = c.chemin.clone();
             let vignette = c.vignette.clone();
@@ -304,6 +342,7 @@ impl KiApp {
         let dossier = self.clips.reglages.dossier_effectif();
         let raccourci = self.clips.reglages.raccourci.label();
         let liste = &self.clips.liste;
+        let en_lecture = self.clips.liste_lue != self.clips.liste_demandee;
         let vignettes = &self.clips.vignettes;
         ki_ui::fenetre::Fenetre::new("clips", "Clips")
             .ouverte(&mut open)
@@ -366,9 +405,11 @@ impl KiApp {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     if liste.is_empty() {
                         ui.label(
-                            RichText::new(
-                                "aucun clip pour l'instant — lance l'enregistreur, joue, et appuie sur la touche",
-                            )
+                            RichText::new(if en_lecture {
+                                "lecture du dossier…"
+                            } else {
+                                "aucun clip pour l'instant — lance l'enregistreur, joue, et appuie sur la touche"
+                            })
                             .color(TEXT_DIM),
                         );
                         return;
@@ -898,6 +939,8 @@ impl KiApp {
                     let _ = std::fs::remove_file(f);
                 }
                 self.clips.vignettes.remove(&chemin);
+                // Retiré de la galerie tout de suite, sans attendre la relecture.
+                self.clips.liste.retain(|c| c.chemin != chemin);
                 self.clips.suppression = None;
                 self.rafraichir_clips();
             }

@@ -518,9 +518,15 @@ pub(crate) fn image_preview(ui: &mut egui::Ui, url: &str, previews: &mut images:
         }
         images::Preview::Ready(texture) => vignette(ui, &texture, MAX_W, MAX_H, "Ouvrir l'image"),
         images::Preview::Anime(animation) => {
-            // Une image animée : on repeint au rythme de ses images.
+            // Une image animée : on repeint au rythme de ses images, fenêtre
+            // au premier plan seulement. Sans le focus (derrière un jeu, sur
+            // l'autre écran), elle n'avance qu'aux images qui se font de
+            // toute façon : sinon toute l'interface se redessinait 25 fois
+            // par seconde pour un GIF que personne ne regardait.
             let texture = animation.image_a(ui.input(|i| i.time)).clone();
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+            if ui.input(|i| i.focused) {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+            }
             vignette(ui, &texture, MAX_W, MAX_H, "Ouvrir l'image")
         }
     }

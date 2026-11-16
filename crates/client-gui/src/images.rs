@@ -52,6 +52,9 @@ const DECODAGES_MAX: usize = 2;
 const MAX_IMAGES_ANIMATION: usize = 400;
 /// Une fiche de vidéo qui n'est pas prête se redemande à ce rythme.
 const RELANCE_META: Duration = Duration::from_secs(3);
+/// Les fiches de vidéos gardées au plus. Une par vidéo vue, petites, mais
+/// une longue session dans un salon de clips les accumulait sans fin.
+const METAS_MAX: usize = 512;
 
 /// Extensions reconnues comme des images.
 const IMAGE_SUFFIXES: [&str; 6] = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"];
@@ -279,6 +282,25 @@ impl Previews {
                 None => EtatMeta::Absente,
             };
             self.metas.insert(url, (etat, Instant::now()));
+        }
+        self.tenir_les_metas();
+    }
+
+    /// Au-delà de [`METAS_MAX`], les fiches les plus anciennement lues s'en
+    /// vont — jamais une qu'on attend : sa réponse n'aurait plus où aller.
+    fn tenir_les_metas(&mut self) {
+        let Some(trop) = self.metas.len().checked_sub(METAS_MAX).filter(|&n| n > 0) else {
+            return;
+        };
+        let mut vieilles: Vec<(Instant, String)> = self
+            .metas
+            .iter()
+            .filter(|(url, _)| !self.metas_en_vol.contains(*url))
+            .map(|(url, (_, lue))| (*lue, url.clone()))
+            .collect();
+        vieilles.sort_unstable();
+        for (_, url) in vieilles.into_iter().take(trop) {
+            self.metas.remove(&url);
         }
     }
 
@@ -720,6 +742,25 @@ mod tests {
         assert!(matches!(previews.meta(&ctx, &video), Some(EtatMeta::Absente)));
         attendre(&mut previews);
         assert!(matches!(previews.meta(&ctx, &video), Some(EtatMeta::Absente)));
+    }
+
+    /// Les fiches de vidéos ne s'accumulent pas : au-delà du plafond, les
+    /// plus vieilles partent, celle qu'on attend reste.
+    #[test]
+    fn les_fiches_de_videos_restent_en_nombre_borne() {
+        let mut previews = Previews::default();
+        let debut = Instant::now();
+        for k in 0..METAS_MAX + 10 {
+            previews.metas.insert(format!("fiche-{k}"), (EtatMeta::Absente, debut + Duration::from_millis(k as u64)));
+        }
+        previews.metas_en_vol.insert("fiche-0".into());
+        previews.tenir_les_metas();
+        assert_eq!(previews.metas.len(), METAS_MAX);
+        assert!(previews.metas.contains_key("fiche-0"), "attendue : gardée");
+        assert!(!previews.metas.contains_key("fiche-1"));
+        assert!(!previews.metas.contains_key("fiche-10"));
+        assert!(previews.metas.contains_key("fiche-11"));
+        assert!(previews.metas.contains_key(&format!("fiche-{}", METAS_MAX + 9)));
     }
 
     /// Un GIF de deux images (2×2 px), écrit à la main : assez pour prouver

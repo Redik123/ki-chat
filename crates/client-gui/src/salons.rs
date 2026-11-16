@@ -164,10 +164,7 @@ impl KiApp {
         let ctx = &ui.ctx().clone();
         // Résolus avant le panneau : la fermeture emprunte déjà `self`.
         let header_name = self.server_label();
-        let header_icon = self
-            .active_server()
-            .cloned()
-            .and_then(|server| self.server_icon(ctx, &server));
+        let header_icon = self.lanceur.selected.and_then(|id| self.server_icon(ctx, id));
 
         egui::Panel::left("sidebar")
             .resizable(true)
