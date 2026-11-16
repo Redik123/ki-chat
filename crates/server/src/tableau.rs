@@ -44,16 +44,9 @@ pub async fn reseau(State(state): State<Arc<AppState>>, headers: HeaderMap) -> i
     axum::Json(state.reseau.tableau()).into_response()
 }
 
-/// « PC 0.2.1 », « mobile 0.2.0 » ; une version qui ne se disait pas
-/// encore : « PC (avant 0.2.1) ».
-fn client_lisible(appareil: ki_protocol::Appareil, version: &str) -> String {
-    let ou = if appareil == ki_protocol::Appareil::Mobile { "mobile" } else { "PC" };
-    if version.is_empty() {
-        format!("{ou} (avant 0.2.1)")
-    } else {
-        format!("{ou} {version}")
-    }
-}
+/// Les pertes de voix qu'on montre encore : mesurées il y a moins de ça.
+/// Au-delà, il ne parle plus — rien de neuf à en dire.
+const PERTES_FRAICHES: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Tout ce que le tableau montre, relevé d'un coup.
 pub fn composer(state: &AppState) -> TableauAdmin {
@@ -77,7 +70,19 @@ pub fn composer(state: &AppState) -> TableauAdmin {
                 vocal: u.voice.and_then(nom_salon),
                 diffuse: u.streaming.is_some(),
                 jeu: u.jeu.as_ref().map(|j| j.ligne()),
-                clients: u.liens.iter().map(|l| client_lisible(l.appareil, &l.version)).collect(),
+                liens: u
+                    .liens
+                    .iter()
+                    .map(|l| ki_protocol::TableauLien {
+                        appareil: l.appareil,
+                        version: l.version.clone(),
+                        ping_ms: l.conn.rtt().as_millis().min(u128::from(u32::MAX)) as u32,
+                    })
+                    .collect(),
+                pertes_voix: u
+                    .pertes_voix
+                    .filter(|(_, quand)| u.voice.is_some() && quand.elapsed() < PERTES_FRAICHES)
+                    .map(|(pct, _)| pct),
             });
         }
     }
@@ -222,10 +227,11 @@ mod tests {
     /// est bornée : elle arrive avant toute authentification.
     #[test]
     fn le_tableau_dit_l_appli_de_chacun() {
-        use ki_protocol::Appareil;
-        assert_eq!(client_lisible(Appareil::Pc, "0.2.1"), "PC 0.2.1");
-        assert_eq!(client_lisible(Appareil::Mobile, "0.2.1"), "mobile 0.2.1");
-        assert_eq!(client_lisible(Appareil::Autre, ""), "PC (avant 0.2.1)");
+        use ki_protocol::{Appareil, TableauLien};
+        let lien = |appareil, version: &str, ping_ms| TableauLien { appareil, version: version.into(), ping_ms };
+        assert_eq!(lien(Appareil::Pc, "0.2.1", 18).libelle(), "PC 0.2.1 · 18 ms");
+        assert_eq!(lien(Appareil::Mobile, "0.2.1", 64).libelle(), "mobile 0.2.1 · 64 ms");
+        assert_eq!(lien(Appareil::Autre, "", 0).libelle(), "PC (avant 0.2.1) · 0 ms");
         assert_eq!(crate::quic::version_lisible("0.2.1\n<b>"), "0.2.1<b>");
         assert_eq!(crate::quic::version_lisible("0.2.1 \u{202e}x"), "0.2.1x");
         assert_eq!(crate::quic::version_lisible(&"9".repeat(100)).len(), 24);

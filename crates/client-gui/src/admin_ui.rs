@@ -910,9 +910,14 @@ impl KiApp {
                 if let Some(j) = &m.jeu {
                     mots.push(ki_protocol::safe_display(j, 80));
                 }
-                // L'appli de chacun, par appareil : qui est resté en arrière.
-                if !m.clients.is_empty() {
-                    mots.push(ki_protocol::safe_display(&m.clients.join(", "), 80));
+                // L'appli de chacun, par appareil, avec son ping : qui est
+                // resté en arrière, qui a une connexion qui souffre.
+                if !m.liens.is_empty() {
+                    let liens: Vec<String> = m.liens.iter().map(|l| l.libelle()).collect();
+                    mots.push(ki_protocol::safe_display(&liens.join(", "), 120));
+                }
+                if let Some(p) = m.pertes_voix.filter(|p| *p >= 1.0) {
+                    mots.push(format!("voix : {p:.0} % de pertes"));
                 }
                 ui.label(dim(ui, mots.join(" · ")));
             }

@@ -4046,10 +4046,35 @@ pub struct TableauMembre {
     pub diffuse: bool,
     /// Sa ligne de jeu, telle que la liste des membres la montre.
     pub jeu: Option<String>,
-    /// Ses applis connectées, une par appareil : « PC 0.2.1 », « mobile
-    /// 0.2.0 », « PC (avant 0.2.1) » pour une version qui ne se disait pas.
+    /// Ses applis connectées, une par appareil, avec leur version et leur
+    /// ping : qui est resté en arrière, qui a une connexion qui souffre.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub clients: Vec<String>,
+    pub liens: Vec<TableauLien>,
+    /// Les pertes de sa voix en montant vers le serveur, sur les cinq
+    /// dernières secondes où il a parlé (%). Absent hors vocal, ou s'il n'a
+    /// rien dit depuis un moment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pertes_voix: Option<f32>,
+}
+
+/// Une appli connectée d'un membre, telle que le tableau la montre.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TableauLien {
+    pub appareil: Appareil,
+    /// `Auth::version`, bornée ; vide pour une appli d'avant 0.2.1.
+    pub version: String,
+    /// Le temps d'aller-retour de sa connexion, tel que QUIC l'estime (ms).
+    pub ping_ms: u32,
+}
+
+impl TableauLien {
+    /// « PC 0.2.1 · 18 ms », « mobile (avant 0.2.1) · 64 ms ».
+    pub fn libelle(&self) -> String {
+        let ou = if self.appareil == Appareil::Mobile { "mobile" } else { "PC" };
+        let version = if self.version.is_empty() { "(avant 0.2.1)" } else { self.version.as_str() };
+        format!("{ou} {version} · {} ms", self.ping_ms)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

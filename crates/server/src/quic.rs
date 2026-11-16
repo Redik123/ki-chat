@@ -391,6 +391,7 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
                 jeu: None,
                 en_jeu_depuis: None,
                 compte_joue: None,
+                pertes_voix: None,
                 journal_oui: false,
                 force_muted,
                 force_deafened,
@@ -875,6 +876,10 @@ async fn voice_task(
                 let _ = tx.send(ServerMsg::NetQuality {
                     loss_pct: loss_pct as f32,
                 });
+                // Pour le tableau de l'admin : qui perd, en ce moment.
+                if let Some(u) = state.users.lock().unwrap().get_mut(&user_id) {
+                    u.pertes_voix = Some((loss_pct as f32, Instant::now()));
+                }
                 if loss_pct >= 5.0 {
                     tracing::info!("pertes montantes de l'utilisateur {user_id} : {loss_pct:.1} %");
                 }

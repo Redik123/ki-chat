@@ -353,6 +353,9 @@ pub struct ConnectedUser {
     /// `Valorant::compte_joue`) ; relayé à part de `jeu`, qui ne porte plus
     /// le numéro de compte envoyé par son client.
     pub compte_joue: Option<ki_protocol::CompteJoue>,
+    /// Les pertes de sa voix en montant, sur la dernière fenêtre de cinq
+    /// secondes où il a parlé (%), et quand : pour le tableau.
+    pub pertes_voix: Option<(f32, Instant)>,
     /// Il veut l'historique de ses parties (`ClientMsg::ChoixJournal`) :
     /// dit par son client à chaque connexion, faux tant qu'il n'a rien dit.
     pub journal_oui: bool,
