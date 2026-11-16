@@ -49,6 +49,21 @@ allow = [
     "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.8
+# L'appli Android (crates/mobile, son propre Cargo.lock, vérifiée à part
+# par la CI) : Tauri y tire cinq crates en MPL-2.0 — cssparser, selectors et
+# leurs aides pour lire le HTML, option-ext par dirs. Copyleft par fichier,
+# rien de modifié de notre part : acceptées elles seules, par leur nom. Toute
+# autre crate en MPL-2.0 reste refusée, comme serialport l'a été.
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "cssparser" },
+    { allow = ["MPL-2.0"], crate = "cssparser-macros" },
+    { allow = ["MPL-2.0"], crate = "selectors" },
+    { allow = ["MPL-2.0"], crate = "dtoa-short" },
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+]
+# Elles ne servent qu'au Cargo.lock de l'appli : la vérification de celui
+# de l'espace de travail, qui ne les rencontre pas, n'a pas à le signaler.
+unused-license-exception = "allow"
 
 [bans]
 # Un arbre de cette taille a toujours des doublons (quatre `windows`, cinq

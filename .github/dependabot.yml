@@ -1,8 +1,9 @@
 # Dependabot : les mises à jour de dépendances, proposées en pull requests.
 #
-# Deux écosystèmes : les crates Rust (Cargo.lock) et les actions des
-# workflows. Une fois par semaine, groupées, pour que la boîte de réception
-# ne se remplisse pas d'une PR par crate — l'arbre en compte plus de mille.
+# Deux écosystèmes : les crates Rust (le Cargo.lock de l'espace de travail
+# et celui de l'appli Android) et les actions des workflows. Une fois par
+# semaine, groupées, pour que la boîte de réception ne se remplisse pas
+# d'une PR par crate — l'arbre en compte plus de mille.
 #
 # Groupées par famille et non plus en un seul lot : une seule mise à jour
 # incompatible bloquait toutes les autres. Les actions, épinglées par
@@ -28,6 +29,18 @@ updates:
       rust:
         patterns: ["*"]
     # Les versions majeures cassent : on les regarde à la main.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  # L'appli Android : hors de l'espace de travail, son propre Cargo.lock.
+  - package-ecosystem: cargo
+    directory: /crates/mobile
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      mobile:
+        patterns: ["*"]
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]

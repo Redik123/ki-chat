@@ -164,8 +164,8 @@ jobs:
     # release sort avec ceux de Windows.
     continue-on-error: true
     env:
-      # `.cargo/config.toml` grave les chemins Windows de cmake et de nasm
-      # (ceux d'une machine précise, sans `force`) : ici, ceux du PATH.
+      # cmake et nasm : ceux du PATH (les chemins propres à une machine
+      # vivent dans son CARGO_HOME, pas dans le dépôt).
       CMAKE: cmake
       NASM: nasm
 

@@ -137,8 +137,8 @@ jobs:
     # veut savoir quand ça casse, pas empêcher une release Windows pour ça.
     continue-on-error: true
     env:
-      # `.cargo/config.toml` grave les chemins Windows de cmake et de nasm
-      # (ceux d'une machine précise, sans `force`) : ici, ceux du PATH.
+      # cmake et nasm : ceux du PATH (les chemins propres à une machine
+      # vivent dans son CARGO_HOME, pas dans le dépôt).
       CMAKE: cmake
       NASM: nasm
 
@@ -166,6 +166,43 @@ jobs:
         run: cargo test -p ki-client-gui --locked
 
   # ---------------------------------------------------------------------
+  # L'appli Android (crates/mobile, Tauri 2) : hors de l'espace de travail,
+  # avec son propre Cargo.lock, elle n'était compilée qu'au tag — et en
+  # continue-on-error : une version pouvait sortir sans APK sans que rien
+  # ne l'ait dit avant. Clippy et ses tests ici, compilés pour Windows
+  # (WebView2 y est déjà : pas de paquets GTK à installer). La compilation
+  # pour le téléphone, avec le NDK, reste à la release.
+  # ---------------------------------------------------------------------
+  mobile:
+    name: appli android (clippy, tests)
+    if: ${{ !inputs.only_server }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: crates/mobile -> target
+          cache-on-failure: true
+
+      - name: Clippy de l'appli (avertissements = erreurs)
+        working-directory: crates/mobile
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Tests de l'appli
+        working-directory: crates/mobile
+        run: cargo test --locked
+
+  # ---------------------------------------------------------------------
   # Les dépendances : avis de sécurité RustSec, licences, sources. Plus de
   # mille crates dans l'arbre — c'est par là qu'une faille connue arrive,
   # et personne ne relit le Cargo.lock à la main. Politique : deny.toml.
@@ -183,6 +220,14 @@ jobs:
         with:
           command: check
           arguments: --all-features
+      # L'appli Android et son propre Cargo.lock (près de six cents crates
+      # que rien ne relisait), pour la cible des téléphones : sans elle, les
+      # dépendances propres à Android passeraient au travers.
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          manifest-path: crates/mobile/Cargo.toml
+          command: check
+          arguments: --all-features --target aarch64-linux-android
 
   # ---------------------------------------------------------------------
   # Fuzzing du protocole : ce que le serveur lit d'un client qu'il ne
