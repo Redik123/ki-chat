@@ -15,8 +15,14 @@
 //! héberge aussi Docker, les ponts et les paires virtuelles recompteraient
 //! le même trafic. Faute de route par défaut lisible, toutes comptent sauf
 //! la boucle locale.
+//!
+//! Le total depuis le démarrage repart de zéro à chaque redéploiement — à
+//! chaque push. Les octets de chaque jour (UTC) se gardent donc aussi dans
+//! `data/reseau.json`, écrit toutes les minutes : le trafic du jour et du
+//! mois, celui qu'on paie, survit aux redémarrages.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -36,12 +42,21 @@ struct Etat {
     /// Les débits des derniers relevés (entrant, sortant), en kbit/s.
     debits: VecDeque<(u32, u32)>,
     totaux: (u64, u64),
+    /// Les octets (reçus, émis) de chaque jour UTC, « AAAA-MM-JJ ».
+    jours: BTreeMap<String, (u64, u64)>,
+    /// Des jours ont changé depuis la dernière écriture.
+    sale: bool,
 }
+
+/// Les jours gardés : un peu plus d'un an.
+const JOURS_GARDES: usize = 400;
 
 /// Le débit du serveur, relevé par [`boucle`].
 #[derive(Default)]
 pub struct Reseau {
     etat: Mutex<Etat>,
+    /// `data/reseau.json` ; rien d'écrit sans lui (les tests).
+    fichier: Option<PathBuf>,
 }
 
 impl Reseau {
@@ -49,11 +64,43 @@ impl Reseau {
         Self::default()
     }
 
+    /// Les jours déjà comptés, relus de `data/reseau.json`.
+    pub fn ouvrir(data_dir: &str) -> Self {
+        let fichier = PathBuf::from(data_dir).join("reseau.json");
+        let jours = match std::fs::read_to_string(&fichier) {
+            Ok(texte) => serde_json::from_str(&texte).unwrap_or_else(|e| {
+                crate::store::mettre_de_cote(&fichier, &e);
+                BTreeMap::new()
+            }),
+            Err(_) => BTreeMap::new(),
+        };
+        Self { etat: Mutex::new(Etat { jours, ..Etat::default() }), fichier: Some(fichier) }
+    }
+
     /// Un relevé : les compteurs (octets reçus, émis) à cet instant.
     pub fn noter(&self, maintenant: Instant, recus: u64, emis: u64) {
+        self.noter_au(maintenant, &chrono::Utc::now().format("%Y-%m-%d").to_string(), recus, emis);
+    }
+
+    /// [`noter`](Self::noter), le jour donné.
+    fn noter_au(&self, maintenant: Instant, jour: &str, recus: u64, emis: u64) {
         let mut e = self.etat.lock().unwrap();
         let (r0, e0) = *e.origine.get_or_insert((recus, emis));
         e.totaux = (recus.saturating_sub(r0), emis.saturating_sub(e0));
+        // Ce qui est passé depuis le relevé d'avant va au jour. Un compteur
+        // qui recule (interface recréée) n'apporte rien.
+        if let Some((_, r, s)) = e.dernier {
+            let (dr, ds) = (recus.saturating_sub(r), emis.saturating_sub(s));
+            if dr > 0 || ds > 0 {
+                let j = e.jours.entry(jour.to_string()).or_default();
+                j.0 = j.0.saturating_add(dr);
+                j.1 = j.1.saturating_add(ds);
+                while e.jours.len() > JOURS_GARDES {
+                    e.jours.pop_first();
+                }
+                e.sale = true;
+            }
+        }
         if let Some((avant, r, s)) = e.dernier {
             let secondes = maintenant.duration_since(avant).as_secs_f64();
             if secondes > 0.0 {
@@ -84,7 +131,50 @@ impl Reseau {
             periode_s: PERIODE.as_secs() as u32,
             total_entrant_octets: e.totaux.0,
             total_sortant_octets: e.totaux.1,
+            ..Default::default()
         })
+        .map(|mut t| {
+            let aujourd_hui = chrono::Utc::now().format("%Y-%m-%d").to_string();
+            let (jour, mois) = e.jour_et_mois(&aujourd_hui);
+            (t.jour_entrant_octets, t.jour_sortant_octets) = jour;
+            (t.mois_entrant_octets, t.mois_sortant_octets) = mois;
+            t
+        })
+    }
+
+    /// Écrit les jours s'ils ont changé — toutes les minutes, depuis
+    /// [`boucle`], sur le pool bloquant.
+    pub fn sauver(&self) {
+        let Some(fichier) = &self.fichier else { return };
+        let octets = {
+            let mut e = self.etat.lock().unwrap();
+            if !e.sale {
+                return;
+            }
+            e.sale = false;
+            serde_json::to_vec_pretty(&e.jours)
+        };
+        match octets {
+            Ok(o) => {
+                if let Err(err) = crate::store::write_atomic(fichier, &o) {
+                    tracing::warn!("réseau : {} non écrit ({err})", fichier.display());
+                }
+            }
+            Err(err) => tracing::warn!("réseau : jours non sérialisés ({err})"),
+        }
+    }
+}
+
+impl Etat {
+    /// Les octets (reçus, émis) du jour donné, et de son mois jusqu'à lui.
+    fn jour_et_mois(&self, jour: &str) -> ((u64, u64), (u64, u64)) {
+        let du_jour = self.jours.get(jour).copied().unwrap_or_default();
+        let mois = jour.get(..7).unwrap_or(jour);
+        let du_mois = self
+            .jours
+            .range(format!("{mois}-00")..=jour.to_string())
+            .fold((0u64, 0u64), |acc, (_, (r, s))| (acc.0.saturating_add(*r), acc.1.saturating_add(*s)));
+        (du_jour, du_mois)
     }
 }
 
@@ -146,10 +236,16 @@ pub async fn boucle(state: Arc<crate::state::AppState>) {
     }
     let mut tic = tokio::time::interval(PERIODE);
     tic.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut ecrit = Instant::now();
     loop {
         tic.tick().await;
         if let Some((recus, emis)) = lire_compteurs() {
             state.reseau.noter(Instant::now(), recus, emis);
+        }
+        if ecrit.elapsed() >= Duration::from_secs(60) {
+            ecrit = Instant::now();
+            let s = state.clone();
+            let _ = tokio::task::spawn_blocking(move || s.reseau.sauver()).await;
         }
     }
 }
@@ -210,6 +306,33 @@ docker0\t000012AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0
         // Un compteur qui recule (interface recréée) : zéro, pas l'infini.
         r.noter(t0 + PERIODE * 3, 10, 10);
         assert_eq!(r.tableau().unwrap().sortant_kbps, 0);
+    }
+
+    /// Chaque jour garde ses octets ; le mois les additionne, sans ceux du
+    /// mois d'avant ; le fichier les rend après un redémarrage.
+    #[test]
+    fn les_jours_et_le_mois_survivent_au_redemarrage() {
+        let dir = std::env::temp_dir().join(format!("ki-reseau-jours-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let data = dir.to_string_lossy().into_owned();
+        let r = Reseau::ouvrir(&data);
+        let t0 = Instant::now();
+        r.noter_au(t0, "2026-10-31", 0, 0);
+        r.noter_au(t0 + PERIODE, "2026-10-31", 100, 1_000);
+        r.noter_au(t0 + PERIODE * 2, "2026-11-01", 150, 3_000);
+        r.noter_au(t0 + PERIODE * 3, "2026-11-02", 200, 6_000);
+        // Un compteur qui recule n'enlève rien.
+        r.noter_au(t0 + PERIODE * 4, "2026-11-02", 10, 10);
+        r.noter_au(t0 + PERIODE * 5, "2026-11-02", 20, 1_010);
+        let e = r.etat.lock().unwrap();
+        assert_eq!(e.jour_et_mois("2026-11-02"), ((60, 4_000), (110, 6_000)));
+        assert_eq!(e.jour_et_mois("2026-10-31"), ((100, 1_000), (100, 1_000)));
+        drop(e);
+        r.sauver();
+        let relu = Reseau::ouvrir(&data);
+        assert_eq!(relu.etat.lock().unwrap().jour_et_mois("2026-11-02"), ((60, 4_000), (110, 6_000)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

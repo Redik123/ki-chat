@@ -860,6 +860,17 @@ impl KiApp {
                     admin_fichiers::taille_lisible(r.total_sortant_octets),
                 )),
             );
+            // Le trafic qu'on paie, qui survit aux redémarrages (rien face à
+            // un serveur d'avant, qui ne le garde pas).
+            if r.mois_sortant_octets > 0 || r.mois_entrant_octets > 0 {
+                ui.label(Texte::Libelle.riche(ui, format!(
+                    "aujourd'hui (UTC) : envoyé {}, reçu {} · ce mois-ci : envoyé {}, reçu {}",
+                    admin_fichiers::taille_lisible(r.jour_sortant_octets),
+                    admin_fichiers::taille_lisible(r.jour_entrant_octets),
+                    admin_fichiers::taille_lisible(r.mois_sortant_octets),
+                    admin_fichiers::taille_lisible(r.mois_entrant_octets),
+                )));
+            }
             ui::hint(ui, "le sortant porte les streams : chaque spectateur reçoit sa propre copie");
         });
     }

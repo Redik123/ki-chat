@@ -4007,6 +4007,12 @@ pub struct TableauReseau {
     pub periode_s: u32,
     pub total_entrant_octets: u64,
     pub total_sortant_octets: u64,
+    /// Le jour (UTC) et le mois en cours, gardés à travers les
+    /// redémarrages : le trafic qu'on paie. Zéro face à un serveur d'avant.
+    pub jour_entrant_octets: u64,
+    pub jour_sortant_octets: u64,
+    pub mois_entrant_octets: u64,
+    pub mois_sortant_octets: u64,
 }
 
 /// Une porte web ouverte, vue du tableau de bord.

@@ -801,7 +801,7 @@ impl AppState {
             users: Mutex::new(HashMap::new()),
             voice_routes: std::sync::RwLock::new(RouteTable::default()),
             streams: crate::stream::Streams::new(),
-            reseau: crate::reseau::Reseau::new(),
+            reseau: crate::reseau::Reseau::ouvrir(data_dir),
             history,
             audit,
             valorant: crate::valorant::Valorant::open(data_dir),
