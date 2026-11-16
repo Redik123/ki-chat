@@ -168,8 +168,8 @@ async fn main() -> anyhow::Result<()> {
     // serveur, le disque finit par se remplir, et ce n'est pas seulement le
     // partage qui tombe — plus d'historique écrit, plus de sauvegarde des
     // comptes.
-    purger_en_boucle(std::path::PathBuf::from(&data_dir).join("files"), files_quota, "partage");
-    purger_en_boucle(std::path::PathBuf::from(&data_dir).join("clips"), clips_quota, "clips");
+    purger_en_boucle(&state, std::path::PathBuf::from(&data_dir).join("files"), files_quota, "partage");
+    purger_en_boucle(&state, std::path::PathBuf::from(&data_dir).join("clips"), clips_quota, "clips");
 
     // Transport QUIC : contrôle + voix sur une seule connexion chiffrée.
     // Sans lui il ne reste qu'un serveur de fichiers : ni chat, ni voix, ni
@@ -262,6 +262,7 @@ async fn main() -> anyhow::Result<()> {
     }
     {
         let data_dir = data_dir.clone();
+        let state = state.clone();
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
@@ -287,7 +288,10 @@ async fn main() -> anyhow::Result<()> {
                 // nombreux pour le disque (voir `diag::purger`).
                 let d = std::path::PathBuf::from(&data_dir).join("diag");
                 match tokio::task::spawn_blocking(move || diag::purger(&d)).await {
-                    Ok(n) if n > 0 => tracing::info!("diagnostics : {n} archive(s) jetée(s)"),
+                    Ok(n) if n > 0 => {
+                        tracing::info!("diagnostics : {n} archive(s) jetée(s)");
+                        state.audit.record("diag.purge", "serveur", "", &format!("{n} archive(s), trop vieilles ou trop nombreuses"));
+                    }
                     Ok(_) => {}
                     Err(e) => tracing::error!("purge des diagnostics : {e}"),
                 }
@@ -627,18 +631,28 @@ async fn quitter(state: &Arc<AppState>, code: i32) -> ! {
     std::process::exit(code);
 }
 
-/// La purge d'un stock, toutes les heures, tant que le serveur tourne.
-fn purger_en_boucle(root: std::path::PathBuf, quota: files::Quota, quoi: &'static str) {
+/// La purge d'un stock, toutes les heures, tant que le serveur tourne. Ce
+/// qu'elle supprime se trace au journal d'audit : un fichier partagé qui
+/// disparaît, c'est la purge, pas quelqu'un.
+fn purger_en_boucle(state: &Arc<AppState>, root: std::path::PathBuf, quota: files::Quota, quoi: &'static str) {
     if !quota.enabled() {
         return;
     }
+    let state = state.clone();
     tokio::spawn(async move {
         loop {
             // Parcours de dossier et suppressions : sur le pool bloquant,
             // jamais sur la boucle qui relaie la voix.
             let dir = root.clone();
-            if let Err(e) = tokio::task::spawn_blocking(move || files::sweep(&dir, quota)).await {
-                tracing::error!("purge ({quoi}) interrompue : {e}");
+            match tokio::task::spawn_blocking(move || files::sweep(&dir, quota)).await {
+                Ok((n, liberes)) if n > 0 => state.audit.record(
+                    "files.purge",
+                    "serveur",
+                    quoi,
+                    &format!("{n} fichier(s), {} Ko libérés (âge ou plafond)", liberes / 1024),
+                ),
+                Ok(_) => {}
+                Err(e) => tracing::error!("purge ({quoi}) interrompue : {e}"),
             }
             tokio::time::sleep(files::SWEEP_INTERVAL).await;
         }

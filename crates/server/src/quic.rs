@@ -3630,7 +3630,12 @@ fn handle_msg(
                 return;
             }
             match state.channels.reorder(&order) {
-                Ok(()) => state.push_channels(),
+                Ok(()) => {
+                    // Le nouvel ordre, tel qu'il se lit dans la liste.
+                    let noms: Vec<String> = state.channels.list().into_iter().map(|c| c.name).collect();
+                    state.audit.record("channel.reorder", username, "", &noms.join(", "));
+                    state.push_channels();
+                }
                 Err(e) => {
                     let _ = tx.send(ServerMsg::Error { message: e });
                 }

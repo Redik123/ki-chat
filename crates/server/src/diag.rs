@@ -253,27 +253,36 @@ pub fn init(state: &AppState) {
 /// d'un compte ADMINISTRATOR (en-tête x-ki-token — l'onglet « Diagnostics »
 /// du panneau d'administration).
 pub(crate) fn lecteur_autorise(state: &AppState, headers: &HeaderMap) -> bool {
+    lecteur(state, headers).is_some()
+}
+
+/// Qui lit, pour le journal d'audit : le pseudo de l'administrateur dont
+/// l'appli s'est authentifiée, ou « jeton de diagnostic » pour qui passe
+/// par le jeton de `diag.token`. `None` : personne d'autorisé.
+pub(crate) fn lecteur(state: &AppState, headers: &HeaderMap) -> Option<String> {
     let admin = headers.get("x-ki-admin").and_then(|v| v.to_str().ok());
     if let (Some(fourni), Ok(attendu)) = (admin, jeton_admin(state)) {
         if crate::state::secret_eq(fourni, &attendu) {
-            return true;
+            return Some("jeton de diagnostic".into());
         }
     }
     let token = headers
         .get("x-ki-token")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| u64::from_str_radix(s, 16).ok());
-    if let Some((user_id, _)) = token.and_then(|t| state.user_by_voice_token(t)) {
-        return state.holds(user_id, ki_protocol::perm::ADMINISTRATOR);
-    }
-    false
+    let (user_id, pseudo) = token.and_then(|t| state.user_by_voice_token(t))?;
+    state.holds(user_id, ki_protocol::perm::ADMINISTRATOR).then_some(pseudo)
 }
 
 /// GET /diag — la liste des archives : une ligne par fichier, taille et date.
 pub async fn lister(State(state): State<Arc<AppState>>, headers: HeaderMap) -> impl IntoResponse {
-    if !lecteur_autorise(&state, &headers) {
+    let Some(qui) = lecteur(&state, &headers) else {
         return (StatusCode::UNAUTHORIZED, "accès réservé à l'administration").into_response();
-    }
+    };
+    // Les journaux des membres sont lus : ça se trace. Une entrée par
+    // ouverture du panneau — l'appli lit ensuite chaque archive, une à une,
+    // et une entrée par archive noierait le journal.
+    state.audit.record("diag.lecture", &qui, "", "");
     let dir = diag_dir(&state);
     // Deux niveaux : les dossiers de version, puis les archives des joueurs.
     // Une ligne par archive, « version/fichier », triée — les versions se
@@ -322,9 +331,9 @@ pub async fn supprimer(
     Path(version): Path<String>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    if !lecteur_autorise(&state, &headers) {
+    let Some(qui) = lecteur(&state, &headers) else {
         return (StatusCode::UNAUTHORIZED, "accès réservé à l'administration").into_response();
-    }
+    };
     if !segment_version_valide(&version) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -332,6 +341,7 @@ pub async fn supprimer(
     match tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&dir)).await {
         Ok(Ok(())) => {
             tracing::info!("diagnostics de la version {version} supprimés");
+            state.audit.record("diag.suppression", &qui, &version, "");
             StatusCode::NO_CONTENT.into_response()
         }
         _ => StatusCode::NOT_FOUND.into_response(),
