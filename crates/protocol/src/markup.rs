@@ -134,6 +134,12 @@ pub enum Alignement {
 
 /// Au-delà, ce n'est plus un tableau qu'on lit dans un message.
 const COLONNES_MAX: usize = 16;
+/// Ni au-delà de cent lignes. Chaque ligne est complétée à la largeur du
+/// tableau : sans borne, un message de 4 000 caractères — seize colonnes,
+/// puis deux mille lignes d'une barre — devenait trente mille cases, près
+/// d'un mégaoctet de HTML chez chaque invité, et autant de cases à poser
+/// dans chaque appli.
+const LIGNES_MAX: usize = 100;
 
 impl Tableau<'_> {
     /// Le nombre d'une case, si elle en est un : « 12 », « 3,5 », « 1 250 »,
@@ -290,6 +296,10 @@ fn tableau_a<'a>(lignes: &[&'a str], membres: &[&str], moi: Option<&str>) -> Opt
     let mut prises = 2;
     for &ligne in &lignes[2..] {
         let Some(mut cases) = cases_brutes(ligne) else { break };
+        // Trop long pour un tableau : tout reste du texte, tel qu'écrit.
+        if tableau.lignes.len() >= LIGNES_MAX {
+            return None;
+        }
         cases.resize(tableau.entetes.len(), "");
         tableau.lignes.push(cases.into_iter().map(case).collect());
         prises += 1;
@@ -641,15 +651,27 @@ fn lien_nomme(reste: &str) -> Option<(&str, &str, usize)> {
 }
 
 /// Le texte d'un lien nommé se donne-t-il pour une adresse ? Un schéma, un
-/// « www. », ou un mot qui finit comme un nom de domaine (« banque.fr »).
+/// « www. », ou un mot qui **commence** comme un nom de domaine : « banque.fr »,
+/// mais aussi « github.com/Redik123/ki-chat », « banque.fr:443 » ou
+/// « banque.fr?x » — l'hôte est ce qui précède le chemin, le port, la requête
+/// ou l'ancre. Ne regarder que la fin du mot laissait passer toute adresse
+/// suivie d'un chemin : le lien affichait GitHub et menait ailleurs.
 fn ressemble_a_une_adresse(texte: &str) -> bool {
-    let bas = texte.to_lowercase();
+    // Les points qui n'en sont pas (« github․com », U+2024) se lisent comme
+    // des points : c'est ce que voit le lecteur.
+    let bas: String = texte
+        .to_lowercase()
+        .chars()
+        .map(|c| if matches!(c, '\u{2024}' | '\u{3002}' | '\u{ff0e}' | '\u{ff61}') { '.' } else { c })
+        .collect();
     if bas.contains("://") || bas.contains("www.") {
         return true;
     }
     bas.split_whitespace().any(|mot| {
-        let mot = mot.trim_end_matches(|c: char| !c.is_alphanumeric());
-        mot.rsplit_once('.').is_some_and(|(avant, extension)| {
+        let mot = mot.trim_start_matches(|c: char| !c.is_alphanumeric());
+        let hote = mot.split(['/', ':', '?', '#']).next().unwrap_or(mot);
+        let hote = hote.trim_end_matches(|c: char| !c.is_alphanumeric());
+        hote.rsplit_once('.').is_some_and(|(avant, extension)| {
             !avant.is_empty() && extension.len() >= 2 && extension.chars().all(|c| c.is_ascii_alphabetic())
         })
     })
@@ -1050,6 +1072,21 @@ mod tests {
 
     /// Sans la ligne de tirets, ou sans barre en tête, ce sont des lignes
     /// ordinaires — spoilers et comparaisons compris.
+    /// Un tableau a cent lignes au plus : au-delà, le message reste du
+    /// texte — pas trente mille cases à poser chez chacun.
+    #[test]
+    fn un_tableau_demesure_reste_du_texte() {
+        let tete = format!("{}|\n{}|\n", "|a".repeat(COLONNES_MAX), "|-".repeat(COLONNES_MAX));
+        let a_la_borne = format!("{tete}{}", "|x|\n".repeat(LIGNES_MAX));
+        let blocs = decouper(&a_la_borne, &[], None);
+        assert!(matches!(&blocs[0], Bloc::Tableau(t) if t.lignes.len() == LIGNES_MAX), "cent lignes : un tableau");
+        // Le message le plus long qu'on puisse écrire, tout en lignes d'une barre.
+        let demesure = format!("{tete}{}", "|\n".repeat(1_900));
+        let blocs = decouper(&demesure, &[], None);
+        assert!(blocs.iter().all(|b| !matches!(b, Bloc::Tableau(_))), "ni tableau entier, ni tableau tronqué");
+        assert!(crate::rendu_html::html(&demesure, &[], None).len() < 100_000, "et un rendu à la mesure du message");
+    }
+
     #[test]
     fn ce_qui_ressemble_a_un_tableau_sans_en_etre_un() {
         for brut in [
@@ -1275,11 +1312,25 @@ mod tests {
             "[banque.fr](https://ailleurs.example)",
             "[va sur www.banque.fr](https://ailleurs.example)",
             "[clique sur Banque.FR !](https://ailleurs.example)",
+            // Une adresse avec un chemin, un port, une requête, une ancre :
+            // le lien affichait GitHub et menait ailleurs.
+            "[github.com/Redik123/ki-chat/releases](https://ailleurs.example)",
+            "[banque.fr:443](https://ailleurs.example)",
+            "[banque.fr?compte=1](https://ailleurs.example)",
+            "[banque.fr#connexion](https://ailleurs.example)",
+            "[(github.com/Redik123)](https://ailleurs.example)",
+            // Un point qui n'en est pas un.
+            "[github\u{2024}com](https://ailleurs.example)",
         ] {
             let l = lignes(brut, &[]);
             assert!(!l[0].iter().any(|f| matches!(f, Fragment::LienNomme { .. })), "« {brut} »");
             // L'adresse vraie reste un lien, à lire telle quelle.
             assert!(l[0].contains(&Fragment::Lien("https://ailleurs.example")), "« {brut} »");
+        }
+        // Ce qui n'a rien d'une adresse reste un lien nommé.
+        for brut in ["[la doc](https://exemple.fr)", "[rendez-vous à 12:30](https://exemple.fr)", "[la v1.2 / notes](https://exemple.fr)", "[et/ou](https://exemple.fr)"] {
+            let l = lignes(brut, &[]);
+            assert!(l[0].iter().any(|f| matches!(f, Fragment::LienNomme { .. })), "« {brut} »");
         }
         for brut in ["[https://banque.fr](https://ailleurs.example)", "[ici](javascript:alert(1))", "[ici](file:///C:/Windows)", "[ici](https://)", "[](https://exemple.fr)", "[ici](https://exemple.fr sans fin"] {
             let l = lignes(brut, &[]);
