@@ -129,7 +129,7 @@ pub fn composer(state: &AppState) -> TableauAdmin {
         diffusions,
         fichiers: stock(&data.join("files"), state.files_quota),
         clips: stock(&crate::clips::dossier(state), state.clips_quota),
-        disque_libre_octets: disque_libre(&data),
+        disque_libre_octets: disque_libre_recent(&data),
         memoire_octets: memoire_rss(),
         musique: state.musique.tableau(),
         valorant: state.valorant.compteurs_texte(),
@@ -182,6 +182,23 @@ pub(crate) fn disque_libre(dir: &Path) -> Option<u64> {
         let _ = dir;
         None
     }
+}
+
+/// [`disque_libre`] pour le tableau, relevé au plus une fois par minute :
+/// il se rafraîchit toutes les trente secondes chez chaque admin qui le
+/// regarde, et chaque relevé lance un `df`. Une sauvegarde, elle, veut la
+/// place d'à l'instant et appelle `disque_libre`.
+fn disque_libre_recent(dir: &Path) -> Option<u64> {
+    static DERNIER: std::sync::Mutex<Option<(std::time::Instant, PathBuf, Option<u64>)>> = std::sync::Mutex::new(None);
+    let mut dernier = DERNIER.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((quand, chemin, libre)) = dernier.as_ref() {
+        if chemin == dir && quand.elapsed() < std::time::Duration::from_secs(60) {
+            return *libre;
+        }
+    }
+    let libre = disque_libre(dir);
+    *dernier = Some((std::time::Instant::now(), dir.to_path_buf(), libre));
+    libre
 }
 
 /// La mémoire résidente du processus, d'après le noyau Linux.

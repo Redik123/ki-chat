@@ -396,7 +396,7 @@ const RESUME_LECTURE_MAX: u64 = 2 * 1024 * 1024;
 /// Ce que le résumé compte dans les archives d'une version : les marqueurs
 /// que les clients écrivent, tels quels. Des compteurs indicatifs — une même
 /// ligne peut en nourrir plusieurs — mais qui suffisent à dire où ça casse.
-#[derive(Default)]
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
 struct Compte {
     /// Lignes « moteur vocal démarré » : autant de sessions vocales.
     sessions: u64,
@@ -408,6 +408,42 @@ struct Compte {
     erreurs: u64,
     /// Lignes `"type":"crash"` : les rapports de plantage embarqués.
     crashs: u64,
+}
+
+impl Compte {
+    fn ajouter(&mut self, autre: &Compte) {
+        self.sessions += autre.sessions;
+        self.reouvertures += autre.reouvertures;
+        self.famines += autre.famines;
+        self.erreurs += autre.erreurs;
+        self.crashs += autre.crashs;
+    }
+}
+
+/// Les comptes de chaque archive, gardés tant qu'elle ne change pas (même
+/// taille, même date) : le tableau de l'admin se rafraîchit toutes les
+/// trente secondes et relisait jusqu'à 2 Mio de chaque archive à chaque
+/// fois, alors que la plupart ne bougent pas de la journée.
+type DejaComptees = std::collections::HashMap<PathBuf, (u64, std::time::SystemTime, Compte)>;
+static DEJA_COMPTEES: std::sync::LazyLock<std::sync::Mutex<DejaComptees>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Les comptes d'une archive : ceux de la dernière lecture si elle n'a pas
+/// changé depuis, sinon relus. `vues` reçoit ce qu'on garde pour la
+/// prochaine fois.
+fn compte_de(chemin: &FsPath, taille: u64, date: Option<std::time::SystemTime>, deja: &mut DejaComptees, vues: &mut DejaComptees) -> Compte {
+    let garde = deja.remove(chemin).filter(|(t, d, _)| *t == taille && Some(*d) == date).map(|(_, _, c)| c);
+    let compte = garde.unwrap_or_else(|| {
+        let mut c = Compte::default();
+        if let Ok(texte) = fin_de_fichier(chemin, RESUME_LECTURE_MAX) {
+            compter_lignes(&texte, &mut c);
+        }
+        c
+    });
+    if let Some(date) = date {
+        vues.insert(chemin.to_path_buf(), (taille, date, compte));
+    }
+    compte
 }
 
 fn compter_lignes(texte: &str, c: &mut Compte) {
@@ -483,6 +519,8 @@ pub(crate) fn lignes_resume(dir: &FsPath) -> Vec<ki_protocol::TableauDiag> {
         return Vec::new();
     };
     let mut lignes = Vec::new();
+    let mut deja = DEJA_COMPTEES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut vues = DejaComptees::new();
     for vdir in versions.flatten() {
         if !vdir.path().is_dir() {
             continue;
@@ -500,10 +538,9 @@ pub(crate) fn lignes_resume(dir: &FsPath) -> Vec<ki_protocol::TableauDiag> {
             if e.file_name().to_string_lossy().ends_with(".jsonl") {
                 joueurs += 1;
             }
-            taille += e.metadata().map(|m| m.len()).unwrap_or(0);
-            if let Ok(texte) = fin_de_fichier(&e.path(), RESUME_LECTURE_MAX) {
-                compter_lignes(&texte, &mut compte);
-            }
+            let (t, date) = e.metadata().map(|m| (m.len(), m.modified().ok())).unwrap_or((0, None));
+            taille += t;
+            compte.ajouter(&compte_de(&e.path(), t, date, &mut deja, &mut vues));
         }
         lignes.push(ki_protocol::TableauDiag {
             version,
@@ -516,6 +553,8 @@ pub(crate) fn lignes_resume(dir: &FsPath) -> Vec<ki_protocol::TableauDiag> {
             taille_ko: taille / 1024,
         });
     }
+    // Ce qui n'a pas été revu (archive supprimée, renommée) s'oublie.
+    *deja = vues;
     lignes.sort_by(|a, b| a.version.cmp(&b.version));
     lignes
 }
@@ -564,6 +603,35 @@ pub async fn resume(State(state): State<Arc<AppState>>, headers: HeaderMap) -> i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une archive qui n'a pas bougé n'est pas relue ; une qui grandit
+    /// l'est ; une qui disparaît s'oublie.
+    #[test]
+    fn une_archive_inchangee_garde_ses_comptes() {
+        let dir = std::env::temp_dir().join(format!("ki-diag-comptes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let chemin = dir.join("joueur.jsonl");
+        std::fs::write(&chemin, "moteur vocal démarré\nune erreur\n").unwrap();
+        let lire = |deja: &mut DejaComptees| {
+            let m = std::fs::metadata(&chemin).unwrap();
+            let mut vues = DejaComptees::new();
+            let c = compte_de(&chemin, m.len(), m.modified().ok(), deja, &mut vues);
+            *deja = vues;
+            c
+        };
+        let mut deja = DejaComptees::new();
+        let premier = lire(&mut deja);
+        assert_eq!((premier.sessions, premier.erreurs), (1, 1));
+        // Même taille, même date : le compte gardé sert, sans relire. Un
+        // compte trafiqué le prouve.
+        deja.get_mut(&chemin).unwrap().2.erreurs = 99;
+        assert_eq!(lire(&mut deja).erreurs, 99);
+        // L'archive grandit : relue.
+        std::fs::write(&chemin, "moteur vocal démarré\nune erreur\nune autre erreur\n").unwrap();
+        assert_eq!(lire(&mut deja).erreurs, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn le_nom_de_fichier_est_assaini_et_stable() {
