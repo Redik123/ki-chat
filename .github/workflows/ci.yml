@@ -216,6 +216,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # La version vit à trois endroits (deploy/ANDROID.md) : l'appli lit la
+      # sienne dans son Cargo.toml, et décalée de celle du dépôt elle se
+      # croirait en retard (ou en avance) pour toujours. La release le
+      # vérifiait seule, au tag ; ici, dès la poussée qui les décale.
+      - name: Versions alignées
+        run: |
+          depot=$(grep -m1 -oP '^version = "\K[^"]+' Cargo.toml)
+          appli=$(grep -m1 -oP '^version = "\K[^"]+' crates/mobile/Cargo.toml)
+          tauri=$(grep -m1 -oP '"version": "\K[^"]+' crates/mobile/tauri.conf.json)
+          echo "dépôt $depot, appli $appli, tauri $tauri"
+          if [[ "$depot" != "$appli" || "$depot" != "$tauri" ]]; then
+            echo "::error::versions décalées : Cargo.toml $depot, crates/mobile/Cargo.toml $appli, tauri.conf.json $tauri"
+            exit 1
+          fi
+
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
           command: check
