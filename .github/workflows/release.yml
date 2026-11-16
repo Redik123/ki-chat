@@ -55,6 +55,10 @@ jobs:
     runs-on: windows-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      # Les empreintes de ce que CE travail a compilé : la signature et la
+      # publication ne prennent que des fichiers qui les portent.
+      sha256_exe: ${{ steps.empreintes.outputs.exe }}
+      sha256_setup: ${{ steps.empreintes.outputs.setup }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -139,6 +143,17 @@ jobs:
           & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" installer\ki-chat.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Empreintes de ce qui part
+        id: empreintes
+        shell: pwsh
+        run: |
+          # Une sortie de travail ne se réécrit pas depuis un autre travail,
+          # un artefact si : c'est l'empreinte qui dit lequel est le nôtre.
+          $exe = (Get-FileHash target\x86_64-pc-windows-msvc\release\ki-chat.exe -Algorithm SHA256).Hash.ToLower()
+          $setup = (Get-FileHash installer\Output\ki-chat-setup.exe -Algorithm SHA256).Hash.ToLower()
+          "exe=$exe" >> $env:GITHUB_OUTPUT
+          "setup=$setup" >> $env:GITHUB_OUTPUT
+
       - name: Déposer les artefacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -163,6 +178,9 @@ jobs:
     # macOS ne bloque pas la release : voir ci.yml. Sans ses actifs, la
     # release sort avec ceux de Windows.
     continue-on-error: true
+    outputs:
+      sha256_archive: ${{ steps.empreintes.outputs.archive }}
+      sha256_pkg: ${{ steps.empreintes.outputs.pkg }}
     env:
       # cmake et nasm : ceux du PATH (les chemins propres à une machine
       # vivent dans son CARGO_HOME, pas dans le dépôt).
@@ -218,6 +236,12 @@ jobs:
       - name: Construire le paquet, l'archive et l'assistant
         run: installer/macos/build-app.sh target/ki-chat-universal
 
+      - name: Empreintes de ce qui part
+        id: empreintes
+        run: |
+          echo "archive=$(shasum -a 256 installer/Output/ki-chat-macos.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "pkg=$(shasum -a 256 installer/Output/ki-chat-macos.pkg | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
       - name: Déposer les artefacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -256,6 +280,8 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     environment: release
+    outputs:
+      sha256_apk: ${{ steps.empreintes.outputs.apk }}
     env:
       CMAKE: cmake
 
@@ -329,6 +355,10 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/ki-chat-android.jks" crates/mobile/gen/android/keystore.properties
 
+      - name: Empreinte de ce qui part
+        id: empreintes
+        run: echo "apk=$(sha256sum apk/ki-chat-android.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ki-chat-android
@@ -351,15 +381,60 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
 
+      # Chaque artefact par son nom, dans son dossier : rien de ce qu'un
+      # autre travail du run aurait déposé n'arrive ici. Tout prendre, puis
+      # signer « le premier ki-chat.exe trouvé », laissait un outil piégé du
+      # travail Android ou macOS faire signer le sien.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: artefacts
+          name: ki-chat-windows
+          path: artefacts/windows
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.macos.outputs.sha256_archive != ''
+        # Annoncé mais pas déposé (un dépôt qui échoue) : on fera sans.
+        continue-on-error: true
+        with:
+          name: ki-chat-macos
+          path: artefacts/macos
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.android.outputs.sha256_apk != ''
+        continue-on-error: true
+        with:
+          name: ki-chat-android
+          path: artefacts/android
+
+      # Compilé AVANT que la clé n'entre dans l'environnement : les scripts
+      # de build de ses dépendances ne la voient pas.
+      - name: Compiler le signeur
+        run: cargo build --release --locked -p ki-signer
 
       - name: Signer
         env:
-          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          # La clé ne signe que les versions taguées : un essai lancé à la
+          # main, sur n'importe quelle branche, sort sans signature.
+          SIGNING_KEY: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.RELEASE_SIGNING_KEY || '' }}
           VERSION: ${{ needs.windows.outputs.version }}
+          SHA256_EXE: ${{ needs.windows.outputs.sha256_exe }}
+          SHA256_ARCHIVE: ${{ needs.macos.outputs.sha256_archive }}
+          SHA256_APK: ${{ needs.android.outputs.sha256_apk }}
         run: |
+          # Le fichier est-il celui que son travail a compilé ? Son empreinte
+          # doit être celle que ce travail a annoncée.
+          verifier() {
+            local attendue=$1 fichier=$2
+            if [[ -z "$attendue" || ! -f "$fichier" ]]; then
+              echo "::error::$fichier : fichier ou empreinte absents"
+              exit 1
+            fi
+            if [[ "$(sha256sum "$fichier" | cut -d' ' -f1)" != "$attendue" ]]; then
+              echo "::error::$fichier n'est pas le fichier que son travail a compilé (empreinte différente)"
+              exit 1
+            fi
+          }
+          exe=artefacts/windows/target/x86_64-pc-windows-msvc/release/ki-chat.exe
+          verifier "$SHA256_EXE" "$exe"
           # Sur un tag, pas de signature = pas de release : tout client depuis
           # la 0.1.12 refuserait l'actif, et depuis la 0.1.52 aussi une
           # release sans manifeste. Seul un essai manuel peut s'en passer.
@@ -378,29 +453,25 @@ jobs:
             echo "::error::clé publique introuvable dans crates/client-gui/src/update.rs"
             exit 1
           fi
-          cargo build --release --locked -p ki-signer
           signeur=target/release/ki-signer
           mkdir -p signatures
           # La signature de l'actif seul, pour les clients d'avant 0.1.52, et
           # le manifeste signé (plateforme, version, empreinte) pour les
           # suivants.
-          exe=$(find artefacts -type f -name ki-chat.exe | head -1)
-          if [[ -z "$exe" ]]; then
-            echo "::error::ki-chat.exe introuvable dans les artefacts"
-            exit 1
-          fi
           "$signeur" "$exe" signatures/ki-chat.exe.sig \
             --manifeste windows "$VERSION" signatures/ki-chat.exe.manifeste --cle-attendue "$attendue"
-          archive=$(find artefacts -type f -name ki-chat-macos.tar.gz | head -1)
-          if [[ -n "$archive" ]]; then
+          archive=artefacts/macos/ki-chat-macos.tar.gz
+          if [[ -f "$archive" ]]; then
+            verifier "$SHA256_ARCHIVE" "$archive"
             "$signeur" "$archive" signatures/ki-chat-macos.tar.gz.sig \
               --manifeste macos "$VERSION" signatures/ki-chat-macos.tar.gz.manifeste --cle-attendue "$attendue"
           else
             echo "::warning::pas d'archive macOS à signer : la release sortira sans elle"
           fi
           # L'APK : l'appli vérifie ce manifeste avant de se mettre à jour.
-          apk=$(find artefacts -type f -name ki-chat-android.apk | head -1)
-          if [[ -n "$apk" ]]; then
+          apk=artefacts/android/ki-chat-android.apk
+          if [[ -f "$apk" ]]; then
+            verifier "$SHA256_APK" "$apk"
             "$signeur" "$apk" signatures/ki-chat-android.apk.sig \
               --manifeste android "$VERSION" signatures/ki-chat-android.apk.manifeste --cle-attendue "$attendue"
           else
@@ -430,16 +501,66 @@ jobs:
       contents: write
 
     steps:
+      # Par leur nom, comme pour la signature : seuls ces quatre artefacts
+      # peuvent finir dans la release.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: artefacts
+          name: ki-chat-windows
+          path: artefacts/windows
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.macos.outputs.sha256_archive != ''
+        # Annoncé mais pas déposé (un dépôt qui échoue) : on fera sans.
+        continue-on-error: true
+        with:
+          name: ki-chat-macos
+          path: artefacts/macos
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.android.outputs.sha256_apk != ''
+        continue-on-error: true
+        with:
+          name: ki-chat-android
+          path: artefacts/android
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ki-chat-signatures
+          path: artefacts/signatures
 
       - name: Publier la release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          SHA256_EXE: ${{ needs.windows.outputs.sha256_exe }}
+          SHA256_SETUP: ${{ needs.windows.outputs.sha256_setup }}
+          SHA256_ARCHIVE: ${{ needs.macos.outputs.sha256_archive }}
+          SHA256_PKG: ${{ needs.macos.outputs.sha256_pkg }}
+          SHA256_APK: ${{ needs.android.outputs.sha256_apk }}
         run: |
           tag="${{ github.ref_name }}"
+          # Ce qui part est ce que chaque travail a compilé : l'installeur
+          # et le paquet macOS ne portent aucune signature, leur empreinte
+          # est la seule preuve. Un fichier présent qui ne la porte pas
+          # arrête la publication ; un fichier facultatif absent (macOS ou
+          # Android en panne) ne la retient pas.
+          verifier() {
+            local attendue=$1 fichier=$2 facultatif=${3:-}
+            if [[ ! -f "$fichier" ]]; then
+              [[ -n "$facultatif" ]] && return 0
+              echo "::error::$fichier manque : release non publiée"
+              exit 1
+            fi
+            if [[ -z "$attendue" || "$(sha256sum "$fichier" | cut -d' ' -f1)" != "$attendue" ]]; then
+              echo "::error::$fichier n'est pas le fichier que son travail a compilé : release non publiée"
+              exit 1
+            fi
+          }
+          verifier "$SHA256_EXE" artefacts/windows/target/x86_64-pc-windows-msvc/release/ki-chat.exe
+          verifier "$SHA256_SETUP" artefacts/windows/installer/Output/ki-chat-setup.exe
+          verifier "$SHA256_ARCHIVE" artefacts/macos/ki-chat-macos.tar.gz facultatif
+          verifier "$SHA256_PKG" artefacts/macos/ki-chat-macos.pkg facultatif
+          verifier "$SHA256_APK" artefacts/android/ki-chat-android.apk facultatif
           # Les noms sont ceux que les clients cherchent — `ki-chat.exe`,
           # `ki-chat-macos.tar.gz` — et à côté, leurs signatures et leurs
           # manifestes signés (0.1.52 et suivants ne se mettent à jour

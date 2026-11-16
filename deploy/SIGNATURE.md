@@ -41,6 +41,16 @@ de signer si la clé privée ne correspond pas à la clé publique gravée dans 
 client (`--cle-attendue`) : une release que personne ne pourrait installer ne
 sort pas.
 
+**Ce qui est signé est ce que le travail Windows a compilé, et rien
+d'autre.** Chaque travail de compilation annonce l'empreinte SHA-256 de ce
+qu'il dépose (une sortie de travail, qu'un autre travail ne peut pas
+réécrire) ; la signature et la publication ne prennent chaque artefact que
+par son nom, et vérifient son empreinte avant d'y toucher. Un outil piégé
+dans le travail Android ou macOS ne peut donc ni faire signer son propre
+`ki-chat.exe`, ni glisser un installeur dans la release. Le signeur est
+compilé avant que la clé n'entre dans l'environnement, et la clé ne sert que
+sur un tag `v*` : un essai lancé à la main sort sans signature.
+
 Ce travail tourne dans l'**environnement `release`**. À régler une fois, dans
 *Settings* → *Environments* → `release` (GitHub le crée au premier passage) :
 
