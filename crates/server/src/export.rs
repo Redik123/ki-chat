@@ -54,7 +54,19 @@ pub struct Recette {
     /// Images par seconde ; 0 = celles de la source.
     #[serde(default)]
     pub cadence: u32,
+    /// Le son décalé par rapport à l'image, en millisecondes : positif, il
+    /// arrive plus tard ; négatif, plus tôt. De quoi rattraper à la main un
+    /// clip dont le son est parti de travers (0.2.1) ; 0, tel quel.
+    #[serde(default, skip_serializing_if = "est_nul")]
+    pub decalage_son_ms: i32,
 }
+
+fn est_nul(v: &i32) -> bool {
+    *v == 0
+}
+
+/// Le décalage du son, de part et d'autre : deux secondes.
+pub const DECALAGE_SON_MAX_MS: i32 = 2_000;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -344,6 +356,9 @@ pub fn valider(recette: &Recette, source: &Source, police_disponible: bool) -> R
     if !matches!(recette.cadence, 0 | 24 | 25 | 30 | 50 | 60) {
         return Err("cadence inconnue".into());
     }
+    if recette.decalage_son_ms.abs() > DECALAGE_SON_MAX_MS {
+        return Err("décalage du son hors bornes (deux secondes au plus)".into());
+    }
     Ok(())
 }
 
@@ -432,11 +447,67 @@ fn chaine_video(
     Ok(chaine)
 }
 
+/// D'où vient le son d'un export, et ce qu'on lui fait au bout de la
+/// chaîne.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct PlanSon {
+    /// L'entrée qui le donne : 0, celle de l'image ; 1, le même fichier
+    /// ouvert une seconde fois et cherché ailleurs (le son décalé).
+    entree: u32,
+    /// Les options de cette seconde entrée, jusqu'à `-i` exclu.
+    options: Option<Vec<String>>,
+    /// Le silence à mettre devant, en millisecondes : un son retardé plus
+    /// que la vidéo n'a de passé avant la coupe.
+    silence_ms: u64,
+    /// Un son avancé finit avant l'image : on le prolonge de silence, que
+    /// `-t` coupe à la durée de l'export.
+    prolonger: bool,
+}
+
+impl PlanSon {
+    /// Ce qui se colle au bout de la chaîne, avant `[son]`.
+    fn queue(&self) -> String {
+        let mut s = String::new();
+        if self.silence_ms > 0 {
+            s.push_str(&format!(",adelay=delays={}:all=1", self.silence_ms));
+        }
+        if self.prolonger {
+            s.push_str(",apad");
+        }
+        s
+    }
+}
+
+/// Le plan du son d'une coupe qui commence à `debut_us` dans la source.
+/// Sans décalage, le son vient de l'entrée de l'image. Décalé de `d`, il se
+/// lit dans une seconde entrée cherchée à `debut − d` — avec la précision
+/// d'un son décodé, que ffmpeg rogne à l'échantillon près —, et ce qui
+/// tomberait avant le début du fichier devient du silence.
+fn plan_son(recette: &Recette, debut_us: u64) -> PlanSon {
+    let d_us = i64::from(recette.decalage_son_ms) * 1000;
+    if d_us == 0 {
+        return PlanSon::default();
+    }
+    let cible = debut_us as i64 - d_us;
+    let (cherche, silence_us) = if cible < 0 { (0, cible.unsigned_abs()) } else { (cible as u64, 0) };
+    PlanSon {
+        entree: 1,
+        options: Some(
+            ["-ss", &secondes_us(cherche), "-protocol_whitelist", "file"]
+                .map(String::from)
+                .to_vec(),
+        ),
+        silence_ms: (silence_us + 500) / 1000,
+        prolonger: d_us < 0,
+    }
+}
+
 /// La chaîne son du graphe, jusqu'à `[son]` — `None` : muet.
-fn chaine_audio(recette: &Recette, source: &Source) -> Option<String> {
+fn chaine_audio(recette: &Recette, source: &Source, plan: &PlanSon) -> Option<String> {
+    let (e, queue) = (plan.entree, plan.queue());
     let Some(pistes) = &source.pistes else {
         // Pistes inconnues : le mélange tel quel, s'il y en a un.
-        return (source.pistes_audio > 0).then(|| "[0:a:0]volume=1[son]".to_string());
+        return (source.pistes_audio > 0).then(|| format!("[{e}:a:0]volume=1{queue}[son]"));
     };
     let niveau = |nom: &str| match nom {
         "jeu" => recette.audio.jeu,
@@ -458,18 +529,18 @@ fn chaine_audio(recette: &Recette, source: &Source) -> Option<String> {
     match gardees.len() {
         0 => None,
         1 => Some(format!(
-            "[0:a:{}]volume={:.3}[son]",
+            "[{e}:a:{}]volume={:.3}{queue}[son]",
             gardees[0].0, gardees[0].1
         )),
         n => {
             let mut s = String::new();
             for (k, (i, v)) in gardees.iter().enumerate() {
-                s.push_str(&format!("[0:a:{i}]volume={v:.3}[a{k}];"));
+                s.push_str(&format!("[{e}:a:{i}]volume={v:.3}[a{k}];"));
             }
             for k in 0..n {
                 s.push_str(&format!("[a{k}]"));
             }
-            s.push_str(&format!("amix=inputs={n}:normalize=0[son]"));
+            s.push_str(&format!("amix=inputs={n}:normalize=0{queue}[son]"));
             Some(s)
         }
     }
@@ -516,29 +587,51 @@ fn secondes_us(us: u64) -> String {
     format!("{}.{:06}", us / 1_000_000, us % 1_000_000)
 }
 
-/// Les arguments de ffmpeg pour une recette validée : ceux d'avant
-/// l'entrée, ceux d'après (jusqu'au nom de sortie exclu).
-pub fn composer(
-    recette: &Recette,
-    source: &Source,
-    titre: Option<(&Path, &Path)>,
-) -> Result<(Vec<String>, Vec<String>), String> {
+/// La ligne de ffmpeg d'une recette validée, sans les options générales ni
+/// le nom de sortie.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ligne {
+    /// Les options de la première entrée — le fichier du clip, qui donne
+    /// l'image —, jusqu'à `-i` exclu.
+    pub avant: Vec<String>,
+    /// Le son décalé se lit dans une seconde entrée, le même fichier,
+    /// cherchée ailleurs : ses options, jusqu'à `-i` exclu. `None` : le son
+    /// vient de la première.
+    pub son: Option<Vec<String>>,
+    /// Les options de sortie.
+    pub apres: Vec<String>,
+}
+
+/// Les arguments de ffmpeg pour une recette validée.
+pub fn composer(recette: &Recette, source: &Source, titre: Option<(&Path, &Path)>) -> Result<Ligne, String> {
     if let Some(debut_us) = debut_copie_us(recette, source).filter(|_| copie_possible(recette, source)) {
         // La coupe seule : la vidéo se copie depuis la trame clé, le son se
         // compose comme d'habitude (c'est le pas cher) et part du même
-        // instant — `-ss` avant l'entrée tombe sur la trame clé, et le son,
+        // instant — `-ss` avant l'entrée vise la trame clé, et le son,
         // réencodé, est rogné exactement là. Les instants de trame clé sont
         // arrondis vers le haut à la microseconde : `-ss` cherche la trame
         // clé à ou avant sa cible, une cible arrondie juste en dessous
         // retomberait sur la précédente. `-avoid_negative_ts` efface ce
         // reste de moins d'une microseconde.
+        //
+        // Mais où ffmpeg tombe en cherchant, c'est son affaire : celui du
+        // serveur de novembre 2026 retombait sur la trame clé d'avant, une
+        // seconde plus tôt, et **gardait** les images d'avant la cible
+        // derrière une liste d'édition — que Media Foundation ignore : le
+        // son jouait 0,99 s en avance sur l'image (clip de drion, le
+        // 2026-11-16). `-copypriorss 0` jette ce qui précède la cible : la
+        // vidéo copiée commence à la première trame clé à ou après elle,
+        // quelle que soit la façon de chercher. Et l'export est relu ensuite
+        // (`ecart_son_image_ms`).
         let avant = vec!["-ss".to_string(), secondes_us(debut_us)];
         let fin_us = recette.fin_ms * 1000;
         let mut apres: Vec<String> = vec!["-t".into(), secondes_us(fin_us.saturating_sub(debut_us))];
-        match chaine_audio(recette, source) {
+        let plan = plan_son(recette, debut_us);
+        let audio = chaine_audio(recette, source, &plan);
+        match &audio {
             Some(a) => apres.extend(
                 [
-                    "-filter_complex", &a, "-map", "0:v:0", "-map", "[son]", "-c:a", "aac",
+                    "-filter_complex", a, "-map", "0:v:0", "-map", "[son]", "-c:a", "aac",
                     "-b:a", "160k", "-ar", "48000", "-ac", "2",
                 ]
                 .map(String::from),
@@ -547,12 +640,13 @@ pub fn composer(
         }
         apres.extend(
             [
-                "-c:v", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart",
-                "-progress", "pipe:1", "-nostats",
+                "-c:v", "copy", "-copypriorss", "0", "-avoid_negative_ts", "make_zero", "-movflags",
+                "+faststart", "-progress", "pipe:1", "-nostats",
             ]
             .map(String::from),
         );
-        return Ok((avant, apres));
+        let son = audio.and(plan.options);
+        return Ok(Ligne { avant, son, apres });
     }
     // Réencodé : image et son rognés ensemble au début demandé, à l'image
     // près.
@@ -560,11 +654,13 @@ pub fn composer(
     let duree_s = (recette.fin_ms - recette.debut_ms) as f64 / 1000.0;
     let avant = vec!["-ss".to_string(), format!("{debut_s:.3}")];
     let video = chaine_video(recette, source, titre)?;
-    let audio = chaine_audio(recette, source);
+    let plan = plan_son(recette, recette.debut_ms * 1000);
+    let audio = chaine_audio(recette, source, &plan);
     let graphe = match &audio {
         Some(a) => format!("{video};{a}"),
         None => video,
     };
+    let son = audio.as_ref().and(plan.options);
     let mut apres: Vec<String> = vec![
         "-t".into(),
         format!("{duree_s:.3}"),
@@ -584,7 +680,10 @@ pub fn composer(
     }
     // x264 `superfast` : un cran plus vite que `veryfast` pour un export
     // qu'on regarde sur un téléphone, et des fils bornés à ce que le
-    // conteneur a vraiment (voir `medias::fils_ffmpeg`).
+    // conteneur a vraiment (voir `medias::fils_ffmpeg`). Sans images B :
+    // leur retard ne se rattrape que par une liste d'édition, que Media
+    // Foundation ignore — l'image y arrivait deux images après le son
+    // (45 ms à 30 i/s, mesuré dans la visionneuse le 2026-11-16).
     let fils = crate::medias::fils_ffmpeg().to_string();
     apres.extend(
         [
@@ -592,6 +691,8 @@ pub fn composer(
             "libx264",
             "-preset",
             "superfast",
+            "-bf",
+            "0",
             "-crf",
             "22",
             "-profile:v",
@@ -610,7 +711,54 @@ pub fn composer(
         ]
         .map(String::from),
     );
-    Ok((avant, apres))
+    Ok(Ligne { avant, son, apres })
+}
+
+/// Au-delà, un export a son son à côté de l'image : il est refait (en
+/// x264 s'il était copié) ou refusé. Une coupe juste en est très loin —
+/// 20 à 35 ms, le préambule de l'AAC et le retard des images B de x264 —,
+/// le défaut qu'elle attrape en est à une trame clé (une seconde).
+const ECART_MAX_MS: i64 = 100;
+
+/// L'écart entre le début du son et celui de l'image d'un fichier, en
+/// millisecondes — positif : le son commence après l'image —, lu deux fois :
+/// selon ses listes d'édition (ce que montrent ffmpeg et les navigateurs),
+/// et sans elles (ce que joue Media Foundation : la visionneuse de ki-chat,
+/// les lecteurs de Windows). Le pire des deux ; `None` sans son ou sans
+/// image.
+pub(crate) fn ecart_son_image_ms(outils: &Outils, chemin: &Path) -> Result<Option<i64>, String> {
+    let mut pire: Option<i64> = None;
+    for sans_listes in [false, true] {
+        let mut cmd = Command::new(&outils.ffprobe);
+        cmd.args(["-v", "error", "-protocol_whitelist", "file"]);
+        if sans_listes {
+            cmd.args(["-ignore_editlist", "1"]);
+        }
+        cmd.args(["-show_entries", "stream=codec_type,start_time", "-of", "json"]).arg(chemin);
+        let sortie = crate::musique::executer_borne(&mut cmd, Duration::from_secs(60))?;
+        if let Some(e) = ecart_des_debuts(&String::from_utf8_lossy(&sortie)) {
+            if pire.is_none_or(|p| e.abs() > p.abs()) {
+                pire = Some(e);
+            }
+        }
+    }
+    Ok(pire)
+}
+
+/// L'écart d'une sortie JSON de ffprobe (`stream=codec_type,start_time`) :
+/// le début de la première piste son moins celui de la première piste
+/// vidéo, en millisecondes.
+fn ecart_des_debuts(json: &str) -> Option<i64> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let debut = |genre: &str| {
+        v["streams"]
+            .as_array()?
+            .iter()
+            .find(|s| s["codec_type"] == genre)
+            .and_then(|s| s["start_time"].as_str()?.parse::<f64>().ok())
+    };
+    let (image, son) = (debut("video")?, debut("audio")?);
+    Some(((son - image) * 1000.0).round() as i64)
 }
 
 /// Fait l'export dans le dossier du clip : `source.mp4` → le fichier de la
@@ -656,24 +804,55 @@ pub fn executer(outils: &Outils, dossier: &Path, recette: &Recette) -> Result<Et
             }
             _ => None,
         };
-        let (avant, apres) = composer(recette, &source, titre)?;
         let chemin_sortie = dossier.join(sortie);
-        let _ = std::fs::remove_file(&chemin_sortie);
-        let mut cmd = crate::medias::commande_ffmpeg(outils);
-        cmd.args(["-y", "-nostdin", "-hide_banner", "-loglevel", "error"])
-            .args(&avant)
-            // Le fichier du clip, et rien d'autre : ni réseau, ni autre chemin.
-            .args(["-protocol_whitelist", "file"])
-            .arg("-i")
-            .arg(&source_chemin)
-            .args(&apres)
-            .arg(&chemin_sortie);
         let duree_us = (recette.fin_ms - recette.debut_ms) * 1000;
         let delai = crate::medias::delai_pour(duree_us as f32 / 1_000_000.0);
-        lancer_avec_progression(&mut cmd, duree_us, delai, |pc| {
-            etat.pour_cent = pc;
+        // Fabrique, puis relit où commencent le son et l'image.
+        let fabriquer = |source: &Source, etat: &mut Etat| -> Result<Option<i64>, String> {
+            let ligne = composer(recette, source, titre)?;
+            let _ = std::fs::remove_file(&chemin_sortie);
+            let mut cmd = crate::medias::commande_ffmpeg(outils);
+            cmd.args(["-y", "-nostdin", "-hide_banner", "-loglevel", "error"])
+                .args(&ligne.avant)
+                // Le fichier du clip, et rien d'autre : ni réseau, ni autre chemin.
+                .args(["-protocol_whitelist", "file"])
+                .arg("-i")
+                .arg(&source_chemin);
+            if let Some(son) = &ligne.son {
+                cmd.args(son).arg("-i").arg(&source_chemin);
+            }
+            cmd.args(&ligne.apres).arg(&chemin_sortie);
+            lancer_avec_progression(&mut cmd, duree_us, delai, |pc| {
+                etat.pour_cent = pc;
+                let _ = ecrire_etat(dossier, etat);
+            })?;
+            // Une relecture qui échoue ne coûte pas l'export : elle se dit
+            // au journal, et l'export part tel que ffmpeg l'a fait.
+            Ok(ecart_son_image_ms(outils, &chemin_sortie).unwrap_or_else(|e| {
+                tracing::warn!("export de {} : synchro non relue ({e})", dossier.display());
+                None
+            }))
+        };
+        let mut ecart = fabriquer(&source, &mut etat)?;
+        if etat.mode.as_deref() == Some("copie") && ecart.is_some_and(|e| e.abs() > ECART_MAX_MS) {
+            // La copie n'a pas coupé où il fallait : x264 coupe à l'image
+            // près, image et son ensemble. Plus long, mais juste.
+            tracing::warn!(
+                "export de {} : son et image décalés de {} ms en copie, réencodage",
+                dossier.display(),
+                ecart.unwrap_or(0)
+            );
+            source.trames_cles_us.clear();
+            etat.mode = Some("x264".into());
+            etat.avance_ms = None;
+            etat.pour_cent = 0;
             let _ = ecrire_etat(dossier, &etat);
-        })?;
+            ecart = fabriquer(&source, &mut etat)?;
+        }
+        if let Some(e) = ecart.filter(|e| e.abs() > ECART_MAX_MS) {
+            tracing::error!("export de {} : son et image décalés de {e} ms", dossier.display());
+            return Err(format!("le son et l'image sont décalés de {e} ms"));
+        }
         let apres = crate::medias::sonder(outils, &chemin_sortie)?;
         let (_, l, h) = apres.video.ok_or("l'export n'a pas produit d'image")?;
         etat.largeur = l;
@@ -823,6 +1002,7 @@ mod tests {
             titre: None,
             audio: Audio::default(),
             cadence: 0,
+            decalage_son_ms: 0,
         }
     }
 
@@ -915,7 +1095,7 @@ mod tests {
         // Une source HEVC : la coupe 16:9 elle-même doit repasser par x264.
         let mut s = source();
         s.codec = "hevc".into();
-        let (avant, apres) = composer(&recette(Format::Original), &s, None).unwrap();
+        let Ligne { avant, apres, .. } = composer(&recette(Format::Original), &s, None).unwrap();
         assert_eq!(avant, ["-ss", "1.000"]);
         assert_eq!(&apres[..2], ["-t", "10.000"]);
         let graphe = &apres[3];
@@ -935,7 +1115,7 @@ mod tests {
                 fin_x: Some(700),
             },
         });
-        let (_, apres) = composer(&glisse, &s, None).unwrap();
+        let Ligne { apres, .. } = composer(&glisse, &s, None).unwrap();
         let graphe = &apres[3];
         assert!(
             graphe.contains("crop=606:1080:'100+(700-100)*min(n/600.0\\,1)':0,scale=1080:1920"),
@@ -945,7 +1125,7 @@ mod tests {
         let flou = recette(Format::Telephone {
             cadre: Cadre::FondFlou,
         });
-        let (_, apres) = composer(&flou, &s, None).unwrap();
+        let Ligne { apres, .. } = composer(&flou, &s, None).unwrap();
         assert!(apres[3].contains("boxblur") && apres[3].contains("overlay=(W-w)/2:(H-h)/2"));
 
         let mut zoom = recette(Format::Telephone {
@@ -961,7 +1141,7 @@ mod tests {
             micro: 0.0,
             copains: 0.0,
         };
-        let (_, apres) = composer(&zoom, &s, None).unwrap();
+        let Ligne { apres, .. } = composer(&zoom, &s, None).unwrap();
         let graphe = &apres[3];
         assert!(
             graphe.contains("crop=404:720:300:100,scale=1080:1920,fps=30"),
@@ -977,13 +1157,13 @@ mod tests {
             micro: 0.0,
             copains: 0.0,
         };
-        let (_, apres) = composer(&muet, &s, None).unwrap();
+        let Ligne { apres, .. } = composer(&muet, &s, None).unwrap();
         assert!(apres.contains(&"-an".to_string()) && !apres[3].contains("[son]"));
 
         // Pistes inconnues : le mélange tel quel.
         let mut inconnue = s.clone();
         inconnue.pistes = None;
-        let (_, apres) = composer(&recette(Format::Original), &inconnue, None).unwrap();
+        let Ligne { apres, .. } = composer(&recette(Format::Original), &inconnue, None).unwrap();
         assert!(apres[3].ends_with("[0:a:0]volume=1[son]"));
 
         // Une source seule : pas de mélange dans le fichier, elle est la
@@ -993,7 +1173,7 @@ mod tests {
         seule.pistes_audio = 1;
         let mut r = recette(Format::Original);
         r.audio.jeu = 0.5;
-        let (_, apres) = composer(&r, &seule, None).unwrap();
+        let Ligne { apres, .. } = composer(&r, &seule, None).unwrap();
         assert!(apres[3].ends_with("[0:a:0]volume=0.500[son]"), "{}", apres[3]);
 
         // Le titre : police et texte par leurs fichiers, deux-points échappés.
@@ -1004,7 +1184,7 @@ mod tests {
             texte: "ACE".into(),
             position: Position::Bas,
         });
-        let (_, apres) = composer(
+        let Ligne { apres, .. } = composer(
             &titre,
             &s,
             Some((
@@ -1026,19 +1206,22 @@ mod tests {
         let s = source();
         let simple = recette(Format::Original);
         assert!(coupe_en_copie(&simple, &s));
-        let (avant, apres) = composer(&simple, &s, None).unwrap();
+        let Ligne { avant, apres, .. } = composer(&simple, &s, None).unwrap();
         assert_eq!(avant, ["-ss", "1.000000"]);
         assert_eq!(&apres[..2], ["-t", "10.000000"]);
         let copie = apres.windows(2).any(|w| w == ["-c:v", "copy"]);
         assert!(copie, "{apres:?}");
         assert!(!apres.contains(&"libx264".to_string()));
         assert!(apres.contains(&"make_zero".to_string()));
+        // Ce qui précède la trame clé visée est jeté, jamais gardé derrière
+        // une liste d'édition.
+        assert!(apres.windows(2).any(|w| w == ["-copypriorss", "0"]), "{apres:?}");
         // Le son passe quand même par le mélange demandé.
         assert!(apres.iter().any(|a| a.contains("amix=inputs=3")), "{apres:?}");
         // Muet : ni graphe ni piste.
         let mut muet = simple.clone();
         muet.audio = Audio { jeu: 0.0, micro: 0.0, copains: 0.0 };
-        let (_, apres) = composer(&muet, &s, None).unwrap();
+        let Ligne { apres, .. } = composer(&muet, &s, None).unwrap();
         assert!(apres.contains(&"-an".to_string()) && !apres.contains(&"-filter_complex".to_string()));
 
         let mut titre = simple.clone();
@@ -1070,7 +1253,7 @@ mod tests {
         r.debut_ms = 12_676;
         r.fin_ms = 30_000;
         assert_eq!(debut_copie_us(&r, &s), Some(12_000_000));
-        let (avant, apres) = composer(&r, &s, None).unwrap();
+        let Ligne { avant, apres, .. } = composer(&r, &s, None).unwrap();
         assert_eq!(avant, ["-ss", "12.000000"], "image et son partent de la trame clé");
         assert_eq!(&apres[..2], ["-t", "18.000000"], "jusqu'à la fin demandée");
         // Une trame clé à quelques millisecondes après le début demandé
@@ -1082,14 +1265,247 @@ mod tests {
         let mut vraie = s.clone();
         vraie.trames_cles_us = vec![0, 10_716_650, 11_797_884, 12_867_700];
         r.debut_ms = 12_676;
-        assert_eq!(composer(&r, &vraie, None).unwrap().0, ["-ss", "11.797884"]);
+        assert_eq!(composer(&r, &vraie, None).unwrap().avant, ["-ss", "11.797884"]);
         // Sans trames clés connues : pas de copie, x264 coupe à l'image près.
         let mut sans = s.clone();
         sans.trames_cles_us.clear();
         assert!(copie_possible(&r, &sans) && !coupe_en_copie(&r, &sans));
-        let (avant, apres) = composer(&r, &sans, None).unwrap();
+        let Ligne { avant, apres, .. } = composer(&r, &sans, None).unwrap();
         assert_eq!(avant, ["-ss", "12.676"]);
         assert!(apres.contains(&"libx264".to_string()));
+    }
+
+    /// Le son décalé se lit dans une seconde entrée, le même fichier,
+    /// cherchée à `début − décalage` ; ce qui tomberait avant le fichier
+    /// devient du silence, un son avancé se prolonge.
+    #[test]
+    fn le_son_decale_se_lit_dans_une_seconde_entree() {
+        let s = source();
+        // En copie : la coupe part de la trame clé de 3 s.
+        let mut r = recette(Format::Original);
+        r.debut_ms = 3_400;
+        r.fin_ms = 8_000;
+        r.decalage_son_ms = 300;
+        assert!(valider(&r, &s, false).is_ok());
+        let l = composer(&r, &s, None).unwrap();
+        assert_eq!(l.avant, ["-ss", "3.000000"], "l'image ne bouge pas");
+        assert_eq!(l.son.as_deref().unwrap(), ["-ss", "2.700000", "-protocol_whitelist", "file"]);
+        let graphe = &l.apres[3];
+        assert!(graphe.starts_with("[1:a:1]volume=1.000[a0];[1:a:2]"), "{graphe}");
+        assert!(graphe.ends_with("amix=inputs=3:normalize=0[son]"), "{graphe}");
+        // Plus tôt : cherché plus loin, prolongé de silence.
+        r.decalage_son_ms = -250;
+        let l = composer(&r, &s, None).unwrap();
+        assert_eq!(l.son.as_deref().unwrap()[..2], ["-ss", "3.250000"]);
+        assert!(l.apres[3].ends_with("normalize=0,apad[son]"), "{}", l.apres[3]);
+        // Plus tard que le début du fichier : du silence devant.
+        r.debut_ms = 500;
+        r.decalage_son_ms = 1_500;
+        let l = composer(&r, &s, None).unwrap();
+        assert_eq!(l.avant, ["-ss", "0.000000"]);
+        assert_eq!(l.son.as_deref().unwrap()[..2], ["-ss", "0.000000"]);
+        assert!(l.apres[3].ends_with("normalize=0,adelay=delays=1500:all=1[son]"), "{}", l.apres[3]);
+        // Réencodé : depuis le début demandé, une piste seule.
+        let mut t = recette(Format::Telephone { cadre: Cadre::FondFlou });
+        t.debut_ms = 2_000;
+        t.decalage_son_ms = 120;
+        t.audio = Audio { jeu: 1.0, micro: 0.0, copains: 0.0 };
+        let l = composer(&t, &s, None).unwrap();
+        assert_eq!(l.avant, ["-ss", "2.000"]);
+        assert_eq!(l.son.as_deref().unwrap()[..2], ["-ss", "1.880000"]);
+        assert!(l.apres[3].ends_with(";[1:a:1]volume=1.000[son]"), "{}", l.apres[3]);
+        // Muet : pas de seconde entrée, quel que soit le décalage.
+        t.audio = Audio { jeu: 0.0, micro: 0.0, copains: 0.0 };
+        assert_eq!(composer(&t, &s, None).unwrap().son, None);
+        // Sans décalage : une seule entrée, comme avant.
+        r.decalage_son_ms = 0;
+        assert_eq!(composer(&r, &s, None).unwrap().son, None);
+        // Bornes : deux secondes de part et d'autre.
+        r.decalage_son_ms = 2_000;
+        assert!(valider(&r, &s, false).is_ok());
+        r.decalage_son_ms = -2_001;
+        assert!(valider(&r, &s, false).is_err());
+        // Le JSON : absent chez les clients d'avant, absent quand il est nul.
+        let lu: Recette = serde_json::from_str(r#"{"debut_ms":0,"fin_ms":5000,"format":{"type":"original"}}"#).unwrap();
+        assert_eq!(lu.decalage_son_ms, 0);
+        assert!(!serde_json::to_string(&lu).unwrap().contains("decalage"));
+        let lu: Recette =
+            serde_json::from_str(r#"{"debut_ms":0,"fin_ms":5000,"format":{"type":"original"},"decalage_son_ms":-40}"#)
+                .unwrap();
+        assert_eq!(lu.decalage_son_ms, -40);
+    }
+
+    /// L'écart entre son et image se lit dans ffprobe : celui de l'export
+    /// du 2026-11-16 (image à 0, son à 0,988521 s derrière une liste
+    /// d'édition), et ceux d'une coupe juste.
+    #[test]
+    fn l_ecart_du_son_se_lit_dans_ffprobe() {
+        let json = |v: &str, a: &str| {
+            format!(
+                r#"{{"programs":[],"stream_groups":[],"streams":[{{"codec_type":"video","start_time":"{v}"}},{{"codec_type":"audio","start_time":"{a}"}}]}}"#
+            )
+        };
+        assert_eq!(ecart_des_debuts(&json("0.000000", "0.988521")), Some(989));
+        assert_eq!(ecart_des_debuts(&json("0.022000", "0.000000")), Some(-22));
+        assert_eq!(ecart_des_debuts(&json("0.033333", "0.000000")), Some(-33));
+        // Sans son, sans image, ou illisible : rien à juger.
+        assert_eq!(ecart_des_debuts(r#"{"streams":[{"codec_type":"video","start_time":"0.0"}]}"#), None);
+        assert_eq!(ecart_des_debuts("pas du json"), None);
+    }
+
+    /// Une source comme celles de l'enregistreur — H.264 sans images B, une
+    /// trame clé par seconde, base de temps 1/60000, le mélange puis trois
+    /// pistes —, noire et muette sauf un éclair et un bip **au même
+    /// instant**, à 4,5 s. `None` si ffmpeg ou libx264 manquent.
+    fn source_a_repere(nom: &str) -> Option<(Outils, PathBuf)> {
+        let outils = crate::medias::detecter()?;
+        let dossier = std::env::temp_dir().join(format!("ki-synchro-{nom}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dossier);
+        std::fs::create_dir_all(&dossier).ok()?;
+        let bip = "aevalsrc=exprs='if(between(t\\,4.5\\,4.6)\\,0.5*sin(2*PI*1000*t)\\,0)':s=48000:d=8";
+        let statut = Command::new(&outils.ffmpeg)
+            .args(["-y", "-loglevel", "error"])
+            .args(["-f", "lavfi", "-i", "color=c=black:s=320x180:r=60:d=8,drawbox=c=white:t=fill:enable='between(t,4.5,4.6)'"])
+            .args(["-f", "lavfi", "-i", bip, "-f", "lavfi", "-i", bip])
+            .args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=8"])
+            .args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=8"])
+            .args(["-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:a", "-map", "4:a"])
+            .args(["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-bf", "0"])
+            .args(["-g", "60", "-keyint_min", "60", "-sc_threshold", "0", "-video_track_timescale", "60000"])
+            .args(["-c:a", "aac", "-ac", "2", "-t", "8"])
+            .arg(dossier.join("source.mp4"))
+            .status();
+        if !statut.map(|s| s.success()).unwrap_or(false) {
+            eprintln!("ffmpeg ou libx264 absent : test sauté");
+            return None;
+        }
+        crate::medias::ecrire_meta(
+            &dossier,
+            &crate::medias::Meta {
+                etat: "pret".into(),
+                clip: true,
+                pistes: Some(vec!["jeu".into(), "micro".into(), "copains".into()]),
+                ..Default::default()
+            },
+        )
+        .ok()?;
+        Some((outils, dossier))
+    }
+
+    /// Où tombent l'éclair et le bip dans un fichier, en secondes : selon
+    /// ses listes d'édition, ou sans elles — comme Media Foundation.
+    fn eclair_et_bip(outils: &Outils, chemin: &Path, sans_listes: bool) -> (f64, f64) {
+        let mut cmd = Command::new(&outils.ffmpeg);
+        cmd.args(["-hide_banner", "-nostdin", "-loglevel", "info"]);
+        if sans_listes {
+            cmd.args(["-ignore_editlist", "1"]);
+        }
+        cmd.arg("-i").arg(chemin).args([
+            "-vf",
+            "blackdetect=d=0.05:pix_th=0.10",
+            "-af",
+            "silencedetect=n=-30dB:d=0.05",
+            "-f",
+            "null",
+            "-",
+        ]);
+        let sortie = cmd.output().expect("ffmpeg");
+        let journal = String::from_utf8_lossy(&sortie.stderr);
+        let lire = |cle: &str| -> f64 {
+            journal
+                .split(cle)
+                .nth(1)
+                .and_then(|s| s.trim_start().split(|c: char| !(c.is_ascii_digit() || c == '.')).next())
+                .and_then(|v| v.parse().ok())
+                .unwrap_or_else(|| panic!("« {cle} » absent :\n{journal}"))
+        };
+        (lire("black_end:"), lire("silence_end:"))
+    }
+
+    /// Le bip suit l'éclair de `attendu_ms` (à 40 ms près), avec et sans les
+    /// listes d'édition.
+    fn assert_synchro(outils: &Outils, chemin: &Path, attendu_ms: i64, quoi: &str) {
+        for sans_listes in [false, true] {
+            let (eclair, bip) = eclair_et_bip(outils, chemin, sans_listes);
+            let ecart = ((bip - eclair) * 1000.0).round() as i64;
+            assert!(
+                (ecart - attendu_ms).abs() <= 40,
+                "{quoi}{} : éclair à {eclair:.3} s, bip à {bip:.3} s ({ecart} ms au lieu de {attendu_ms})",
+                if sans_listes { ", sans listes d'édition" } else { "" }
+            );
+        }
+    }
+
+    /// La coupe en copie reste synchrone même quand ffmpeg retombe sur la
+    /// trame clé d'avant, comme celui du serveur le 2026-11-16 : on le
+    /// provoque en visant une milliseconde avant la trame clé — le ffmpeg
+    /// de développement, lui, tombe juste sur une cible exacte. Sans
+    /// `-copypriorss 0`, l'image partait une seconde plus tôt que le son.
+    #[test]
+    fn la_coupe_en_copie_garde_le_son_sur_l_image() {
+        let Some((outils, dossier)) = source_a_repere("copie") else {
+            return;
+        };
+        let source_chemin = dossier.join("source.mp4");
+        let sonde = crate::medias::sonder(&outils, &source_chemin).unwrap();
+        let pistes = crate::medias::lire_meta(&dossier).and_then(|m| m.pistes);
+        let mut source = Source::depuis(&sonde, pistes).unwrap();
+        source.trames_cles_us = crate::medias::trames_cles(&outils, &source_chemin).unwrap();
+        assert_eq!(&source.trames_cles_us[..5], [0, 1_000_000, 2_000_000, 3_000_000, 4_000_000]);
+        // La cible juste avant la trame clé de 3 s : ffmpeg cherche la
+        // trame clé d'avant, à 2 s.
+        source.trames_cles_us.iter_mut().for_each(|t| *t = t.saturating_sub(1_000));
+        let mut r = recette(Format::Original);
+        r.debut_ms = 3_400;
+        r.fin_ms = 7_000;
+        let l = composer(&r, &source, None).unwrap();
+        assert_eq!(l.avant, ["-ss", "2.999000"]);
+        let sortie = dossier.join("export.mp4");
+        let statut = Command::new(&outils.ffmpeg)
+            .args(["-y", "-nostdin", "-loglevel", "error"])
+            .args(&l.avant)
+            .arg("-i")
+            .arg(&source_chemin)
+            .args(l.apres.iter().filter(|a| !["-progress", "pipe:1", "-nostats"].contains(&a.as_str())))
+            .arg(&sortie)
+            .status()
+            .unwrap();
+        assert!(statut.success());
+        assert_synchro(&outils, &sortie, 0, "coupe en copie");
+        assert!(ecart_son_image_ms(&outils, &sortie).unwrap().unwrap().abs() <= ECART_MAX_MS);
+        // L'éclair est à 4,5 s : 1,5 s après la trame clé de 3 s, d'où la
+        // vidéo copiée part — pas 2,5 s après celle de 2 s.
+        let (eclair, _) = eclair_et_bip(&outils, &sortie, true);
+        assert!((eclair - 1.5).abs() < 0.05, "éclair à {eclair:.3} s");
+        let _ = std::fs::remove_dir_all(&dossier);
+    }
+
+    /// Le décalage demandé se retrouve dans l'export, en copie comme en
+    /// x264, retard comme avance, jusqu'au silence mis devant quand le son
+    /// retardé n'a pas de passé.
+    #[test]
+    fn le_decalage_du_son_se_retrouve_dans_l_export() {
+        let Some((outils, dossier)) = source_a_repere("decalage") else {
+            return;
+        };
+        let cas = [
+            // (début, fin, décalage, cadence) — la cadence impose x264.
+            (3_400, 7_000, 300, 0),
+            (3_400, 7_000, -200, 30),
+            (3_900, 7_000, 1_500, 0),
+            // Le son cherché à −0,5 s : une demi-seconde de silence devant.
+            (500, 7_000, 1_000, 30),
+        ];
+        for (debut_ms, fin_ms, decalage, cadence) in cas {
+            let mut r = recette(Format::Original);
+            (r.debut_ms, r.fin_ms, r.decalage_son_ms, r.cadence) = (debut_ms, fin_ms, decalage, cadence);
+            let etat = executer(&outils, &dossier, &r).expect("export");
+            let mode = if cadence == 0 { "copie" } else { "x264" };
+            assert_eq!(etat.mode.as_deref(), Some(mode));
+            let quoi = format!("{mode}, décalage {decalage} ms");
+            assert_synchro(&outils, &dossier.join("export.mp4"), i64::from(decalage), &quoi);
+        }
+        let _ = std::fs::remove_dir_all(&dossier);
     }
 
     /// Ce que le client lit dans `export.json` : les états et les champs
@@ -1149,7 +1565,7 @@ mod tests {
         assert!(valider(&serre(0, 600), &s, false).is_err());
         assert!(valider(&serre(800, 1200), &s, false).is_err());
         assert!(valider(&serre(0, 2000), &s, false).is_err());
-        let (_, apres) = composer(&serre(300, 1201), &s, None).unwrap();
+        let Ligne { apres, .. } = composer(&serre(300, 1201), &s, None).unwrap();
         assert!(
             apres[3].contains("crop=1200:1080:300:0,scale=1080:1920"),
             "{}",
@@ -1257,6 +1673,7 @@ mod tests {
                 copains: 0.0,
             },
             cadence: 30,
+            decalage_son_ms: 0,
         };
         let etat = executer(&outils, &dossier, &recette).expect("export");
         assert_eq!(etat.etat, "pret");

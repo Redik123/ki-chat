@@ -392,6 +392,10 @@ struct Projet {
     /// Les gains que la lecture de l'aperçu applique, dans l'ordre des
     /// pistes de la fiche : les curseurs s'entendent (voir `gains_apercu`).
     gains_envoyes: Vec<f32>,
+    /// Le son décalé par rapport à l'image, en millisecondes — positif : il
+    /// arrive plus tard —, et celui que l'aperçu applique déjà.
+    decalage_son_ms: i32,
+    decalage_envoye: i32,
     cadence: u32,
     export: Export,
     qr: Option<Qr>,
@@ -493,6 +497,8 @@ impl Atelier {
             micro,
             copains,
             gains_envoyes: gains,
+            decalage_son_ms: 0,
+            decalage_envoye: 0,
             cadence: 0,
             export: Export::Rien,
             qr: None,
@@ -650,6 +656,12 @@ impl Atelier {
                 l.regler_gains(gains.clone());
             }
             p.gains_envoyes = gains;
+        }
+        if p.decalage_son_ms != p.decalage_envoye {
+            if let Some(l) = &p.lecture {
+                l.regler_decalage_son(i64::from(p.decalage_son_ms));
+            }
+            p.decalage_envoye = p.decalage_son_ms;
         }
         if let Some(l) = &p.lecture {
             if let Some(e) = l.erreur() {
@@ -848,6 +860,10 @@ impl Atelier {
         let titre = p.titre.trim();
         if !titre.is_empty() {
             r["titre"] = serde_json::json!({ "texte": titre, "position": if p.titre_bas { "bas" } else { "haut" } });
+        }
+        // Absent quand il est nul : la recette d'avant, mot pour mot.
+        if p.decalage_son_ms != 0 {
+            r["decalage_son_ms"] = serde_json::json!(p.decalage_son_ms);
         }
         r
     }
@@ -1919,6 +1935,7 @@ fn panneau_reglages(
             );
         }
     }
+    reglage_decalage_son(ui, &mut p.decalage_son_ms);
 
     ui.add_space(espace::M);
     ui::section_label(ui, "Cadence");
@@ -2093,6 +2110,52 @@ fn panneau_reglages(
         }
     }
     actions
+}
+
+/// Le décalage du son, pas de 10 ms : « +120 ms », « −80 ms », « 0 ms ».
+fn texte_decalage(ms: i32) -> String {
+    match ms.signum() {
+        0 => "0 ms".into(),
+        1 => format!("+{ms} ms"),
+        _ => format!("\u{2212}{} ms", ms.unsigned_abs()),
+    }
+}
+
+/// Ce qu'on tape dans la valeur du curseur : « +120 », « -80 ms », « −80 ».
+fn lire_decalage(texte: &str) -> Option<f64> {
+    let t = texte.trim().trim_end_matches("ms").trim().replace('\u{2212}', "-");
+    t.trim_start_matches('+').trim().parse().ok()
+}
+
+/// « Décalage du son » : de quoi rattraper à la main un clip dont le son est
+/// parti de travers — un curseur de −2 à +2 s, deux crans de 10 ms pour
+/// finir à l'oreille, et le retour à zéro. L'aperçu le fait entendre ;
+/// l'export l'applique (`decalage_son_ms` de la recette).
+fn reglage_decalage_son(ui: &mut egui::Ui, ms: &mut i32) {
+    const BORNE: i32 = 2_000;
+    ui.add_space(espace::XS);
+    ui::field_label(ui, "Décalage du son");
+    ui.add(
+        egui::Slider::new(ms, -BORNE..=BORNE)
+            .step_by(10.0)
+            .custom_formatter(|v, _| texte_decalage(v as i32))
+            .custom_parser(lire_decalage),
+    );
+    ui.horizontal(|ui| {
+        if ui.small_button("\u{2212}10 ms").on_hover_text("le son un peu plus tôt").clicked() {
+            *ms = (*ms - 10).max(-BORNE);
+        }
+        if ui.small_button("+10 ms").on_hover_text("le son un peu plus tard").clicked() {
+            *ms = (*ms + 10).min(BORNE);
+        }
+        if *ms != 0 && ui.small_button("remettre à 0").clicked() {
+            *ms = 0;
+        }
+    });
+    ui::hint(
+        ui,
+        "l'aperçu le fait entendre : le son arrive trop tôt sur l'image ? pousse vers + pour le retarder ; trop tard ? vers \u{2212}",
+    );
 }
 
 /// Les vignettes de la bande, décodées une fois à l'ouverture, sur un fil.
@@ -2298,6 +2361,8 @@ mod tests {
             micro: 0.5,
             copains: 0.0,
             gains_envoyes: vec![1.0, 0.5, 0.0],
+            decalage_son_ms: 0,
+            decalage_envoye: 0,
             cadence: 30,
             export: Export::Rien,
             qr: None,
@@ -2352,6 +2417,25 @@ mod tests {
 
         p.format = Format::Original;
         assert_eq!(Atelier::recette(&p)["format"]["type"], "original");
+
+        // Le décalage du son : absent quand il est nul, en millisecondes
+        // signées sinon — le `decalage_son_ms` du serveur.
+        assert!(Atelier::recette(&p).get("decalage_son_ms").is_none());
+        p.decalage_son_ms = -120;
+        assert_eq!(Atelier::recette(&p)["decalage_son_ms"], -120);
+    }
+
+    /// La valeur du curseur de décalage : signée, lisible, et relue telle
+    /// qu'on la tape — avec le vrai signe moins comme avec le tiret.
+    #[test]
+    fn le_decalage_du_son_s_ecrit_et_se_relit() {
+        assert_eq!(texte_decalage(0), "0 ms");
+        assert_eq!(texte_decalage(120), "+120 ms");
+        assert_eq!(texte_decalage(-80), "\u{2212}80 ms");
+        for (texte, ms) in [("+120 ms", 120.0), ("-80", -80.0), ("\u{2212}80 ms", -80.0), (" 30ms ", 30.0), ("0", 0.0)] {
+            assert_eq!(lire_decalage(texte), Some(ms), "{texte}");
+        }
+        assert_eq!(lire_decalage("beaucoup"), None);
     }
 
     /// Un 404 de `/exporter` n'est pas toujours « mets le serveur à jour » :

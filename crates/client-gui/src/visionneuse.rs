@@ -83,6 +83,9 @@ enum Commande {
     Boucle(bool),
     /// Les gains des pistes mêlées (l'aperçu de l'atelier).
     Gains(Vec<f32>),
+    /// Le son décalé par rapport à l'image, en millisecondes : positif, il
+    /// arrive plus tard (l'aperçu de l'atelier).
+    Decalage(i64),
 }
 
 /// Ce que le fil de lecture et l'interface se partagent.
@@ -160,6 +163,13 @@ impl Lecture {
     /// s'entendent dès le son décodé ensuite (300 ms d'avance au plus).
     pub(crate) fn regler_gains(&self, gains: Vec<f32>) {
         self.commander(Commande::Gains(gains));
+    }
+
+    /// Le son décalé de `ms` par rapport à l'image — positif : il arrive
+    /// plus tard. La lecture repart de là où elle en est, le son choisi à
+    /// nouveau.
+    pub(crate) fn regler_decalage_son(&self, ms: i64) {
+        self.commander(Commande::Decalage(ms));
     }
 
     pub(crate) fn prendre_image(&self) -> Option<egui::ColorImage> {
@@ -295,6 +305,11 @@ fn fil_lecture(
     let mut boucle = false;
     let mut fin_video = !video;
     let mut fin_audio = !audio;
+    // Le son décalé (l'aperçu de l'atelier), et le silence qui reste à
+    // verser : devant un son retardé qui n'a pas encore commencé, derrière
+    // un son avancé qui a fini avant l'image.
+    let mut decalage: i64 = 0;
+    let mut silence: usize = 0;
 
     loop {
         // Les ordres de l'interface.
@@ -321,16 +336,27 @@ fn fil_lecture(
                 Ok(Commande::Chercher(ms)) => recherche = Some(ms.min(duree)),
                 Ok(Commande::Boucle(b)) => boucle = b,
                 Ok(Commande::Gains(g)) => lecteur.regler_gains(&g),
+                Ok(Commande::Decalage(d)) if d != decalage => {
+                    decalage = d;
+                    // Le son en file a été choisi pour l'ancien décalage :
+                    // on repart d'ici — sauf recherche déjà demandée.
+                    let ici = if lecture { horloge(audio, &file, base_ms, depart_mur) } else { base_ms };
+                    recherche.get_or_insert(ici);
+                }
+                Ok(Commande::Decalage(_)) => {}
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => return,
             }
         }
         if let Some(ms) = recherche {
-            if let Err(e) = lecteur.chercher(ms) {
+            // Un son retardé se prend plus tôt dans le fichier : on y
+            // cherche, et l'image avance jusqu'à la cible juste en dessous.
+            if let Err(e) = lecteur.chercher(cible_recherche(ms, decalage)) {
                 signaler(e);
             }
             file.vider();
             base_ms = ms;
+            silence = silence_devant(ms, decalage);
             depart_mur = lecture.then(Instant::now);
             attente = None;
             fin_video = !video;
@@ -372,22 +398,33 @@ fn fil_lecture(
         partage.position_ms.store(maintenant, Ordering::Relaxed);
 
         // Le son : une avance constante devant la carte. Ce qui est avant la
-        // cible d'une recherche est jeté, un bloc à cheval est rogné.
-        while audio && !fin_audio && file.en_attente() < AVANCE_SON {
+        // cible d'une recherche est jeté, un bloc à cheval est rogné. Décalé,
+        // le début de la file joue l'instant `base_ms − décalage` du
+        // fichier en même temps que l'image `base_ms`.
+        let base_son = base_ms as i64 - decalage;
+        while audio && file.en_attente() < AVANCE_SON {
+            if silence > 0 {
+                let n = silence.min(SILENCE.len());
+                file.pousser(&SILENCE[..n]);
+                silence -= n;
+                continue;
+            }
+            if fin_audio {
+                break;
+            }
             match lecteur.suivant(Flux::Audio) {
                 Ok(Paquet::Audio { pts_ms, mono }) => {
-                    let fin = pts_ms + (mono.len() as u64) * 1000 / 48_000;
-                    if fin <= base_ms {
-                        continue;
+                    if let Some(saut) = rognage(pts_ms, mono.len(), base_son) {
+                        file.pousser(&mono[saut.min(mono.len())..]);
                     }
-                    let saut = if pts_ms < base_ms {
-                        ((base_ms - pts_ms) * 48) as usize
-                    } else {
-                        0
-                    };
-                    file.pousser(&mono[saut.min(mono.len())..]);
                 }
-                Ok(Paquet::Fin) => fin_audio = true,
+                Ok(Paquet::Fin) => {
+                    fin_audio = true;
+                    // Un son avancé finit avant l'image : l'horloge, c'est
+                    // le son qui part — sans ce silence, la fin de l'image
+                    // ne viendrait jamais.
+                    silence = (-decalage).max(0) as usize * 48;
+                }
                 Ok(Paquet::Image(_)) => {}
                 Err(e) => {
                     signaler(e);
@@ -422,13 +459,14 @@ fn fil_lecture(
         }
 
         // La fin : tout est lu et tout est joué.
-        if fin_video && fin_audio && attente.is_none() && (!audio || file.en_attente() == 0) {
+        if fin_video && fin_audio && silence == 0 && attente.is_none() && (!audio || file.en_attente() == 0) {
             if boucle {
                 if let Err(e) = lecteur.chercher(0) {
                     signaler(e);
                 }
                 file.vider();
                 base_ms = 0;
+                silence = silence_devant(0, decalage);
                 depart_mur = Some(Instant::now());
                 fin_video = !video;
                 fin_audio = !audio;
@@ -448,6 +486,35 @@ fn fil_lecture(
             std::thread::sleep(sommeil);
         }
     }
+}
+
+/// Du silence à verser, par morceaux de 100 ms : la file refuse plus d'une
+/// seconde d'avance, et un son retardé peut en demander deux.
+static SILENCE: [f32; 4_800] = [0.0; 4_800];
+
+/// Où chercher dans le fichier pour montrer l'image `ms` avec un son
+/// décalé de `decalage_ms` : plus tôt quand le son est retardé, pour
+/// l'avoir.
+fn cible_recherche(ms: u64, decalage_ms: i64) -> u64 {
+    ms.saturating_sub(decalage_ms.max(0) as u64)
+}
+
+/// Le silence à mettre devant le son, en échantillons, quand l'image `ms`
+/// tombe avant que le son retardé ait commencé.
+fn silence_devant(ms: u64, decalage_ms: i64) -> usize {
+    (decalage_ms - ms as i64).max(0) as usize * 48
+}
+
+/// Ce qu'on garde d'un bloc de son de `n` échantillons commençant à
+/// `pts_ms`, quand le début de la file joue l'instant `base_son_ms` du
+/// fichier : combien d'échantillons sauter, ou `None` s'il est tout entier
+/// avant.
+fn rognage(pts_ms: u64, n: usize, base_son_ms: i64) -> Option<usize> {
+    let (debut, fin) = (pts_ms as i64, pts_ms as i64 + n as i64 * 1000 / 48_000);
+    if fin <= base_son_ms {
+        return None;
+    }
+    Some(if debut < base_son_ms { ((base_son_ms - debut) * 48) as usize } else { 0 })
 }
 
 /// Où l'on en est : le son qui est parti, ou le temps qui a passé.
@@ -1163,5 +1230,27 @@ mod tests {
         if medias::dossier_cache().is_some() {
             assert_eq!(v.video_a_telecharger(), Some(url));
         }
+    }
+
+    /// Le son décalé de l'aperçu : retardé, il se prend plus tôt dans le
+    /// fichier, avec du silence devant quand il n'a pas de passé ; avancé,
+    /// il saute ce qui précède.
+    #[test]
+    fn le_son_decale_se_choisit_dans_le_fichier() {
+        // Retardé de 300 ms : l'image de 5 s joue le son de 4,7 s.
+        assert_eq!(cible_recherche(5_000, 300), 4_700);
+        assert_eq!(silence_devant(5_000, 300), 0);
+        // Au tout début : 300 ms de silence devant.
+        assert_eq!(cible_recherche(0, 300), 0);
+        assert_eq!(silence_devant(0, 300), 300 * 48);
+        assert_eq!(silence_devant(100, 300), 200 * 48);
+        // Avancé : on cherche à l'image, le son est pris plus loin.
+        assert_eq!(cible_recherche(5_000, -250), 5_000);
+        assert_eq!(silence_devant(0, -250), 0);
+        // Le rognage d'un bloc de 20 ms (960 échantillons) à 1 s.
+        assert_eq!(rognage(1_000, 960, 900), Some(0));
+        assert_eq!(rognage(1_000, 960, 1_010), Some(480));
+        assert_eq!(rognage(1_000, 960, 1_020), None);
+        assert_eq!(rognage(0, 960, -300), Some(0));
     }
 }
