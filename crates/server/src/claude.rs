@@ -61,6 +61,14 @@ const JETONS_DE_REPONSE: u32 = 12_000;
 const REPONSE_MAX: usize = 48 * 1024;
 /// Les allers-retours avec les outils avant d'abandonner une question.
 const TOURS_MAX: usize = 8;
+/// Ce qu'un membre peut dépenser par jour, en millionièmes de dollar : deux
+/// dollars. Le plafond en questions ne bornait pas l'argent — une question
+/// peut faire huit allers-retours en rejouant seize messages, et un client
+/// modifié qui gonfle son historique la faisait coûter des dollars. Quarante
+/// questions ordinaires en coûtent bien moins.
+const DEPENSE_PAR_JOUR: u64 = 2_000_000;
+/// Et par question : un demi-dollar. Au-delà, on arrête les allers-retours.
+const DEPENSE_PAR_QUESTION: u64 = 500_000;
 /// Les messages de la conversation rejoués à chaque question.
 const MESSAGES_REJOUES: usize = 16;
 /// Les messages gardés par membre.
@@ -165,6 +173,9 @@ struct Compte {
     jetons_sortie: u64,
     #[serde(default)]
     cout_micro: u64,
+    /// Ce que le jour `jour` a coûté, en millionièmes de dollar.
+    #[serde(default)]
+    cout_du_jour: u64,
     #[serde(default)]
     dernier: u64,
 }
@@ -175,11 +186,29 @@ impl Compte {
         if self.jour == jour { self.aujourd_hui } else { 0 }
     }
 
+    /// Ce qu'il a dépensé aujourd'hui (`jour` : le jour courant).
+    fn depense(&self, jour: u64) -> u64 {
+        if self.jour == jour { self.cout_du_jour } else { 0 }
+    }
+
     fn compter_une_question(&mut self, jour: u64, maintenant: u64) {
         self.aujourd_hui = self.posees(jour) + 1;
+        self.cout_du_jour = self.depense(jour);
         self.jour = jour;
         self.questions += 1;
         self.dernier = maintenant;
+    }
+
+    /// Ajoute le coût d'une réponse au jour `jour`.
+    fn compter_un_cout(&mut self, jour: u64, cout: u64) {
+        self.cout_micro += cout;
+        // Une réponse arrivée après minuit ouvre le jour suivant.
+        if self.jour != jour {
+            self.aujourd_hui = 0;
+            self.cout_du_jour = 0;
+            self.jour = jour;
+        }
+        self.cout_du_jour += cout;
     }
 
     fn ajouter(&mut self, message: MessageClaude) {
@@ -506,6 +535,9 @@ impl Claude {
         if !illimite && compte.posees(jour) >= par_jour {
             return Err(format!("tu as posé tes {par_jour} questions d'aujourd'hui — reviens demain"));
         }
+        if !illimite && compte.depense(jour) >= DEPENSE_PAR_JOUR {
+            return Err("tes questions d'aujourd'hui ont beaucoup fait travailler Claude — reviens demain".into());
+        }
         let question = MessageClaude { de_claude: false, texte: texte.to_string(), ts: maintenant };
         compte.compter_une_question(jour, maintenant);
         compte.ajouter(question.clone());
@@ -525,7 +557,7 @@ impl Claude {
         compte.jetons_entree += conso.lus();
         compte.jetons_sortie += conso.sortie;
         if let Some(m) = modele(modele_id) {
-            compte.cout_micro += conso.cout_micro(m);
+            compte.compter_un_cout(jour_de(now_millis()), conso.cout_micro(m));
         }
         let message = reponse.map(|texte| MessageClaude { de_claude: true, texte, ts: now_millis() });
         if let Some(message) = &message {
@@ -959,6 +991,11 @@ fn repondre(
                 messages.push(json!({"role": "assistant", "content": contenu}));
                 messages.push(json!({"role": "user", "content": resultats}));
                 deja.clear();
+                // Chaque aller-retour rejoue toute la conversation : on
+                // s'arrête quand la question a déjà coûté son plafond.
+                if modele(modele_id).is_some_and(|m| conso.cout_micro(m) >= DEPENSE_PAR_QUESTION) {
+                    return Err("cette question demandait trop de recherches — repose-la plus précisément".into());
+                }
             }
             // Une recherche qui dure : l'API rend la main en cours de tour.
             // Son tour repart tel quel, sans rien ajouter, et elle reprend
@@ -1658,6 +1695,45 @@ mod tests {
         assert!(claude.conversation(3).is_empty());
         let ServerMsg::ClaudeMembres { membres, .. } = claude.membres(&[(3, "drion".into())]) else { panic!() };
         assert_eq!(membres[0].cout_micro, 600_000);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Le plafond d'un membre est aussi en argent : passé deux dollars dans
+    /// la journée, plus de question jusqu'au lendemain — sauf le
+    /// propriétaire, qui paie.
+    #[test]
+    fn la_depense_d_un_jour_est_plafonnee() {
+        let dir = std::env::temp_dir().join(format!("ki-claude-depense-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let claude = Claude::avec(dir.to_str().unwrap(), Some("cle".into()), "x".into());
+        let sonnet = modele(MODELE_D_ORIGINE).unwrap();
+        // Une question ordinaire : quelques centimes, la suivante passe.
+        let (_, _, modele_id) = claude.accepter(7, "une question", false).unwrap();
+        let ordinaire = Conso { entree: 10_000, sortie: 2_000, ..Default::default() };
+        claude.conclure(7, Some("une réponse".into()), ordinaire, &modele_id);
+        assert!(claude.accepter(7, "une autre", false).is_ok());
+        // Celle-ci a coûté cher : plus que le plafond du jour à elle seule.
+        let chere = Conso { sortie: DEPENSE_PAR_JOUR / sonnet.sortie as u64 + 1, ..Default::default() };
+        assert!(chere.cout_micro(sonnet) >= DEPENSE_PAR_JOUR);
+        claude.conclure(7, Some("une longue réponse".into()), chere, &modele_id);
+        let refus = claude.accepter(7, "encore une", false).unwrap_err();
+        assert!(refus.contains("reviens demain"), "{refus}");
+        // Le propriétaire n'est pas plafonné, un autre membre non plus.
+        assert!(claude.accepter(7, "encore une", true).is_ok());
+        assert!(claude.accepter(8, "ma première", false).is_ok());
+
+        // Le lendemain, le compteur repart ; le total, lui, reste.
+        let mut compte = Compte::default();
+        compte.compter_une_question(100, 0);
+        compte.compter_un_cout(100, 1_500_000);
+        assert_eq!((compte.depense(100), compte.depense(101)), (1_500_000, 0));
+        compte.compter_une_question(101, 0);
+        compte.compter_un_cout(101, 10);
+        assert_eq!((compte.depense(101), compte.cout_micro, compte.posees(101)), (10, 1_500_010, 1));
+        // Une réponse arrivée après minuit compte pour le jour où elle arrive.
+        compte.compter_un_cout(102, 5);
+        assert_eq!((compte.depense(102), compte.posees(102)), (5, 0));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
