@@ -80,6 +80,7 @@ pub fn refus_d_identifiants(raison: &str) -> bool {
     raison.starts_with("mot de passe incorrect")
         || raison.starts_with("compte inconnu")
         || raison.starts_with("ton mot de passe a été réinitialisé")
+        || raison.starts_with("ton mot de passe a été changé")
 }
 
 /// Un refus d'accueil qui passera tout seul : le serveur est occupé, ou trop
@@ -905,7 +906,11 @@ fn motif_de_conge(code: u64, motif: &str) -> Option<String> {
     } else if code == u64::from(ki_protocol::FERMETURE_BANNI) {
         Some(avec("ton compte a été banni"))
     } else if code == u64::from(ki_protocol::FERMETURE_MOT_DE_PASSE) {
-        Some("ton mot de passe a été réinitialisé par un modérateur — reconnecte-toi avec le nouveau".into())
+        Some(if motif == ki_protocol::MOTIF_MOT_DE_PASSE_CHANGE {
+            "ton mot de passe a été changé depuis un autre appareil — reconnecte-toi avec le nouveau".into()
+        } else {
+            "ton mot de passe a été réinitialisé par un modérateur — reconnecte-toi avec le nouveau".into()
+        })
     } else {
         None
     }
@@ -938,6 +943,14 @@ mod tests {
         let reinitialise =
             motif_de_conge(u64::from(ki_protocol::FERMETURE_MOT_DE_PASSE), "").unwrap();
         assert!(refus_d_identifiants(&reinitialise));
+        // Changé par soi-même depuis un autre appareil : même effet, autre
+        // phrase — ce n'est pas un modérateur.
+        let change = motif_de_conge(
+            u64::from(ki_protocol::FERMETURE_MOT_DE_PASSE),
+            ki_protocol::MOTIF_MOT_DE_PASSE_CHANGE,
+        )
+        .unwrap();
+        assert!(change.contains("autre appareil") && refus_d_identifiants(&change), "{change}");
 
         for passe in [
             "serveur occupé — réessaie dans un instant",

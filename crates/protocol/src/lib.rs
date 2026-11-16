@@ -1822,6 +1822,10 @@ pub const FERMETURE_BANNI: u32 = 0x4b11;
 /// Mot de passe réinitialisé par un modérateur : la session ouverte avec
 /// l'ancien est close, et se reconnecter avec lui échouerait.
 pub const FERMETURE_MOT_DE_PASSE: u32 = 0x4b12;
+/// Le motif qui accompagne [`FERMETURE_MOT_DE_PASSE`] quand c'est le membre
+/// lui-même qui a changé son mot de passe, depuis un autre appareil — et non
+/// un modérateur qui l'a réinitialisé (motif vide).
+pub const MOTIF_MOT_DE_PASSE_CHANGE: &str = "change";
 
 /// Le temps qu'une expulsion tient le compte dehors, en secondes : le
 /// serveur refuse la reconnexion jusque-là, et le client le dit.

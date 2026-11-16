@@ -560,6 +560,53 @@ pub struct VoiceLock {
     /// la fuite d'un mot de passe qui vit vingt minutes.
     pub password: String,
     pub expires_at: std::time::Instant,
+    /// Qui l'a posé : lui seul, ou le propriétaire, le change ou le retire.
+    pub par: UserId,
+    /// Les mots de passe faux de chacun contre ce verrou-ci. À
+    /// [`ESSAIS_DE_VERROU`], ce membre n'essaie plus : un code à quatre
+    /// chiffres se devinait en moins d'une heure, au rythme du budget vocal.
+    pub essais: HashMap<UserId, u32>,
+}
+
+/// Les mots de passe faux qu'un membre peut donner à un même verrou vocal.
+pub const ESSAIS_DE_VERROU: u32 = 10;
+
+/// Les budgets anti-abus d'un compte, gardés quand sa dernière connexion se
+/// ferme et rendus à la suivante.
+///
+/// Ils vivaient dans la session : se reconnecter les remettait tous à neuf.
+/// Un client modifié bouclait « connexion, rafale, reconnexion » — trois
+/// photos de profil diffusées à tous, huit essais de mot de passe vocal, des
+/// recherches plein disque en parallèle — à chaque tour.
+pub struct BudgetsGardes {
+    pub chat: TokenBucket,
+    pub reactions: TokenBucket,
+    pub vocal: TokenBucket,
+    pub mdp: TokenBucket,
+    pub photo: TokenBucket,
+    pub riot: TokenBucket,
+    pub recherche_en_cours: Arc<std::sync::atomic::AtomicBool>,
+    quand: Instant,
+}
+
+/// Passé ce délai, tous les seaux sont pleins de toute façon : la fiche
+/// gardée ne sert plus.
+const BUDGETS_GARDES: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+impl BudgetsGardes {
+    /// Ceux d'un compte qu'on n'a pas vu depuis longtemps.
+    pub fn neufs() -> Self {
+        Self {
+            chat: Default::default(),
+            reactions: TokenBucket::reactions(),
+            vocal: TokenBucket::new(3.0, 8.0),
+            mdp: TokenBucket::new(1.0 / 5.0, 2.0),
+            photo: TokenBucket::new(1.0 / 10.0, 3.0),
+            riot: TokenBucket::new(1.0 / 120.0, 2.0),
+            recherche_en_cours: Default::default(),
+            quand: Instant::now(),
+        }
+    }
 }
 
 /// Comparaison à temps constant : une comparaison naïve s'arrête au premier
@@ -762,6 +809,8 @@ pub struct AppState {
     pub envois_http: Arc<tokio::sync::Semaphore>,
     /// Et celles que chaque membre tient : `limites_http::ENVOIS_PAR_MEMBRE`.
     pub envois_par_membre: Arc<Mutex<HashMap<UserId, usize>>>,
+    /// Les budgets des comptes partis il y a peu : voir [`BudgetsGardes`].
+    pub budgets_gardes: Mutex<HashMap<UserId, BudgetsGardes>>,
     /// Le budget des lots de diagnostics de chaque membre (`diag`).
     pub diag_budget: Mutex<HashMap<UserId, TokenBucket>>,
 }
@@ -825,6 +874,7 @@ impl AppState {
                 crate::limites_http::ENVOIS_SIMULTANES,
             )),
             envois_par_membre: Default::default(),
+            budgets_gardes: Mutex::new(HashMap::new()),
             diag_budget: Mutex::new(HashMap::new()),
         })
     }
@@ -1179,21 +1229,82 @@ impl AppState {
         if self.est_proprietaire(user_id) {
             return Ok(());
         }
-        let mut locks = self.voice_locks.lock().unwrap();
-        let Some(lock) = locks.get(&channel) else {
-            return Ok(());
+        let dernier_essai = {
+            let mut locks = self.voice_locks.lock().unwrap();
+            let Some(lock) = locks.get_mut(&channel) else {
+                return Ok(());
+            };
+            if lock.expires_at <= std::time::Instant::now() {
+                // Expiré : on le retire au passage plutôt que de faire tourner
+                // une tâche de fond pour ça.
+                locks.remove(&channel);
+                return Ok(());
+            }
+            // Trop de mots de passe faux contre ce verrou : même le bon ne
+            // passe plus, jusqu'à ce qu'il soit reposé ou qu'il expire.
+            if lock.essais.get(&user_id).is_some_and(|n| *n >= ESSAIS_DE_VERROU) {
+                return Err(true);
+            }
+            match password {
+                Some(given) if secret_eq(given, &lock.password) => {
+                    lock.essais.remove(&user_id);
+                    return Ok(());
+                }
+                Some(_) => {
+                    let n = lock.essais.entry(user_id).or_insert(0);
+                    *n += 1;
+                    *n == ESSAIS_DE_VERROU
+                }
+                None => return Err(false),
+            }
         };
-        if lock.expires_at <= std::time::Instant::now() {
-            // Expiré : on le retire au passage plutôt que de faire tourner
-            // une tâche de fond pour ça.
-            locks.remove(&channel);
-            return Ok(());
+        if dernier_essai {
+            // Dit une fois, au journal de l'administration : c'est quelqu'un
+            // qui cherche le code.
+            let pseudo = self
+                .users
+                .lock()
+                .unwrap()
+                .get(&user_id)
+                .map(|u| u.username.clone())
+                .unwrap_or_else(|| format!("membre {user_id}"));
+            let salon = self.channels.get(channel).map(|c| c.name).unwrap_or_default();
+            self.audit.record(
+                "channel.voice_password",
+                &pseudo,
+                &salon,
+                &format!("{ESSAIS_DE_VERROU} mots de passe faux : il n'essaie plus ce verrou"),
+            );
         }
-        match password {
-            Some(given) if secret_eq(given, &lock.password) => Ok(()),
-            Some(_) => Err(true),
-            None => Err(false),
+        Err(true)
+    }
+
+    /// Les budgets gardés de ce compte, s'il est parti il y a peu.
+    pub fn reprendre_budgets(&self, user_id: UserId) -> Option<BudgetsGardes> {
+        self.budgets_gardes.lock().unwrap().remove(&user_id).filter(|b| b.quand.elapsed() < BUDGETS_GARDES)
+    }
+
+    /// Garde les budgets d'un compte dont la dernière connexion se ferme.
+    pub fn garder_budgets(&self, user_id: UserId, mut budgets: BudgetsGardes) {
+        budgets.quand = Instant::now();
+        let mut gardes = self.budgets_gardes.lock().unwrap();
+        gardes.retain(|_, b| b.quand.elapsed() < BUDGETS_GARDES);
+        gardes.insert(user_id, budgets);
+    }
+
+    /// Ferme toutes les connexions du compte **sauf** celle de `garde` : il
+    /// vient de changer son mot de passe depuis celle-ci, les autres
+    /// appareils — le sien, ou celui de qui avait l'ancien — n'ont plus rien
+    /// à faire là.
+    pub fn fermer_les_autres(&self, user_id: UserId, garde: u64, code: u32, motif: &str) -> usize {
+        let autres: Vec<u64> = {
+            let users = self.users.lock().unwrap();
+            users.get(&user_id).map_or_else(Vec::new, |u| u.liens.iter().map(|l| l.jeton).filter(|j| *j != garde).collect())
+        };
+        for jeton in &autres {
+            self.remove_session(user_id, Some(*jeton), code, motif);
         }
+        autres.len()
     }
 
     /// Envoie un message à tous les membres d'un salon, sauf `except`.
@@ -1733,8 +1844,22 @@ impl AppState {
                     u.voix_par = None;
                     u.speaking = false;
                 }
-            } else {
-                users.remove(&user_id);
+            } else if let Some(parti) = users.remove(&user_id) {
+                // Ses budgets l'attendent : se reconnecter ne les remet pas à
+                // neuf.
+                self.garder_budgets(
+                    user_id,
+                    BudgetsGardes {
+                        chat: parti.chat_budget,
+                        reactions: parti.reaction_budget,
+                        vocal: parti.voice_budget,
+                        mdp: parti.mdp_budget,
+                        photo: parti.photo_budget,
+                        riot: parti.riot_budget,
+                        recherche_en_cours: parti.recherche_en_cours,
+                        quand: Instant::now(),
+                    },
+                );
             }
         }
         for salon in salons_lus {
@@ -1789,6 +1914,71 @@ pub fn now_millis() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un serveur sur un dossier jetable.
+    fn serveur(nom: &str) -> AppState {
+        let dir = std::env::temp_dir().join(format!("ki-state-{nom}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let quota = crate::files::Quota { max_bytes: 0, ttl_days: 0 };
+        AppState::new("changeme".into(), dir.to_str().unwrap(), quota, quota, 512).unwrap()
+    }
+
+    /// Le mot de passe d'un vocal ne se devine pas à l'usure : au dixième
+    /// faux, ce membre n'essaie plus ce verrou — même avec le bon —, le
+    /// journal le dit une fois, et les autres ne sont pas touchés.
+    #[test]
+    fn un_verrou_vocal_ne_se_devine_pas_a_l_usure() {
+        let state = serveur("verrou");
+        let salon = state.creer_salon("Soirée", ki_protocol::ChannelKind::Voice, None, None).unwrap().id;
+        let poser = || {
+            state.voice_locks.lock().unwrap().insert(
+                salon,
+                VoiceLock {
+                    password: "4821".into(),
+                    expires_at: Instant::now() + std::time::Duration::from_secs(600),
+                    par: 1,
+                    essais: HashMap::new(),
+                },
+            );
+        };
+        poser();
+        assert_eq!(state.check_voice_lock(7, salon, None), Err(false), "sans mot de passe : on le demande");
+        // Un faux, puis le bon : l'ardoise s'efface.
+        assert_eq!(state.check_voice_lock(7, salon, Some("0000")), Err(true));
+        assert_eq!(state.check_voice_lock(7, salon, Some("4821")), Ok(()));
+        for essai in 0..ESSAIS_DE_VERROU {
+            assert_eq!(state.check_voice_lock(7, salon, Some(&format!("{essai:04}"))), Err(true));
+        }
+        assert_eq!(state.check_voice_lock(7, salon, Some("4821")), Err(true), "le bon ne passe plus");
+        assert_eq!(state.check_voice_lock(8, salon, Some("4821")), Ok(()), "un autre membre entre");
+        let journal = state.audit.recent(5);
+        let dites: Vec<_> = journal.iter().filter(|r| r.detail.contains("mots de passe faux")).collect();
+        assert_eq!(dites.len(), 1, "dit une fois : {journal:?}");
+        assert_eq!((dites[0].action.as_str(), dites[0].target.as_str()), ("channel.voice_password", "Soirée"));
+        // Reposé, le verrou repart de zéro pour tout le monde.
+        poser();
+        assert_eq!(state.check_voice_lock(7, salon, Some("4821")), Ok(()));
+    }
+
+    /// Les budgets anti-abus d'un compte l'attendent d'une connexion à
+    /// l'autre : se reconnecter ne les remet pas à neuf.
+    #[test]
+    fn les_budgets_survivent_a_la_reconnexion() {
+        let state = serveur("budgets");
+        assert!(state.reprendre_budgets(7).is_none(), "jamais vu : des budgets neufs");
+        let mut budgets = BudgetsGardes::neufs();
+        // Les trois photos de la rafale sont parties.
+        while budgets.photo.take() {}
+        budgets.recherche_en_cours.store(true, std::sync::atomic::Ordering::SeqCst);
+        state.garder_budgets(7, budgets);
+        let mut rendus = state.reprendre_budgets(7).expect("gardés pour son retour");
+        assert!(!rendus.photo.take(), "le seau des photos est toujours vide");
+        assert!(rendus.chat.take(), "celui du chat n'avait pas servi");
+        assert!(rendus.recherche_en_cours.load(std::sync::atomic::Ordering::SeqCst), "sa recherche en cours le reste");
+        assert!(state.reprendre_budgets(7).is_none(), "rendus une fois");
+        assert!(state.reprendre_budgets(8).is_none());
+    }
 
     /// Les avis VALORANT se regroupent : rien à dire, rien ne part ; un
     /// changement part aussitôt ; ceux qui suivent de près attendent

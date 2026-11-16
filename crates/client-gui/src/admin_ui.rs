@@ -271,6 +271,7 @@ const LIBELLES_AUDIT: &[(&str, &str)] = &[
     ("member.ban", "bannissement"),
     ("member.unban", "ban annulé"),
     ("member.password_reset", "mot de passe réinitialisé"),
+    ("member.password", "mot de passe changé"),
     ("member.roles", "rôles d'un membre"),
     ("role.create", "rôle créé"),
     ("role.edit", "rôle modifié"),

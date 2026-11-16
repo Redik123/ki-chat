@@ -367,6 +367,9 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
     };
     // `Some` : le compte était déjà en ligne sur un autre appareil — il ne
     // « rejoint » pas le serveur, il y ajoute une connexion.
+    // Ses budgets anti-abus, s'il vient de partir : une reconnexion ne les
+    // remet pas à neuf. Pris avant le verrou des connectés, jamais dessous.
+    let budgets = state.reprendre_budgets(user_id);
     let (evincee, deja_en_ligne) = {
         let mut users = state.users.lock().unwrap();
         match users.get_mut(&user_id) {
@@ -380,6 +383,7 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
                 (evincee.map(|l| (l.conn, l.jeton)), true)
             }
             None => {
+                let budgets = budgets.unwrap_or_else(crate::state::BudgetsGardes::neufs);
                 users.insert(user_id, ConnectedUser {
                 username: username.clone(),
                 liens: vec![lien],
@@ -400,15 +404,17 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
                 rank,
                 color,
                 admin: is_admin,
-                chat_budget: Default::default(),
-                reaction_budget: crate::state::TokenBucket::reactions(),
+                chat_budget: budgets.chat,
+                reaction_budget: budgets.reactions,
+                // Les choix se redisent à chaque connexion : ce budget-là
+                // repart, sans quoi une reconnexion rapide les ferait taire.
                 choix_budget: crate::state::TokenBucket::des_choix(),
-                voice_budget: crate::state::TokenBucket::new(3.0, 8.0),
+                voice_budget: budgets.vocal,
                 pokes_ok: None,
-                mdp_budget: crate::state::TokenBucket::new(1.0 / 5.0, 2.0),
-                photo_budget: crate::state::TokenBucket::new(1.0 / 10.0, 3.0),
-                recherche_en_cours: Default::default(),
-                riot_budget: crate::state::TokenBucket::new(1.0 / 120.0, 2.0),
+                mdp_budget: budgets.mdp,
+                photo_budget: budgets.photo,
+                recherche_en_cours: budgets.recherche_en_cours,
+                riot_budget: budgets.riot,
                 });
                 (None, false)
             }
@@ -3305,6 +3311,22 @@ fn handle_msg(
                     state
                         .accounts
                         .change_password(&username, &old_password, &new_password);
+                if outcome.is_ok() {
+                    // Les autres appareils du compte sortent : qui avait
+                    // l'ancien mot de passe ne reste pas connecté avec.
+                    let fermees = state.fermer_les_autres(
+                        user_id,
+                        jeton,
+                        ki_protocol::FERMETURE_MOT_DE_PASSE,
+                        ki_protocol::MOTIF_MOT_DE_PASSE_CHANGE,
+                    );
+                    state.audit.record(
+                        "member.password",
+                        &username,
+                        &username,
+                        &format!("mot de passe changé par lui-même, {fermees} autre(s) connexion(s) fermée(s)"),
+                    );
+                }
                 let _ = tx.send(match outcome {
                     Ok(()) => ServerMsg::Info {
                         message: "mot de passe changé".into(),
@@ -3655,6 +3677,23 @@ fn handle_msg(
                 });
                 return;
             }
+            // Un verrou en place ne se change ni ne se retire que par qui l'a
+            // posé, ou par le propriétaire. Gérer les salons suffisait : on
+            // retirait le mot de passe, puis on entrait — alors que le verrou
+            // n'admet que ceux qui ont le code, admins compris.
+            let pose_par = state
+                .voice_locks
+                .lock()
+                .unwrap()
+                .get(&channel)
+                .filter(|l| l.expires_at > Instant::now())
+                .map(|l| l.par);
+            if pose_par.is_some_and(|par| par != user_id) && !state.est_proprietaire(user_id) {
+                let _ = tx.send(ServerMsg::Error {
+                    message: "ce salon est déjà verrouillé : seul celui qui a posé le verrou, ou le propriétaire, peut le changer ou le retirer".into(),
+                });
+                return;
+            }
             match password {
                 Some(password) if !password.is_empty() => {
                     // Un mot de passe d'une lettre se devine en quelques
@@ -3674,6 +3713,8 @@ fn handle_msg(
                         crate::state::VoiceLock {
                             password,
                             expires_at: Instant::now() + Duration::from_secs(ttl),
+                            par: user_id,
+                            essais: Default::default(),
                         },
                     );
                     state.audit.record(
