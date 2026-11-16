@@ -377,6 +377,23 @@ pub fn reglages_ui(ui: &mut egui::Ui, r: &mut Reglages, sources: &mut Sources) -
                 .color(if vieux { WARN } else { TEXT_DIM })
                 .size(texte::PETIT),
         );
+        // Le logiciel choisi alors que la carte sait encoder : souvent un
+        // repli après un arrêt brutal, resté là sans que personne s'en
+        // souvienne — et tout le salon regarde un stream qui baisse en
+        // qualité (deux semaines chez drion en novembre 2026).
+        if r.encodeur == EncoderChoice::Logiciel && etat.starts_with("NVENC disponible") {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new("encodeur logiciel alors que la carte sait encoder : le stream sera plus lent et baissera plus vite en qualité")
+                        .color(WARN)
+                        .size(texte::PETIT),
+                );
+                if ui::Bouton::new("Remettre Auto").taille(ui::Taille::S).show(ui).clicked() {
+                    r.encodeur = EncoderChoice::Auto;
+                    change = true;
+                }
+            });
+        }
     }
 
     ui.add_space(espace::S);

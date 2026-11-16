@@ -299,6 +299,10 @@ qui doublait. Désormais :
   40/30/20/15/12/10/8/6/4/2,5 Mbit/s… ; le plancher de la haute est la
   moitié du réglage entre 2,5 et 8 Mbit/s (`plancher_haute`), la basse
   monte à 5 Mbit/s (`PALIERS_BASSE`). Curseur 1 à 60 Mbit/s.
+  **Plus vrai depuis 0.1.58** (b0ae188, 03/10) : le débit est plafonné à
+  20 Mbit/s (`ki_protocol::STREAM_KBPS_MAX`, décision de drion : « on n'a
+  pas besoin de plus »). Le curseur va de 1 à 20, le serveur borne ce
+  qu'on lui annonce ; les échelles au-dessus de 20 ne servent plus.
 - **Qui regarde** : `StreamViewers` (le stream, la liste entière)
   part au salon vocal du streamer une première fois puis à chaque
   changement, et à qui entre dans le salon. Le streamer lit « 3
