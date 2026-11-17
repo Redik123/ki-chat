@@ -30,8 +30,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Le jeton automatique des Actions ne peut pas publier d'image (401) :
+      # REGISTRE_JETON est un jeton de drion limité aux paquets (lecture et
+      # écriture), rangé par lui dans les secrets du dépôt.
       - name: Connexion au registre de la forge
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login git.baws.fun -u "${{ github.actor }}" --password-stdin
+        run: echo "${{ secrets.REGISTRE_JETON }}" | docker login git.baws.fun -u "${{ github.actor }}" --password-stdin
 
       - name: Construire
         run: |
