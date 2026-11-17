@@ -1,0 +1,47 @@
+# L'image du serveur, construite sur la forge du groupe et rangée dans son
+# registre (git.baws.fun/drion/ki-chat-server). Watchtower, sur le VPS, la
+# guette toutes les cinq minutes et redéploie ki-chat quand elle change ; le
+# serveur, lui, prévient les connectés dès qu'il la voit (relance.rs).
+#
+# Ce dossier .forgejo/workflows existant, Forgejo ignore .github/workflows,
+# les workflows de l'époque GitHub.
+name: serveur
+
+on:
+  push:
+    branches: [main]
+    # Seulement ce qui change le binaire du serveur ou son image : un commit
+    # du client ne redémarre pas le serveur pour rien.
+    paths:
+      - 'crates/server/**'
+      - 'crates/protocol/**'
+      - 'crates/ki-opus/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'deploy/Dockerfile'
+      - '.forgejo/workflows/serveur.yml'
+  workflow_dispatch:
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: git.baws.fun/drion/ki-chat-server
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Connexion au registre de la forge
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login git.baws.fun -u "${{ github.actor }}" --password-stdin
+
+      - name: Construire
+        run: |
+          court=$(echo "${{ github.sha }}" | cut -c1-7)
+          docker build -f deploy/Dockerfile \
+            --build-arg KI_IMAGE="$IMAGE:latest" \
+            -t "$IMAGE:$court" -t "$IMAGE:latest" .
+
+      - name: Publier
+        run: |
+          court=$(echo "${{ github.sha }}" | cut -c1-7)
+          docker push "$IMAGE:$court"
+          docker push "$IMAGE:latest"

@@ -97,28 +97,64 @@ impl Veille {
 }
 
 /// L'empreinte de l'image publiée sous cette étiquette, lue comme le fait
-/// un `docker pull` anonyme : un jeton de lecture, puis l'en-tête du
-/// manifeste — sans en télécharger le contenu.
+/// un `docker pull` anonyme : l'en-tête du manifeste, sans en télécharger
+/// le contenu. Le registre qui demande un jeton dit où le prendre
+/// (`WWW-Authenticate`) : ghcr.io l'a sur `/token`, la forge du groupe
+/// (Forgejo) sur `/v2/token` — on suit ce qu'il annonce.
 fn empreinte(agent: &ureq::Agent, image: &Image) -> Result<String, String> {
-    let jeton: serde_json::Value = agent
-        .get(&format!("https://{}/token", image.registre))
-        .query("scope", &format!("repository:{}:pull", image.depot))
+    let manifeste = format!("https://{}/v2/{}/manifests/{}", image.registre, image.depot, image.etiquette);
+    let lire = |reponse: ureq::Response| {
+        reponse
+            .header("docker-content-digest")
+            .filter(|e| e.starts_with("sha256:"))
+            .map(str::to_string)
+            .ok_or_else(|| "manifeste : pas d'empreinte".to_string())
+    };
+    let defi = match agent.head(&manifeste).set("Accept", FORMATS).call() {
+        Ok(reponse) => return lire(reponse),
+        Err(ureq::Error::Status(401, reponse)) => reponse.header("www-authenticate").unwrap_or("").to_string(),
+        Err(e) => return Err(format!("manifeste : {e}")),
+    };
+    let (royaume, service) = defi_bearer(&defi).ok_or_else(|| format!("manifeste : jeton demandé sans adresse ({defi})"))?;
+    let mut demande = agent.get(&royaume).query("scope", &format!("repository:{}:pull", image.depot));
+    if let Some(service) = &service {
+        demande = demande.query("service", service);
+    }
+    let jeton: serde_json::Value = demande
         .call()
         .map_err(|e| format!("jeton : {e}"))?
         .into_json()
         .map_err(|e| format!("jeton : {e}"))?;
-    let jeton = jeton["token"].as_str().ok_or("jeton : réponse sans jeton")?;
+    let jeton = jeton["token"]
+        .as_str()
+        .or_else(|| jeton["access_token"].as_str())
+        .ok_or("jeton : réponse sans jeton")?;
     let reponse = agent
-        .head(&format!("https://{}/v2/{}/manifests/{}", image.registre, image.depot, image.etiquette))
+        .head(&manifeste)
         .set("Authorization", &format!("Bearer {jeton}"))
         .set("Accept", FORMATS)
         .call()
         .map_err(|e| format!("manifeste : {e}"))?;
-    reponse
-        .header("docker-content-digest")
-        .filter(|e| e.starts_with("sha256:"))
-        .map(str::to_string)
-        .ok_or_else(|| "manifeste : pas d'empreinte".to_string())
+    lire(reponse)
+}
+
+/// `Bearer realm="https://…/token",service="…",scope="…"` → l'adresse du
+/// jeton (en HTTPS seulement) et le service à nommer. `None` si le défi
+/// n'est pas un « Bearer » avec un royaume HTTPS.
+fn defi_bearer(defi: &str) -> Option<(String, Option<String>)> {
+    let reste = defi.trim().strip_prefix("Bearer ").or_else(|| defi.trim().strip_prefix("bearer "))?;
+    let mut royaume = None;
+    let mut service = None;
+    for morceau in reste.split(',') {
+        let (cle, valeur) = morceau.trim().split_once('=')?;
+        let valeur = valeur.trim().trim_matches('"').to_string();
+        match cle.trim() {
+            "realm" => royaume = Some(valeur),
+            "service" => service = Some(valeur),
+            _ => {}
+        }
+    }
+    royaume.filter(|r| r.starts_with("https://")).map(|r| (r, service))
 }
 
 /// La veille, tant que le serveur tourne.
@@ -193,12 +229,30 @@ mod tests {
         assert!(!v.voir("sha256:a".into()), "revenir à la nôtre n'annonce rien");
     }
 
-    /// Le vrai registre, sans compte : l'empreinte de l'image du serveur.
+    /// Le défi d'un registre dit où prendre le jeton : ghcr.io et Forgejo
+    /// ne le mettent pas au même endroit.
     #[test]
-    #[ignore = "réseau : lit ghcr.io"]
+    fn le_defi_du_registre_donne_l_adresse_du_jeton() {
+        assert_eq!(
+            defi_bearer(r#"Bearer realm="https://git.baws.fun/v2/token",service="container_registry",scope="*""#),
+            Some(("https://git.baws.fun/v2/token".into(), Some("container_registry".into())))
+        );
+        assert_eq!(
+            defi_bearer(r#"Bearer realm="https://ghcr.io/token",scope="repository:a/b:pull""#),
+            Some(("https://ghcr.io/token".into(), None))
+        );
+        assert_eq!(defi_bearer(r#"Bearer realm="http://en-clair/token""#), None, "jamais un jeton en clair");
+        assert_eq!(defi_bearer(r#"Basic realm="x""#), None);
+        assert_eq!(defi_bearer(""), None);
+    }
+
+    /// Le vrai registre de la forge, sans compte : l'empreinte de l'image du
+    /// serveur.
+    #[test]
+    #[ignore = "réseau : lit git.baws.fun"]
     fn l_empreinte_se_lit_sur_le_registre() {
         let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).build();
-        let image = Image::lire("ghcr.io/redik123/ki-chat-server:latest").unwrap();
+        let image = Image::lire("git.baws.fun/drion/ki-chat-server:latest").unwrap();
         let e = empreinte(&agent, &image).unwrap();
         assert!(e.starts_with("sha256:") && e.len() == 71, "{e}");
     }
