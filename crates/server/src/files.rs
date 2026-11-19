@@ -469,6 +469,46 @@ fn index_envois(data_dir: &str) -> PathBuf {
     PathBuf::from(data_dir).join("envois.jsonl")
 }
 
+/// Tient l'ajout d'une ligne à l'index et sa réécriture l'un après l'autre :
+/// une ligne ajoutée pendant la réécriture serait perdue.
+static VERROU_ENVOIS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// L'index des envois réécrit sans les fichiers partis (purgés, supprimés
+/// par un admin) : il gagnait une ligne par envoi, pour toujours. Rend le
+/// nombre de lignes retirées.
+pub fn compacter_envois(data: &FsPath) -> usize {
+    let racine = data.join("files");
+    // Sans stock lisible, tout semblerait parti : on ne touche à rien.
+    if !racine.is_dir() {
+        return 0;
+    }
+    let chemin = data.join("envois.jsonl");
+    let _verrou = VERROU_ENVOIS.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(texte) = std::fs::read_to_string(&chemin) else {
+        return 0;
+    };
+    let mut gardees = String::with_capacity(texte.len());
+    let mut retirees = 0;
+    for ligne in texte.lines() {
+        let vivant = serde_json::from_str::<Envoi>(ligne)
+            .is_ok_and(|e| est_un_nom_simple(&e.id) && racine.join(&e.id).is_dir());
+        if vivant {
+            gardees.push_str(ligne);
+            gardees.push('\n');
+        } else {
+            retirees += 1;
+        }
+    }
+    if retirees == 0 {
+        return 0;
+    }
+    if let Err(e) = crate::store::write_atomic(&chemin, gardees.as_bytes()) {
+        tracing::warn!("index des envois non compacté : {e}");
+        return 0;
+    }
+    retirees
+}
+
 /// Note qui vient de déposer `file_id`, une ligne à la fin de l'index — sur
 /// le pool bloquant, sans faire attendre la réponse. Un index illisible ou
 /// perdu ne coûte que des noms d'expéditeurs : on ne s'arrête pas pour lui.
@@ -480,6 +520,7 @@ pub fn noter_envoi(state: &AppState, file_id: &str, user_id: UserId, username: &
     };
     tokio::task::spawn_blocking(move || {
         use std::io::Write as _;
+        let _verrou = VERROU_ENVOIS.lock().unwrap_or_else(|e| e.into_inner());
         let ecrit = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -489,6 +530,11 @@ pub fn noter_envoi(state: &AppState, file_id: &str, user_id: UserId, username: &
             tracing::warn!("index des envois : {e}");
         }
     });
+}
+
+/// Un identifiant d'envoi qui ne peut désigner qu'un dossier du stock.
+fn est_un_nom_simple(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// L'index relu : l'expéditeur de chaque fichier noté.
@@ -725,6 +771,27 @@ mod tests {
 
     fn days(n: u64) -> Duration {
         Duration::from_secs(n * 86_400)
+    }
+
+    /// L'index des envois perd les lignes des fichiers partis — et celles
+    /// qui ne pourraient désigner qu'un chemin hors du stock —, garde les
+    /// autres dans l'ordre, et ne touche à rien sans stock lisible.
+    #[test]
+    fn l_index_des_envois_oublie_les_fichiers_partis() {
+        let data = scratch("compacter-envois");
+        let ligne = |id: &str| format!(r#"{{"id":"{id}","user_id":1,"username":"a"}}"#);
+        let index = [ligne("vivant1"), ligne("parti"), "pas du json".into(), ligne(".."), ligne("vivant2")]
+            .join("\n")
+            + "\n";
+        std::fs::write(data.join("envois.jsonl"), &index).unwrap();
+        assert_eq!(compacter_envois(&data), 0, "sans dossier files/, rien ne bouge");
+
+        plant(&data.join("files"), "vivant1", 1, days(0));
+        plant(&data.join("files"), "vivant2", 1, days(0));
+        assert_eq!(compacter_envois(&data), 3);
+        let relu = std::fs::read_to_string(data.join("envois.jsonl")).unwrap();
+        assert_eq!(relu, format!("{}\n{}\n", ligne("vivant1"), ligne("vivant2")));
+        assert_eq!(compacter_envois(&data), 0, "rien de plus à retirer");
     }
 
     /// Un fichier envoyé ne prend jamais le nom d'un fichier du serveur : il

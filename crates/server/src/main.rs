@@ -295,6 +295,36 @@ async fn main() -> anyhow::Result<()> {
                     Ok(_) => {}
                     Err(e) => tracing::error!("purge des diagnostics : {e}"),
                 }
+                // Les journaux des salons supprimés, passé six mois, et les
+                // lignes de l'index des envois dont le fichier est parti.
+                let d = data_dir.clone();
+                let menage = tokio::task::spawn_blocking(move || {
+                    let dossier = std::path::Path::new(&d);
+                    let archives = channels::purger_archives(
+                        dossier,
+                        state::now_millis(),
+                        channels::GARDE_DES_ARCHIVES,
+                    );
+                    (archives, files::compacter_envois(dossier))
+                })
+                .await;
+                match menage {
+                    Ok((archives, envois)) => {
+                        if archives > 0 {
+                            tracing::info!("salons supprimés : {archives} vieux journal(aux) effacé(s)");
+                            state.audit.record(
+                                "channel.purge",
+                                "serveur",
+                                "",
+                                &format!("{archives} journal(aux) de salons supprimés depuis plus de six mois"),
+                            );
+                        }
+                        if envois > 0 {
+                            tracing::info!("index des envois : {envois} ligne(s) de fichiers partis retirée(s)");
+                        }
+                    }
+                    Err(e) => tracing::error!("ménage des archives : {e}"),
+                }
             }
         });
     }

@@ -478,6 +478,50 @@ fn archive_log(dir: &Path, id: ChannelId) {
     }
 }
 
+/// Le numéro et la date de suppression (ms) d'un journal archivé :
+/// `channel-12.deleted-1700000000000.jsonl` → `(12, 1700000000000)`.
+fn archive_lue(nom: &str) -> Option<(ChannelId, u64)> {
+    let reste = nom.strip_prefix("channel-")?.strip_suffix(".jsonl")?;
+    let (id, quand) = reste.split_once(".deleted-")?;
+    let chiffres = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !chiffres(id) || !chiffres(quand) {
+        return None;
+    }
+    Some((id.parse().ok()?, quand.parse().ok()?))
+}
+
+/// Combien de temps le journal d'un salon supprimé reste sur le disque :
+/// de quoi revenir sur une suppression faite par erreur, pas une archive
+/// éternelle de ce que plus personne ne peut lire.
+pub const GARDE_DES_ARCHIVES: std::time::Duration = std::time::Duration::from_secs(180 * 86_400);
+
+/// Efface pour de bon les journaux des salons supprimés depuis plus de
+/// `garde`. Celui du plus grand numéro reste quel que soit son âge : c'est
+/// lui qui garde `next_id` (voir [`highest_logged_id`]) si `channels.json`
+/// se perdait. Rend le nombre de journaux effacés.
+pub fn purger_archives(dir: &Path, maintenant_ms: u64, garde: std::time::Duration) -> usize {
+    let Ok(entrees) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let plus_grand = highest_logged_id(dir);
+    let limite = maintenant_ms.saturating_sub(garde.as_millis() as u64);
+    let mut effaces = 0;
+    for e in entrees.flatten() {
+        let nom = e.file_name();
+        let Some((id, quand)) = nom.to_str().and_then(archive_lue) else {
+            continue;
+        };
+        if id == plus_grand || quand >= limite {
+            continue;
+        }
+        match std::fs::remove_file(e.path()) {
+            Ok(()) => effaces += 1,
+            Err(err) => tracing::warn!("journal archivé {} non effacé : {err}", e.path().display()),
+        }
+    }
+    effaces
+}
+
 /// Efface le journal d'un salon temporaire. Un journal absent n'est pas une
 /// erreur : le salon n'a peut-être jamais reçu de message.
 fn forget_log(dir: &Path, id: ChannelId) {
@@ -905,5 +949,36 @@ mod tests {
         assert_eq!(relu.allowed_roles.as_deref(), Some(&[2, 5][..]));
         assert_eq!(relu.position, 0);
         assert_eq!(channels.list()[0].id, propre.id);
+    }
+
+    /// Les journaux des salons supprimés partent après la garde, sauf celui
+    /// du plus grand numéro, qui retient `next_id` ; les vivants et les
+    /// autres fichiers ne sont jamais touchés.
+    #[test]
+    fn les_vieux_journaux_archives_sont_effaces() {
+        let dir = scratch("purge-archives");
+        let jour: u64 = 86_400_000;
+        let maintenant = 400 * jour;
+        for nom in [
+            "channel-150.jsonl".to_string(),
+            format!("channel-120.deleted-{}.jsonl", 10 * jour),
+            format!("channel-130.deleted-{}.jsonl", 390 * jour),
+            format!("channel-160.deleted-{}.jsonl", 20 * jour),
+            "channel-12bis.deleted-5.jsonl".to_string(),
+            "channels.json".to_string(),
+        ] {
+            std::fs::write(log_path(&dir, &nom), "{}\n").unwrap();
+        }
+        let garde = std::time::Duration::from_secs(180 * 86_400);
+        assert_eq!(purger_archives(Path::new(&dir), maintenant, garde), 1);
+        let restent = |nom: &str| log_path(&dir, nom).exists();
+        assert!(!restent(&format!("channel-120.deleted-{}.jsonl", 10 * jour)), "trop vieux");
+        assert!(restent(&format!("channel-130.deleted-{}.jsonl", 390 * jour)), "récent");
+        assert!(restent(&format!("channel-160.deleted-{}.jsonl", 20 * jour)), "le plus grand numéro reste");
+        assert!(restent("channel-150.jsonl") && restent("channels.json"));
+        assert!(restent("channel-12bis.deleted-5.jsonl"), "pas un nom d'archive");
+        assert_eq!(highest_logged_id(Path::new(&dir)), 160);
+        assert_eq!(archive_lue("channel-7.deleted-99.jsonl"), Some((7, 99)));
+        assert_eq!(archive_lue("channel-7.jsonl"), None);
     }
 }

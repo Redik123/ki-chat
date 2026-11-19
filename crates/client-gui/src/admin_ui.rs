@@ -280,6 +280,7 @@ const LIBELLES_AUDIT: &[(&str, &str)] = &[
     ("channel.edit", "salon modifié"),
     ("channel.delete", "salon supprimé"),
     ("channel.reorder", "salons réordonnés"),
+    ("channel.purge", "vieux salons effacés"),
     ("channel.voice_password", "mot de passe d'un vocal"),
     ("voice.move", "déplacé en vocal"),
     ("message.delete", "message supprimé"),
