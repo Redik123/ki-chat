@@ -22,7 +22,9 @@ fn liste(valeur: &str) -> impl Iterator<Item = String> + '_ {
 pub(crate) const ECHELLES: [u32; 8] = [80, 90, 100, 110, 120, 130, 140, 150];
 
 /// La fenêtre la plus petite où l'interface tient, en points d'interface.
-pub(crate) const FENETRE_MIN: [f32; 2] = [900.0, 560.0];
+/// Un demi-écran de portable tient largement : sous 640 points, salons et
+/// membres passent en tiroir (voir `mise_en_page`).
+pub(crate) const FENETRE_MIN: [f32; 2] = [480.0, 360.0];
 
 /// L'échelle à appliquer : celle qu'on veut, ramenée dans les bornes, et pas
 /// plus grande que ce que l'écran permet — agrandie, l'interface demande une
@@ -87,6 +89,9 @@ pub(crate) struct Reglages {
     pub(crate) journal_parties: bool,
     /// La bannière qui le propose a déjà eu sa réponse.
     pub(crate) journal_propose: bool,
+    /// Les colonnes des salons et des membres : rangées d'un clic, ou à
+    /// leur place, et le tiroir ouvert quand la fenêtre est étroite.
+    pub(crate) colonnes: crate::mise_en_page::Colonnes,
 }
 
 impl Reglages {
@@ -112,6 +117,11 @@ impl Reglages {
             // « oui » / « non », et non « on » / « off » comme les autres :
             // c'est ce qui est rangé chez les joueurs depuis la 0.1.60.
             journal_propose: get("journal_propose", "non") == "oui",
+            colonnes: crate::mise_en_page::Colonnes {
+                salons_ranges: get("salons_ranges", "off") == "on",
+                membres_ranges: get("membres_ranges", "off") == "on",
+                tiroir: None,
+            },
         }
     }
 
@@ -137,6 +147,8 @@ impl Reglages {
         storage.set_string("comptes_tus", self.comptes_tus.join(","));
         storage.set_string("journal_parties", on_off(self.journal_parties));
         storage.set_string("journal_propose", if self.journal_propose { "oui" } else { "non" }.into());
+        storage.set_string("salons_ranges", on_off(self.colonnes.salons_ranges));
+        storage.set_string("membres_ranges", on_off(self.colonnes.membres_ranges));
     }
 }
 
@@ -193,7 +205,7 @@ mod tests {
     #[test]
     fn ce_qui_se_sauve_se_relit_tel_quel() {
         let origine = sauver(&lire(&EnMemoire::default()));
-        assert_eq!(origine.0.len(), 15, "une clé de plus ou de moins : mettre ce test à jour");
+        assert_eq!(origine.0.len(), 17, "une clé de plus ou de moins : mettre ce test à jour");
 
         let mut r = lire(&EnMemoire::default());
         r.sfx_muted = HashSet::from(["poke".to_string(), "join".to_string()]);
@@ -211,6 +223,8 @@ mod tests {
         r.journal_parties = true;
         r.journal_propose = true;
         r.en_page = false;
+        r.colonnes.salons_ranges = true;
+        r.colonnes.membres_ranges = true;
         let range = sauver(&r);
         for (cle, valeur) in &range.0 {
             assert_ne!(Some(valeur), origine.0.get(cle), "« {cle} » n'a pas été changée par ce test");
@@ -235,15 +249,18 @@ mod tests {
         assert_eq!(echelle_bornee(40, 1.0, None), 80);
         // Un grand écran (1920×1080 points à 100 %) : tout passe.
         assert_eq!(echelle_bornee(150, 1.0, Some([1920.0, 1080.0])), 150);
-        // Un portable de 1366×768 points : 900×560 agrandi de moitié n'y
-        // tient pas en hauteur (768 × 0,92 / 560 = 1,26) — 120 % au plus.
-        assert_eq!(echelle_bornee(150, 1.0, Some([1366.0, 768.0])), 120);
-        assert_eq!(echelle_bornee(110, 1.0, Some([1366.0, 768.0])), 110);
-        // Le même écran vu depuis une interface déjà à 120 % : il paraît
+        // Un portable de 1366×768 points : la plus petite fenêtre (480×360)
+        // y tient même agrandie de moitié — l'interface passe en tiroirs.
+        assert_eq!(echelle_bornee(150, 1.0, Some([1366.0, 768.0])), 150);
+        // Un écran de 800×450 points : 480×360 agrandi de moitié n'y tient
+        // pas en hauteur (450 × 0,92 / 360 = 1,15) — 110 % au plus.
+        assert_eq!(echelle_bornee(150, 1.0, Some([800.0, 450.0])), 110);
+        assert_eq!(echelle_bornee(100, 1.0, Some([800.0, 450.0])), 100);
+        // Le même écran vu depuis une interface déjà à 110 % : il paraît
         // plus petit en points, le plafond reste le même.
-        assert_eq!(echelle_bornee(150, 1.2, Some([1366.0 / 1.2, 768.0 / 1.2])), 120);
+        assert_eq!(echelle_bornee(150, 1.1, Some([800.0 / 1.1, 450.0 / 1.1])), 110);
         // Un écran minuscule ne fait pas descendre sous la plus petite.
-        assert_eq!(echelle_bornee(100, 1.0, Some([640.0, 480.0])), 80);
+        assert_eq!(echelle_bornee(100, 1.0, Some([400.0, 300.0])), 80);
     }
 
     #[test]

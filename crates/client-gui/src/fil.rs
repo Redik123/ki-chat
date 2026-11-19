@@ -18,6 +18,7 @@ use crate::{
 use crate::formats::{date_complete, day_key, day_label, format_time, shorten};
 use crate::icons::Icon;
 use crate::membres::{empreinte_compte, est_bot, pastille_bot};
+use crate::mise_en_page::Colonne;
 use crate::theme::{color_for, ACCENT, TEXT, TEXT_DIM, TEXT_FAINT};
 use crate::ui::Ton;
 
@@ -1108,13 +1109,20 @@ impl KiApp {
                     )
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            self.bouton_de_colonne(ui, Colonne::Salons);
                             ui::glyph(ui, Icon::Hash, 17.0, TEXT_FAINT);
-                            ui.label(Texte::TitreSection.riche(ui, &channel_name));
                             // Plus de compteur ici : un salon textuel n'a pas
                             // de membres, et la colonne de droite dit déjà qui
                             // est connecté au serveur.
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                self.bouton_de_colonne(ui, Colonne::Membres);
                                 self.recherche_en_tete(ui);
+                                // Le nom du salon prend ce qui reste entre les
+                                // deux, coupé s'il le faut : la fenêtre étroite
+                                // ne pousse plus les boutons dehors.
+                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    ui.add(egui::Label::new(Texte::TitreSection.riche(ui, &channel_name)).truncate());
+                                });
                             });
                         });
 

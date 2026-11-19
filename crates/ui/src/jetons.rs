@@ -137,6 +137,12 @@ pub mod ombre {
     pub const MENU: Shadow = Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_black_alpha(120) };
     /// Une fenêtre, au-dessus de tout.
     pub const LEVEE: Shadow = Shadow { offset: [0, 14], blur: 40, spread: 0, color: Color32::from_black_alpha(140) };
+    /// Ce qui assombrit la page sous une modale ou un tiroir : on voit
+    /// qu'elle est là, et qu'elle attend.
+    pub const VOILE: Color32 = Color32::from_black_alpha(150);
+    /// Le bord d'un tiroir, du côté de la page : une ombre qui ne descend
+    /// pas, elle s'étale de côté.
+    pub const TIROIR: Shadow = Shadow { offset: [0, 0], blur: 24, spread: 0, color: Color32::from_black_alpha(140) };
 }
 
 /// Les polices au-delà du corps d'egui (Ubuntu Light).

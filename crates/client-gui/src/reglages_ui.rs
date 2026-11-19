@@ -110,7 +110,7 @@ impl Onglet {
 
 /// Une ligne de la colonne des onglets : son icône et son nom, éclairée au
 /// survol, et marquée d'un trait d'accent quand c'est l'onglet ouvert.
-fn ligne_d_onglet(ui: &mut egui::Ui, icone: Icon, libelle: &str, ouvert: bool) -> egui::Response {
+fn ligne_d_onglet(ui: &mut egui::Ui, icone: Icon, libelle: &str, ouvert: bool, rail: bool) -> egui::Response {
     let (rect, reponse) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
@@ -127,17 +127,26 @@ fn ligne_d_onglet(ui: &mut egui::Ui, icone: Icon, libelle: &str, ouvert: bool) -
             painter.rect_filled(trait_, egui::CornerRadius::same(2), theme::ACCENT);
         }
         let couleur = if ouvert || reponse.hovered() { TEXT } else { TEXT_DIM };
-        let case = egui::Rect::from_center_size(egui::pos2(rect.left() + 22.0, rect.center().y), egui::Vec2::splat(18.0));
+        // En rail, l'icône seule, au milieu ; le libellé passe en bulle.
+        let x = if rail { rect.center().x } else { rect.left() + 22.0 };
+        let case = egui::Rect::from_center_size(egui::pos2(x, rect.center().y), egui::Vec2::splat(18.0));
         crate::icons::draw(painter, case, icone, if ouvert { theme::ACCENT } else { couleur });
-        painter.text(
-            egui::pos2(rect.left() + 42.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            libelle,
-            egui::FontId::proportional(texte::CORPS),
-            couleur,
-        );
+        if !rail {
+            painter.text(
+                egui::pos2(rect.left() + 42.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                libelle,
+                egui::FontId::proportional(texte::CORPS),
+                couleur,
+            );
+        }
     }
-    reponse.on_hover_cursor(egui::CursorIcon::PointingHand)
+    let reponse = reponse.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if rail {
+        reponse.on_hover_text(libelle)
+    } else {
+        reponse
+    }
 }
 
 /// Ce que l'interface demande pour les réglages, exécuté par la logique.
@@ -218,6 +227,8 @@ impl KiApp {
     pub(crate) fn reglages_panel(&mut self, ui: &mut egui::Ui, voice: &VoiceSnapshot) {
         /// La largeur de la colonne des onglets.
         const COLONNE: f32 = 236.0;
+        /// Et en rail d'icônes, quand la page est étroite.
+        const RAIL: f32 = 52.0;
         /// La largeur au-delà de laquelle le contenu ne s'étire plus : les
         /// réglages se lisent en colonne, pas sur toute la largeur d'un
         /// grand écran.
@@ -228,17 +239,27 @@ impl KiApp {
         let mut ouvrir = None;
         let (mut apply, mut restart) = (false, false);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE)).show(ui, |ui| {
+            // Une page étroite — demi-écran de portable — garde la place pour
+            // le contenu : les onglets s'y rangent en rail d'icônes.
+            let rail = ui.available_width() < 640.0;
             egui::Panel::left("reglages-onglets")
                 .resizable(false)
-                .default_size(COLONNE)
-                .frame(egui::Frame::NONE.fill(theme::BG_SIDE).inner_margin(marge::symetrique(espace::M, espace::XL)))
+                .exact_size(if rail { RAIL } else { COLONNE })
+                .frame(egui::Frame::NONE.fill(theme::BG_SIDE).inner_margin(marge::symetrique(
+                    if rail { espace::XS } else { espace::M },
+                    espace::XL,
+                )))
                 .show(ui, |ui| {
-                    ui.label(Texte::TitrePage.riche(ui, "Réglages"));
-                    ui.add_space(espace::L);
+                    if !rail {
+                        ui.label(Texte::TitrePage.riche(ui, "Réglages"));
+                        ui.add_space(espace::L);
+                    }
                     for (famille, onglets) in Onglet::FAMILLES {
-                        ui::section_label(ui, famille);
+                        if !rail {
+                            ui::section_label(ui, famille);
+                        }
                         for onglet in onglets.iter() {
-                            if ligne_d_onglet(ui, onglet.icone(), onglet.label(), self.reglages_onglet == *onglet).clicked() {
+                            if ligne_d_onglet(ui, onglet.icone(), onglet.label(), self.reglages_onglet == *onglet, rail).clicked() {
                                 self.reglages_onglet = *onglet;
                             }
                         }
@@ -246,15 +267,15 @@ impl KiApp {
                     }
                     ui.separator();
                     ui.add_space(espace::S);
-                    if ligne_d_onglet(ui, Icon::User, "Mon compte", false).clicked() {
+                    if ligne_d_onglet(ui, Icon::User, "Mon compte", false, rail).clicked() {
                         ouvrir = Some(crate::registre::Action::Compte);
                     }
-                    if ligne_d_onglet(ui, Icon::Key, "Raccourcis clavier", false).clicked() {
+                    if ligne_d_onglet(ui, Icon::Key, "Raccourcis clavier", false, rail).clicked() {
                         ouvrir = Some(crate::registre::Action::Raccourcis);
                     }
                 });
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.inner_margin(marge::symetrique(espace::XXL, espace::XL)))
+                .frame(egui::Frame::NONE.inner_margin(marge::symetrique(if rail { espace::L } else { espace::XXL }, espace::XL)))
                 .show(ui, |ui| {
                     // `set_max_width` ne borne pas à la place offerte : elle
                     // l'agrandirait, et le contenu sortirait de la fenêtre.

@@ -69,19 +69,24 @@ pub enum Icon {
     Points,
     /// Lecture puis une barre : passer à la suivante (la musique).
     Suivante,
+    /// Deux silhouettes : la liste des membres.
+    Membres,
+    /// Trois traits : la liste des salons, quand elle est rangée.
+    Menu,
 }
 
 impl Icon {
     /// Toutes, dans l'ordre de l'énumération : le choix d'une icône pour une
     /// touche du Loupedeck.
-    pub const TOUTES: [Icon; 45] = [
+    pub const TOUTES: [Icon; 47] = [
         Icon::Star, Icon::Mic, Icon::MicOff, Icon::Headphones, Icon::Gear, Icon::Sliders, Icon::Crown,
         Icon::Paperclip, Icon::Copy, Icon::Plus, Icon::Refresh, Icon::Play, Icon::Target, Icon::Logout,
         Icon::Hash, Icon::User, Icon::Close, Icon::ArrowUp, Icon::ArrowDown, Icon::Ban, Icon::Key,
         Icon::Volume, Icon::Send, Icon::Check, Icon::Warning, Icon::Info, Icon::Chat, Icon::Pencil,
         Icon::Trash, Icon::Server, Icon::Loupe, Icon::HeadphonesOff, Icon::Screen, Icon::Pause,
         Icon::Download, Icon::ChevronLeft, Icon::ChevronRight, Icon::Repeat, Icon::Film, Icon::Telephone,
-        Icon::Sourire, Icon::Cartes, Icon::Repondre, Icon::Points, Icon::Suivante,
+        Icon::Sourire, Icon::Cartes, Icon::Repondre, Icon::Points, Icon::Suivante, Icon::Membres,
+        Icon::Menu,
     ];
 }
 
@@ -384,6 +389,19 @@ impl Pen<'_> {
             Icon::User => {
                 self.ring((12.0, 8.2), 3.9);
                 self.arc((12.0, 21.5), 7.6, 180.0, 360.0);
+            }
+            Icon::Membres => {
+                // Celui de devant entier, celui de derrière décalé à droite :
+                // on n'en voit que la tête et l'épaule.
+                self.ring((9.5, 8.6), 3.4);
+                self.arc((9.5, 21.0), 6.6, 180.0, 360.0);
+                self.arc((15.6, 7.6), 3.1, 250.0, 450.0);
+                self.arc((16.4, 19.6), 5.6, 250.0, 360.0);
+            }
+            Icon::Menu => {
+                self.seg((4.5, 6.5), (19.5, 6.5));
+                self.seg((4.5, 12.0), (19.5, 12.0));
+                self.seg((4.5, 17.5), (19.5, 17.5));
             }
             Icon::Close => {
                 self.seg((6.5, 6.5), (17.5, 17.5));

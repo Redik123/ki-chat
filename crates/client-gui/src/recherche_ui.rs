@@ -44,11 +44,15 @@ impl KiApp {
     /// La recherche en haut à droite du salon : on tape, Entrée cherche et
     /// ouvre les résultats ; la loupe ouvre la fenêtre sans chercher.
     pub(crate) fn recherche_en_tete(&mut self, ui: &mut egui::Ui) {
-        let champ = ui.add(ui::champ(&mut self.recherche.requete, "chercher…").desired_width(190.0));
-        menu_edition(&champ, &mut self.recherche.requete, false);
-        if champ.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            self.recherche.ouverte = true;
-            self.lancer_recherche();
+        // Dans un en-tête étroit, la loupe seule : la fenêtre de recherche a
+        // son propre champ, et celui-ci mangeait le nom du salon.
+        if ui.available_width() >= 480.0 {
+            let champ = ui.add(ui::champ(&mut self.recherche.requete, "chercher…").desired_width(190.0));
+            menu_edition(&champ, &mut self.recherche.requete, false);
+            if champ.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                self.recherche.ouverte = true;
+                self.lancer_recherche();
+            }
         }
         if ui::Bouton::icone_seule(Icon::Loupe).cote(24.0).bulle("chercher dans les messages").show(ui).clicked() {
             self.recherche.ouverte = !self.recherche.ouverte;

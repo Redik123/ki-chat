@@ -92,6 +92,7 @@ mod membres;
 mod musique;
 mod reception;
 mod lecteur;
+mod mise_en_page;
 mod nouveautes;
 #[cfg(windows)]
 mod pdf;
@@ -810,6 +811,11 @@ struct KiApp {
     /// d'avant : le pied de la colonne des salons la prend pour s'aligner
     /// sur elle.
     hauteur_saisie: f32,
+    /// La largeur de la fenêtre en palier, relue en tête de chaque image.
+    rupture: mise_en_page::Rupture,
+    /// La zone sous la barre du bas où se posent les colonnes, relevée à
+    /// chaque image : un tiroir s'ouvre dedans, pas sur la barre.
+    zone_des_colonnes: egui::Rect,
     /// Le bouton « Soundboard » de la barre du bas (onglet Bêta). D'origine,
     /// visible pour qui a déjà des sons dans ses dossiers, caché sinon.
     soundboard_visible: bool,
@@ -1155,6 +1161,8 @@ impl KiApp {
             loupedeck: None,
             loupedeck_etat: loupedeck_ui::Etat::new(get("loupedeck", "off") == "on", &get("loupedeck_config", "")),
             hauteur_saisie: 44.0,
+            rupture: mise_en_page::Rupture::Normale,
+            zone_des_colonnes: egui::Rect::NOTHING,
             barre_largeur_libelles: None,
             barre_largeur_icones: None,
             barre_largeur_droite: 0.0,
@@ -3521,11 +3529,21 @@ impl KiApp {
         self.vocal.analyse_voulue = ki_voice::ANALYSE_AUCUNE;
 
         self.voice_bar(ui, voice);
-        self.sidebar(ui, voice);
+        // Ce qui reste sous la barre du bas : là que se posent les colonnes,
+        // et leurs tiroirs quand la fenêtre est trop étroite pour elles.
+        self.zone_des_colonnes = ui.available_rect_before_wrap();
+        use mise_en_page::{Colonne, Rupture, Tenue};
         // Les réglages en page prennent la place de la liste des membres
         // aussi : ils se lisent en colonne, et elle les écrasait.
         let reglages_en_page = self.show_settings && self.reglages.en_page;
-        if !reglages_en_page {
+        // Sous 900 points, une page (VALORANT, les réglages) prend toute la
+        // largeur : à côté des salons, il ne lui restait pas 400 points.
+        // « Fermer » ou Échap ramènent au chat, et la colonne avec lui.
+        let pleine_page = self.rupture < Rupture::Normale && (reglages_en_page || self.valo_au_centre());
+        if !pleine_page && self.reglages.colonnes.tenue(Colonne::Salons, self.rupture) == Tenue::EnPlace {
+            self.sidebar(ui, voice);
+        }
+        if !reglages_en_page && self.reglages.colonnes.tenue(Colonne::Membres, self.rupture) == Tenue::EnPlace {
             self.roster_panel(ui, voice);
         }
         if reglages_en_page {
@@ -3537,6 +3555,8 @@ impl KiApp {
         } else {
             self.chat_panel(ui);
         }
+        // Après la page : le tiroir se pose devant elle.
+        self.tiroir(ctx, voice);
         self.comms_popup(ctx, voice);
         self.partage_windows(ctx);
         self.diffusion_window(ctx);
@@ -4389,6 +4409,10 @@ impl KiApp {
     fn interface(&mut self, ui: &mut egui::Ui) {
         let ctx = &ui.ctx().clone();
         self.tenir_l_echelle(ctx);
+        // La largeur en palier, une fois pour toute l'image : les colonnes
+        // et les pages qui s'adaptent la lisent ici.
+        self.rupture = mise_en_page::Rupture::de(ctx.content_rect().width());
+        self.reglages.colonnes.suivre(self.rupture);
         // Où l'on est, pour le successeur si cette instance plante.
         secours::situer(self.lanceur.selected.filter(|_| self.session.welcomed), self.session.current, self.session.voice_channel);
         if !self.premiere_image {
@@ -4423,6 +4447,9 @@ impl KiApp {
                 prendre_echap(ctx);
             } else if ki_ui::fenetre::echap(ctx) {
                 // La modale ou la fenêtre se fermera en se dessinant.
+            } else if self.session.welcomed && self.reglages.colonnes.fermer_le_tiroir() {
+                // Le tiroir des salons ou des membres, posé sur la page.
+                prendre_echap(ctx);
             } else if self.session.welcomed && self.valo_au_centre() {
                 // Une fiche ouverte depuis le classement ou les matchs : on
                 // y retourne. Sinon c'est la page qui se ferme — sur l'onglet

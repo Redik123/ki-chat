@@ -130,10 +130,21 @@ impl PageValo {
     ) -> (bool, Vec<Demande>) {
         let mut ouvert = true;
         let mut demandes = Vec::new();
+        // Une page étroite (demi-écran de portable) : les boutons de
+        // l'en-tête se réduisent à leur icône, leur nom passe en bulle.
+        let serree = ui.available_width() < 560.0;
+        // Un bouton de l'en-tête, avec son libellé ou réduit à son icône.
+        let bouton = |libelle: &'static str, icone: Icon| {
+            if serree {
+                ui::Bouton::icone_seule(icone).bulle(libelle)
+            } else {
+                ui::Bouton::new(libelle).icone(icone)
+            }
+        };
         ui.horizontal(|ui| {
             ui.label(RichText::new("VALORANT").font(police::moyenne(ui.ctx(), texte::TITRE_PAGE)).color(TEXT));
             let n = cx.stats.len();
-            if n > 0 {
+            if n > 0 && !serree {
                 let s = if n > 1 { "s" } else { "" };
                 ui::hint(ui, format!("{n} joueur{s} lié{s}"));
             }
@@ -145,16 +156,14 @@ impl PageValo {
                 // Dans sa propre fenêtre, sur un second écran — ou de
                 // retour à la place du chat.
                 if self.detachee {
-                    if ui::Bouton::new("Rattacher")
-                        .icone(Icon::ChevronLeft)
+                    if bouton("Rattacher", Icon::ChevronLeft)
                         .show(ui)
                         .on_hover_text("revient dans la fenêtre de ki-chat, à la place du chat")
                         .clicked()
                     {
                         demandes.push(Demande::Rattacher);
                     }
-                } else if ui::Bouton::new("Détacher")
-                    .icone(Icon::Screen)
+                } else if bouton("Détacher", Icon::Screen)
                     .show(ui)
                     .on_hover_text("dans sa propre fenêtre, à poser sur un second écran")
                     .clicked()
@@ -164,13 +173,15 @@ impl PageValo {
                 // Pendant que la réponse arrive, le bouton tourne et ne
                 // redemande pas ; les chiffres d'avant restent à l'écran.
                 let en_vol = cx.chargement == crate::valo_donnees::Chargement::EnCours;
-                if ui::Bouton::new("Actualiser").icone(Icon::Refresh).en_charge(en_vol).show(ui).clicked() && !en_vol {
+                if bouton("Actualiser", Icon::Refresh).en_charge(en_vol).show(ui).clicked() && !en_vol {
                     demandes.push(Demande::Actualiser);
                 }
             });
         });
         ui.add_space(espace::S);
-        ui.horizontal(|ui| {
+        // À la ligne quand ils ne tiennent pas : sur une rangée, ils
+        // élargissaient la page au-delà de la fenêtre.
+        ui.horizontal_wrapped(|ui| {
             for (onglet, nom) in OngletCentre::TOUS {
                 if ui::onglet(ui, self.onglet_centre == onglet, nom).clicked() {
                     match onglet {

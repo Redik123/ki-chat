@@ -801,137 +801,141 @@ impl KiApp {
                     .fill(theme::BG_SIDE)
                     .inner_margin(marge::symetrique(espace::M, espace::L)),
             )
-            .show(ui, |ui| {
-                // `take` et non `clone` : la liste est empruntée le temps du
-                // rendu, puis remise. Copiée, elle coûtait — pseudo, rôles et
-                // empreinte d'avatar par membre — une reconstruction complète
-                // à chaque image, pour lire des champs qu'on ne modifie pas.
-                // C'est la technique déjà employée par le fil de discussion ;
-                // la remise a lieu plus bas, avant de sortir de la fermeture.
-                let members = std::mem::take(&mut self.session.members);
-                // Trois listes : les membres en ligne, les invités web (à
-                // part — pas des comptes), les hors-ligne.
-                let (invites, comptes): (Vec<&Member>, Vec<&Member>) =
-                    members.iter().partition(|m| est_invite_membre(m));
-                let (online, offline): (Vec<&Member>, Vec<&Member>) =
-                    comptes.into_iter().partition(|m| m.online);
+            .show(ui, |ui| self.colonne_des_membres(ui, voice));
+    }
 
+    /// Ce que montre la colonne des membres — à sa place ou dans son
+    /// tiroir, quand la fenêtre est trop étroite pour la garder.
+    pub(crate) fn colonne_des_membres(&mut self, ui: &mut egui::Ui, voice: &VoiceSnapshot) {
+        // `take` et non `clone` : la liste est empruntée le temps du
+        // rendu, puis remise. Copiée, elle coûtait — pseudo, rôles et
+        // empreinte d'avatar par membre — une reconstruction complète
+        // à chaque image, pour lire des champs qu'on ne modifie pas.
+        // C'est la technique déjà employée par le fil de discussion ;
+        // la remise a lieu plus bas, avant de sortir de la fermeture.
+        let members = std::mem::take(&mut self.session.members);
+        // Trois listes : les membres en ligne, les invités web (à
+        // part — pas des comptes), les hors-ligne.
+        let (invites, comptes): (Vec<&Member>, Vec<&Member>) =
+            members.iter().partition(|m| est_invite_membre(m));
+        let (online, offline): (Vec<&Member>, Vec<&Member>) =
+            comptes.into_iter().partition(|m| m.online);
+
+        ui.horizontal(|ui| {
+            ui::section_label(ui, "En ligne");
+            ui.label(
+                Texte::Aide.gras_ton(ui, Ton::Pale, online.len().to_string()),
+            );
+        });
+        ui.add_space(espace::XXS);
+
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            for m in &online {
+                let is_me = Some(m.user_id) == self.session.my_id;
+                // Le vumètre n'a de sens que si l'on partage le salon
+                // vocal de la personne : sinon on ne l'entend pas.
+                let audible = m.voice.is_some() && m.voice == self.session.voice_channel;
+                let level = if !audible {
+                    0.0
+                } else if is_me {
+                    voice.stats.mic_peak
+                } else {
+                    voice.levels.get(&m.user_id).copied().unwrap_or(0.0)
+                };
+                let speaking =
+                    if is_me { self.vocal.transmitting } else { m.speaking || level > SPEAK_LEVEL };
+                if let Some(tier) = palier_de(m) {
+                    self.rangs.preparer(ui.ctx(), tier);
+                }
+                let rang_icone = palier_de(m).and_then(|t| self.rangs.texture(t));
+                let photo = self.avatar_of(m.user_id);
+                // « Muet » n'a de sens qu'en vocal : hors salon, un
+                // micro coupé résiduel n'apprend rien à personne.
+                let muted =
+                    m.voice.is_some() && if is_me { self.vocal.muted } else { m.muted };
+                let (response, regarder) = member_row(
+                    ui,
+                    MemberRow {
+                        member: m,
+                        speaking: speaking && audible,
+                        muted,
+                        is_me,
+                        photo,
+                        rang_icone,
+                        glissable: false,
+                        spectateurs: self.nb_spectateurs(m),
+                    },
+                );
+                if regarder {
+                    self.regarder(m);
+                }
+                self.member_menu(response, m, is_me);
+            }
+
+            // Les invités web : en ligne, forcément, mais pas des
+            // nôtres — ni rôle, ni rang, ni photo. Le vumètre, oui :
+            // l'hôte peut les mettre en vocal.
+            if !invites.is_empty() {
+                ui.add_space(espace::L);
                 ui.horizontal(|ui| {
-                    ui::section_label(ui, "En ligne");
+                    ui::section_label(ui, "Invités");
                     ui.label(
-                        Texte::Aide.gras_ton(ui, Ton::Pale, online.len().to_string()),
+                        Texte::Aide.gras_ton(ui, Ton::Pale, invites.len().to_string()),
                     );
                 });
                 ui.add_space(espace::XXS);
+                for m in &invites {
+                    let audible = m.voice.is_some() && m.voice == self.session.voice_channel;
+                    let level = if audible {
+                        voice.levels.get(&m.user_id).copied().unwrap_or(0.0)
+                    } else {
+                        0.0
+                    };
+                    let speaking = m.speaking || level > SPEAK_LEVEL;
+                    let (response, _) = member_row(
+                        ui,
+                        MemberRow {
+                            member: m,
+                            speaking: speaking && audible,
+                            muted: m.voice.is_some() && m.muted,
+                            is_me: false,
+                            photo: None,
+                            rang_icone: None,
+                            glissable: false,
+                            spectateurs: 0,
+                        },
+                    );
+                    self.member_menu(response, m, false);
+                }
+            }
 
-                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    for m in &online {
-                        let is_me = Some(m.user_id) == self.session.my_id;
-                        // Le vumètre n'a de sens que si l'on partage le salon
-                        // vocal de la personne : sinon on ne l'entend pas.
-                        let audible = m.voice.is_some() && m.voice == self.session.voice_channel;
-                        let level = if !audible {
-                            0.0
-                        } else if is_me {
-                            voice.stats.mic_peak
-                        } else {
-                            voice.levels.get(&m.user_id).copied().unwrap_or(0.0)
-                        };
-                        let speaking =
-                            if is_me { self.vocal.transmitting } else { m.speaking || level > SPEAK_LEVEL };
-                        if let Some(tier) = palier_de(m) {
-                            self.rangs.preparer(ui.ctx(), tier);
-                        }
-                        let rang_icone = palier_de(m).and_then(|t| self.rangs.texture(t));
-                        let photo = self.avatar_of(m.user_id);
-                        // « Muet » n'a de sens qu'en vocal : hors salon, un
-                        // micro coupé résiduel n'apprend rien à personne.
-                        let muted =
-                            m.voice.is_some() && if is_me { self.vocal.muted } else { m.muted };
-                        let (response, regarder) = member_row(
-                            ui,
-                            MemberRow {
-                                member: m,
-                                speaking: speaking && audible,
-                                muted,
-                                is_me,
-                                photo,
-                                rang_icone,
-                                glissable: false,
-                                spectateurs: self.nb_spectateurs(m),
-                            },
-                        );
-                        if regarder {
-                            self.regarder(m);
-                        }
-                        self.member_menu(response, m, is_me);
-                    }
-
-                    // Les invités web : en ligne, forcément, mais pas des
-                    // nôtres — ni rôle, ni rang, ni photo. Le vumètre, oui :
-                    // l'hôte peut les mettre en vocal.
-                    if !invites.is_empty() {
-                        ui.add_space(espace::L);
-                        ui.horizontal(|ui| {
-                            ui::section_label(ui, "Invités");
-                            ui.label(
-                                Texte::Aide.gras_ton(ui, Ton::Pale, invites.len().to_string()),
-                            );
-                        });
-                        ui.add_space(espace::XXS);
-                        for m in &invites {
-                            let audible = m.voice.is_some() && m.voice == self.session.voice_channel;
-                            let level = if audible {
-                                voice.levels.get(&m.user_id).copied().unwrap_or(0.0)
-                            } else {
-                                0.0
-                            };
-                            let speaking = m.speaking || level > SPEAK_LEVEL;
-                            let (response, _) = member_row(
-                                ui,
-                                MemberRow {
-                                    member: m,
-                                    speaking: speaking && audible,
-                                    muted: m.voice.is_some() && m.muted,
-                                    is_me: false,
-                                    photo: None,
-                                    rang_icone: None,
-                                    glissable: false,
-                                    spectateurs: 0,
-                                },
-                            );
-                            self.member_menu(response, m, false);
-                        }
-                    }
-
-                    // Toute la communauté, pas seulement les présents : les
-                    // hors-ligne en dessous, éteints mais bien là — et le
-                    // clic droit (rôles, bannir…) marche aussi sur eux.
-                    if !offline.is_empty() {
-                        ui.add_space(espace::L);
-                        ui.horizontal(|ui| {
-                            ui::section_label(ui, "Hors ligne");
-                            ui.label(
-                                Texte::Aide.gras_ton(ui, Ton::Pale, offline.len().to_string()),
-                            );
-                        });
-                        ui.add_space(espace::XXS);
-                        for m in &offline {
-                            if let Some(tier) = palier_de(m) {
-                                self.rangs.preparer(ui.ctx(), tier);
-                            }
-                            let photo = self.avatar_of(m.user_id);
-                            let mut ligne = MemberRow::offline(m, photo);
-                            ligne.rang_icone = palier_de(m).and_then(|t| self.rangs.texture(t));
-                            let (response, _) = member_row(ui, ligne);
-                            self.member_menu(response, m, false);
-                        }
-                    }
+            // Toute la communauté, pas seulement les présents : les
+            // hors-ligne en dessous, éteints mais bien là — et le
+            // clic droit (rôles, bannir…) marche aussi sur eux.
+            if !offline.is_empty() {
+                ui.add_space(espace::L);
+                ui.horizontal(|ui| {
+                    ui::section_label(ui, "Hors ligne");
+                    ui.label(
+                        Texte::Aide.gras_ton(ui, Ton::Pale, offline.len().to_string()),
+                    );
                 });
-                drop((online, offline, invites));
-                self.session.members = members;
-                self.porter_les_roles_coches();
-            });
+                ui.add_space(espace::XXS);
+                for m in &offline {
+                    if let Some(tier) = palier_de(m) {
+                        self.rangs.preparer(ui.ctx(), tier);
+                    }
+                    let photo = self.avatar_of(m.user_id);
+                    let mut ligne = MemberRow::offline(m, photo);
+                    ligne.rang_icone = palier_de(m).and_then(|t| self.rangs.texture(t));
+                    let (response, _) = member_row(ui, ligne);
+                    self.member_menu(response, m, false);
+                }
+            }
+        });
+        drop((online, offline, invites));
+        self.session.members = members;
+        self.porter_les_roles_coches();
     }
 
     /// Les rôles cochés pendant que la liste des membres était empruntée y

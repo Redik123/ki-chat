@@ -114,6 +114,14 @@ impl KiApp {
                         disponible,
                     );
                     let etroite = niveau != Barre::Large;
+                    // Sous 900 points, plus que des icônes : l'état du micro se
+                    // lit dans la bulle de son bouton, le salon dans la
+                    // colonne des salons, le mode d'émission dans les réglages.
+                    // Les deux listes du micro prenaient à elles seules
+                    // 260 points.
+                    let compacte = self.rupture < crate::mise_en_page::Rupture::Normale;
+                    // Et sous 640, l'enregistreur de clips perd son « REC ».
+                    let minuscule = self.rupture == crate::mise_en_page::Rupture::Compacte;
                     // --- Micro : gros bouton d'état ---
                     let in_voice = self.session.voice_channel.is_some();
                     let (icon, tint, state, state_color) = if !in_voice {
@@ -132,7 +140,9 @@ impl KiApp {
                     } else {
                         "Couper le micro"
                     };
-                    let clicked = ui::Bouton::icone_seule(icon).cote(38.0).couleur_si(tint).bulle(tip).show(ui).clicked();
+                    // Sans la ligne d'état d'à côté, la bulle la dit.
+                    let bulle = if compacte { format!("{state} — {tip}") } else { tip.to_string() };
+                    let clicked = ui::Bouton::icone_seule(icon).cote(38.0).couleur_si(tint).bulle(&bulle).show(ui).clicked();
                     if clicked && in_voice {
                         self.basculer_micro();
                     }
@@ -172,19 +182,21 @@ impl KiApp {
                         }
                     }
                     ui.add_space(espace::XXS);
-                    ui.vertical(|ui| {
-                        ui.add_space(1.0);
-                        ui.label(Texte::Corps.gras(ui, state).color(state_color));
-                        // Sous-titre : le salon vocal occupé, ou la touche.
-                        let detail = match (self.voice_channel_name(), self.audio.mode) {
-                            (None, _) => "aucun salon vocal".to_string(),
-                            (Some(name), MicMode::Ptt) => {
-                                format!("{name} · touche {}", self.audio.ptt_key.label())
-                            }
-                            (Some(name), _) => name.to_string(),
-                        };
-                        ui::hint(ui, detail);
-                    });
+                    if !compacte {
+                        ui.vertical(|ui| {
+                            ui.add_space(1.0);
+                            ui.label(Texte::Corps.gras(ui, state).color(state_color));
+                            // Sous-titre : le salon vocal occupé, ou la touche.
+                            let detail = match (self.voice_channel_name(), self.audio.mode) {
+                                (None, _) => "aucun salon vocal".to_string(),
+                                (Some(name), MicMode::Ptt) => {
+                                    format!("{name} · touche {}", self.audio.ptt_key.label())
+                                }
+                                (Some(name), _) => name.to_string(),
+                            };
+                            ui::hint(ui, detail);
+                        });
+                    }
 
                     // Sortir du vocal sans quitter le serveur.
                     if in_voice
@@ -194,22 +206,24 @@ impl KiApp {
                         self.leave_voice();
                     }
 
-                    ui.add_space(espace::XL);
+                    ui.add_space(if compacte { espace::S } else { espace::XL });
 
                     // --- Mode d'émission ---
                     let mode_before = self.audio.mode;
-                    egui::ComboBox::from_id_salt("mic_mode")
-                        .width(150.0)
-                        .selected_text(RichText::new(self.audio.mode.label()).color(TEXT))
-                        .show_ui(ui, |ui| {
-                            for mode in [MicMode::Open, MicMode::Ptt, MicMode::Vad] {
-                                ui.selectable_value(&mut self.audio.mode, mode, mode.label());
-                            }
-                        });
+                    if !compacte {
+                        egui::ComboBox::from_id_salt("mic_mode")
+                            .width(150.0)
+                            .selected_text(RichText::new(self.audio.mode.label()).color(TEXT))
+                            .show_ui(ui, |ui| {
+                                for mode in [MicMode::Open, MicMode::Ptt, MicMode::Vad] {
+                                    ui.selectable_value(&mut self.audio.mode, mode, mode.label());
+                                }
+                            });
+                    }
                     if self.audio.mode != mode_before {
                         self.apply_audio_settings();
                     }
-                    if self.audio.mode == MicMode::Ptt {
+                    if self.audio.mode == MicMode::Ptt && !compacte {
                         egui::ComboBox::from_id_salt("ptt_key")
                             .width(110.0)
                             .selected_text(RichText::new(self.audio.ptt_key.label()).color(TEXT))
@@ -299,7 +313,8 @@ impl KiApp {
                     // Le point rouge de l'enregistreur de clips : allumé, il
                     // tourne et un clic l'arrête ; éteint, un clic le lance.
                     let rec = self.clips.enregistreur.is_some();
-                    let (rect, r) = ui.allocate_exact_size(Vec2::new(54.0, 28.0), Sense::click());
+                    let largeur = if minuscule { 26.0 } else { 54.0 };
+                    let (rect, r) = ui.allocate_exact_size(Vec2::new(largeur, 28.0), Sense::click());
                     if ui.is_rect_visible(rect) {
                         let p = ui.painter();
                         if r.hovered() {
@@ -308,13 +323,15 @@ impl KiApp {
                         let couleur = if rec { DANGER } else { TEXT_FAINT };
                         let pulse = if rec { 0.75 + 0.25 * (ui.input(|i| i.time) * 3.0).sin().abs() as f32 } else { 1.0 };
                         p.circle_filled(egui::pos2(rect.left() + 13.0, rect.center().y), 5.0 * pulse, couleur);
-                        p.text(
-                            egui::pos2(rect.left() + 23.0, rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            "REC",
-                            egui::FontId::proportional(texte::PETIT),
-                            couleur,
-                        );
+                        if !minuscule {
+                            p.text(
+                                egui::pos2(rect.left() + 23.0, rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                "REC",
+                                egui::FontId::proportional(texte::PETIT),
+                                couleur,
+                            );
+                        }
                     }
                     let bulle = if rec {
                         format!("enregistreur de clips en marche ({}) — clic pour l'arrêter", self.clips.reglages.raccourci.label())

@@ -27,7 +27,7 @@
 //! if sortie.fermee { /* Échap ou clic à côté : on annule */ }
 //! ```
 
-use egui::{Align2, Color32, Context, Id, Key, LayerId, Modifiers, Order, Ui, Vec2};
+use egui::{Align2, Context, Id, Key, LayerId, Modifiers, Order, Ui, Vec2};
 
 use crate::jetons::espace;
 use crate::typo::Texte;
@@ -338,7 +338,7 @@ impl Modale {
         let largeur = self.largeur.min(taille_max(ctx).x);
         let titre = self.titre;
         let cadre = egui::Frame::window(&ctx.global_style()).inner_margin(crate::jetons::marge::egale(espace::XL));
-        let reponse = egui::Modal::new(id).frame(cadre).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
+        let reponse = egui::Modal::new(id).frame(cadre).backdrop_color(crate::jetons::ombre::VOILE).show(ctx, |ui| {
             ui.set_width(largeur);
             if !titre.is_empty() {
                 ui.label(Texte::TitreSection.riche(ui, titre));
