@@ -7,10 +7,13 @@
 # plus les trois outils du bot musique : yt-dlp, ffmpeg, deno (voir
 # PLAN-MUSIQUE.md) — téléchargés au build, empreintes vérifiées.
 
-# Le compilateur de la CI (RUST_TOOLCHAIN dans ci.yml), et pas « rust:1 » :
-# le serveur déployé était compilé par la dernière version sortie, que la
-# CI n'avait jamais vue. La CI vérifie que les deux restent égaux.
-FROM --platform=$BUILDPLATFORM rust:1.99.1-slim-bookworm AS build
+# Le compilateur du dépôt (rust-toolchain.toml), et pas « rust:1 » : le
+# serveur déployé était compilé par la dernière version sortie, que le
+# client n'avait jamais vue. La forge vérifie que les deux restent égaux
+# (.forgejo/workflows/serveur.yml) ; rust-toolchain.toml reste hors du
+# contexte de build (.dockerignore), sinon rustup y installerait les cibles
+# Windows et Android.
+FROM --platform=$BUILDPLATFORM rust:1.100.0-slim-bookworm AS build
 ARG TARGETPLATFORM
 WORKDIR /src
 

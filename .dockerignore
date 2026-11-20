@@ -14,6 +14,8 @@ data-test
 .vscode
 .claude
 installer
+# Le compilateur de l'image est celui de son FROM, vérifié égal par la forge.
+rust-toolchain.toml
 
 # La documentation ne change pas le binaire : l'écarter garde le contexte de
 # build identique d'un commit de README à l'autre, donc le cache intact.

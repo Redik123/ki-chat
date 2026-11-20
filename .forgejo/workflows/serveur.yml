@@ -19,6 +19,7 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'deploy/Dockerfile'
+      - 'rust-toolchain.toml'
       - '.forgejo/workflows/serveur.yml'
   workflow_dispatch:
 
@@ -29,6 +30,18 @@ jobs:
       IMAGE: git.baws.fun/drion/ki-chat-server
     steps:
       - uses: actions/checkout@v4
+
+      # Le serveur et le client compilés par le même Rust : celui de l'image
+      # (deploy/Dockerfile) et celui du dépôt (rust-toolchain.toml).
+      - name: Compilateur aligné
+        run: |
+          image=$(grep -m1 -oE 'rust:[0-9][0-9.]*-slim' deploy/Dockerfile | grep -oE '[0-9][0-9.]*[0-9]')
+          depot=$(grep -m1 -oE '^channel = "[0-9.]+"' rust-toolchain.toml | grep -oE '[0-9][0-9.]*[0-9]')
+          echo "Rust : image du serveur $image, dépôt $depot"
+          if [ -z "$image" ] || [ "$image" != "$depot" ]; then
+            echo "::error::Rust décalé : deploy/Dockerfile « $image », rust-toolchain.toml « $depot »"
+            exit 1
+          fi
 
       # Le jeton automatique des Actions ne peut pas publier d'image (401) :
       # REGISTRE_JETON est un jeton de drion limité aux paquets (lecture et

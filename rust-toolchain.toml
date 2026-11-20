@@ -1,0 +1,12 @@
+# Le compilateur de ki-chat, le même pour tout : le client et l'appli
+# Android, compilés sur le poste de développement, et le serveur, compilé
+# dans son image (`FROM rust:…` de deploy/Dockerfile). La forge refuse de
+# construire l'image si les deux versions diffèrent : on les monte ensemble.
+#
+# rustup installe tout seul cette version et les cibles ci-dessous la
+# première fois qu'on lance cargo dans le dépôt.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+targets = ["x86_64-pc-windows-msvc", "aarch64-linux-android", "armv7-linux-androideabi"]
