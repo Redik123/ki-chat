@@ -50,8 +50,10 @@ Trois endroits, que la release vérifie : `Cargo.toml` (le dépôt),
 
 ## Installer la première fois
 
-L'APK de la dernière release, toujours à la même adresse :
-https://github.com/Redik123/ki-chat/releases/latest/download/ki-chat-android.apk
+L'APK (`ki-chat-android.apk`) est dans les fichiers de la dernière release :
+https://git.baws.fun/Drion/ki-chat/releases/latest
+(la forge n'a pas d'adresse fixe vers le fichier de la dernière version, comme
+GitHub en avait une).
 
 Le téléphone demande d'autoriser l'installation depuis le navigateur ; ensuite
 l'appli se met à jour d'elle-même (un appui sur « Mettre à jour »). Un APK

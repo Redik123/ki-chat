@@ -17,7 +17,7 @@
 //!
 //! Ce que Claude sait de ki-chat lui-même — ce que c'est, comment il se
 //! protège et où il s'arrête — est écrit dans `claude_savoir.txt`, joint à ses
-//! consignes. Les notes de version, il les lit sur GitHub par un outil.
+//! consignes. Les notes de version, il les lit sur la forge par un outil.
 //!
 //! Claude peut aussi chercher sur internet, par l'outil de recherche de
 //! l'API : la recherche tourne chez Anthropic, limitée à une liste de sites
@@ -110,9 +110,12 @@ const SITES_DE_CONFIANCE: [&str; 20] = [
     "bbc.com",
     "reuters.com",
 ];
-/// Le dépôt qui publie les versions de ki-chat, et leurs notes.
-const DEPOT: &str = "Redik123/ki-chat";
-/// Le temps pendant lequel les notes lues sur GitHub resservent. Court :
+/// Où lire les versions publiées de ki-chat, et leurs notes : l'API de la
+/// forge du groupe (Forgejo), qui rend les mêmes champs que celle de GitHub
+/// (`tag_name`, `draft`, `published_at`, `body`). Le dépôt GitHub est fermé
+/// depuis novembre 2026.
+const VERSIONS_PUBLIEES: &str = "https://git.baws.fun/api/v1/repos/Drion/ki-chat/releases?limit=20";
+/// Le temps pendant lequel les notes lues sur la forge resservent. Court :
 /// celles d'une version qui vient de sortir sont réécrites dans l'heure.
 const NOTES_FRAICHEUR: Duration = Duration::from_secs(600);
 
@@ -269,7 +272,7 @@ pub struct Claude {
     url: String,
     dossier: PathBuf,
     inner: Mutex<Inner>,
-    /// Les versions publiées, telles que GitHub les a rendues, et quand.
+    /// Les versions publiées, telles que la forge les a rendues, et quand.
     notes: Mutex<Option<(Instant, Vec<Value>)>>,
     /// Les sites où Claude peut chercher sur internet ; vide : pas de
     /// recherche.
@@ -1085,8 +1088,8 @@ fn heure(ms: u64) -> String {
         .unwrap_or_default()
 }
 
-/// Les versions publiées de ki-chat, lues sur GitHub — le dépôt est public,
-/// aucune clé n'y part — et gardées quelques minutes.
+/// Les versions publiées de ki-chat, lues sur la forge — le dépôt est
+/// public, aucune clé n'y part — et gardées quelques minutes.
 fn versions_publiees(claude: &Claude) -> Result<Vec<Value>, String> {
     if let Some((quand, liste)) = &*claude.notes.lock().unwrap() {
         if quand.elapsed() < NOTES_FRAICHEUR {
@@ -1094,15 +1097,15 @@ fn versions_publiees(claude: &Claude) -> Result<Vec<Value>, String> {
         }
     }
     let injoignable = |e: String| {
-        tracing::warn!("Claude : notes de version illisibles sur GitHub : {e}");
+        tracing::warn!("Claude : notes de version illisibles sur la forge : {e}");
         "les notes de version sont injoignables pour l'instant".to_string()
     };
     let liste: Vec<Value> = ureq::AgentBuilder::new()
         .timeout(Duration::from_secs(15))
         .build()
-        .get(&format!("https://api.github.com/repos/{DEPOT}/releases?per_page=20"))
+        .get(VERSIONS_PUBLIEES)
         .set("user-agent", "ki-server")
-        .set("accept", "application/vnd.github+json")
+        .set("accept", "application/json")
         .call()
         .map_err(|e| injoignable(e.to_string()))?
         .into_json()
@@ -1111,7 +1114,7 @@ fn versions_publiees(claude: &Claude) -> Result<Vec<Value>, String> {
     Ok(liste)
 }
 
-/// Les notes d'une version, prises dans ce que GitHub a rendu : la dernière
+/// Les notes d'une version, prises dans ce que la forge a rendu : la dernière
 /// si `voulue` est vide. La liste des versions récentes vient en tête, pour
 /// qu'une coupure du texte ne l'emporte pas.
 fn rendre_notes(versions: &[Value], voulue: &str) -> Result<String, String> {

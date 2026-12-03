@@ -187,7 +187,7 @@ Même écran, mais *Repository* au lieu de *Web editor* :
 
 | Champ | Valeur |
 |-------|--------|
-| Repository URL | `https://github.com/Redik123/ki-chat` |
+| Repository URL | `https://git.baws.fun/Drion/ki-chat` |
 | Repository reference | `refs/heads/main` |
 | Compose path | `deploy/docker-compose.yml` |
 
@@ -210,7 +210,7 @@ Portainer qui fait le travail, sans avoir besoin de la socket Docker.
 ## Route 3 — en ligne de commande
 
 ```bash
-git clone https://github.com/Redik123/ki-chat && cd ki-chat/deploy
+git clone https://git.baws.fun/Drion/ki-chat && cd ki-chat/deploy
 cp stack.env.example .env    # puis remplis KI_TOKEN
 docker compose up -d
 ```

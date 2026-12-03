@@ -1242,7 +1242,7 @@ impl KiApp {
     /// Fenêtre de mise à jour : proposée, jamais imposée.
     ///
     /// Elle se pose par-dessus l'écran courant, quel qu'il soit — la sonde
-    /// GitHub répond quand elle répond, et rien ne garantit qu'on soit encore
+    /// des releases répond quand elle répond, et rien ne garantit qu'on soit encore
     /// sur le lanceur à ce moment-là.
     pub(crate) fn update_window(&mut self, ctx: &egui::Context) {
         let status = self.updater.status();
@@ -1322,7 +1322,7 @@ impl KiApp {
                     ui.label(Texte::Corps.riche_ton(ui, Ton::Danger, message.as_str()));
                     ui.add_space(espace::M);
                     ui.hyperlink_to(
-                        "Télécharger depuis GitHub",
+                        "Télécharger la dernière version",
                         update::Updater::releases_page(),
                     );
                     ui.add_space(espace::M);

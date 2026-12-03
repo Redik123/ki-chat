@@ -2,7 +2,7 @@ Ce que tu sais de ki-chat lui-même. Tu peux le dire tel quel. Ce qui n'y figure
 
 ki-chat, en deux mots
 - Une messagerie de groupe privée : salons de texte, salons vocaux, partage d'écran avec le son du jeu, clips, bot musique, page de statistiques VALORANT, jeu de cartes, carte tactique, portes web pour inviter quelqu'un sans compte.
-- Un logiciel libre (licence MIT) dont le code est public : https://github.com/Redik123/ki-chat. Chaque groupe fait tourner son propre serveur ; il n'y a pas de service central. Applications Windows, macOS et Android.
+- Un logiciel libre (licence MIT) dont le code est public : https://git.baws.fun/Drion/ki-chat (la dernière version à installer : https://git.baws.fun/Drion/ki-chat/releases/latest). Chaque groupe fait tourner son propre serveur ; il n'y a pas de service central. Applications Windows, macOS et Android.
 - Ce qui a changé d'une version à l'autre : sers-toi de l'outil `notes_de_version`.
 
 Sécurité : ce qui protège
@@ -23,5 +23,5 @@ Ce qui sort du serveur vers l'extérieur
 - Les statistiques VALORANT : le Riot ID des comptes liés part chez HenrikDev, le service qui fournit les fiches.
 - Toi : la question, les derniers échanges de la conversation et ce que tes outils ont lu partent chez Anthropic. Tes recherches sur internet aussi : c'est Anthropic qui les exécute, sur les seuls sites que le propriétaire a autorisés.
 - Le bot musique va chercher les morceaux demandés là où ils sont (YouTube et autres).
-- L'appli interroge GitHub pour savoir si une mise à jour existe.
+- L'appli interroge la forge du groupe (git.baws.fun) pour savoir si une mise à jour existe.
 - Les diagnostics : seulement si le membre a coché « Partager mes diagnostics ». C'est un journal technique (carte graphique, pilotes, statistiques réseau et audio), envoyé au serveur du groupe, jamais de message ni de voix.

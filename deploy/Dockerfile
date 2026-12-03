@@ -100,7 +100,7 @@ RUN set -eux; \
     rm -f ffmpeg.tar.xz deno.zip SHA2-256SUMS checksums.sha256 deno.zip.sha256sum
 
 FROM debian:bookworm-slim
-LABEL org.opencontainers.image.source=https://github.com/Redik123/ki-chat \
+LABEL org.opencontainers.image.source=https://git.baws.fun/Drion/ki-chat \
       org.opencontainers.image.description="Serveur ki-chat : chat + relais vocal sur QUIC" \
       org.opencontainers.image.licenses=MIT
 

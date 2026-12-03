@@ -1372,8 +1372,11 @@ pub const PORTE_INVITES_MAX: usize = 20;
 pub const PORTE_DEMANDES_MAX: usize = 5;
 /// Longueur maximale du motif d'un refus, en caractères.
 pub const MAX_PORTE_MOTIF: usize = 200;
-/// Où télécharger ki-chat, tel que la page web et l'invitation le donnent.
-pub const PORTE_TELECHARGEMENT: &str = "https://github.com/Redik123/ki-chat/releases/latest";
+/// Où télécharger ki-chat, tel que la page web et l'invitation le donnent :
+/// la dernière version publiée sur la forge du groupe (le dépôt GitHub est
+/// fermé depuis novembre 2026). La page de la porte ne suit qu'un lien de
+/// cette forge (`porte.js`).
+pub const PORTE_TELECHARGEMENT: &str = "https://git.baws.fun/Drion/ki-chat/releases/latest";
 
 /// Longueur maximale de l'adresse web publique, en octets.
 pub const MAX_ADRESSE_WEB: usize = 200;

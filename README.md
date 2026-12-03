@@ -55,7 +55,7 @@ Serveur de chat privé façon Discord, 100 % Rust, taillé pour le jeu entre ami
 
 ### Windows
 
-1. Télécharger **`ki-chat-setup.exe`** depuis la [dernière version publiée](https://github.com/Redik123/ki-chat/releases/latest).
+1. Télécharger **`ki-chat-setup.exe`** depuis la [dernière version publiée](https://git.baws.fun/Drion/ki-chat/releases/latest).
 2. Double-cliquer pour installer.
 
 **Rien d'autre à installer** : L'exécutable est lié statiquement à la bibliothèque C de Windows. Il ne réclame aucun redistribuable externe (« Visual C++ Redistributable ») et ne demande **aucun droit administrateur**.

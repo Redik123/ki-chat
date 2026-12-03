@@ -21,7 +21,7 @@
 
 #define AppName "ki-chat"
 #define AppPublisher "ki-chat"
-#define AppUrl "https://github.com/Redik123/ki-chat"
+#define AppUrl "https://git.baws.fun/Drion/ki-chat"
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"

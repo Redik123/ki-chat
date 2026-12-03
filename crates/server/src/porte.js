@@ -1857,8 +1857,9 @@
     el.invitationCode.textContent = borner(msg.code, 64);
     el.invitationServeur.textContent = borner(msg.serveur, 128);
     var lien = String(msg.telechargement || '');
-    // Seul un lien https vers GitHub est suivi ; sinon la page des releases.
-    if (!/^https:\/\/github\.com\//.test(lien)) lien = 'https://github.com/Redik123/ki-chat/releases/latest';
+    // Seul un lien https vers la forge du groupe est suivi ; sinon la page
+    // de la dernière version.
+    if (!/^https:\/\/git\.baws\.fun\//.test(lien)) lien = 'https://git.baws.fun/Drion/ki-chat/releases/latest';
     el.invitationTelechargement.href = lien;
     el.carteInvitation.hidden = false;
     if (etat === 'salon') {
