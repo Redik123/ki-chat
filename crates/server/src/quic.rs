@@ -3758,9 +3758,19 @@ fn handle_msg(
         // le droit de demander quoi. Tout écrit sur le disque : pool
         // bloquant.
         ClientMsg::ClaudeDemander { texte, mise_en_forme } => {
+            // L'appli d'où part la question (sa version, PC ou téléphone) :
+            // Claude rappelle la mise à jour à qui est resté en arrière.
+            let appli = {
+                let users = state.users.lock().unwrap();
+                users
+                    .get(&user_id)
+                    .and_then(|u| u.lien(jeton))
+                    .map(|l| crate::claude::Appli { version: l.version.clone(), mobile: l.mobile() })
+                    .unwrap_or_default()
+            };
             let state = state.clone();
             let pseudo = username.to_string();
-            tokio::task::spawn_blocking(move || crate::claude::demander(&state, user_id, pseudo, texte, mise_en_forme));
+            tokio::task::spawn_blocking(move || crate::claude::demander(&state, user_id, pseudo, texte, mise_en_forme, appli));
         }
         ClientMsg::ClaudeHistorique { de } => {
             let cible = de.unwrap_or(user_id);
