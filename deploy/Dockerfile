@@ -73,7 +73,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=ki-cargo-registry-$TA
 # correspondant à $TARGETARCH.
 FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS outils
 ARG TARGETARCH
-ARG FFMPEG=9.0
+ARG FFMPEG=9.1
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends curl ca-certificates xz-utils unzip; \
