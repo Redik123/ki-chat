@@ -782,6 +782,9 @@ pub struct AppState {
     pub claude: crate::claude::Claude,
     /// Le catalogue des modules que ce serveur sert à ses membres.
     pub modules: crate::modules::Modules,
+    /// L'aide à distance : le serveur RustDesk du groupe et les sessions en
+    /// cours.
+    pub aide: crate::aide::Depannage,
     /// Le bot musique.
     pub musique: crate::musique::Musique,
     /// Les vidéos partagées : téléversement par morceaux et conversion.
@@ -863,6 +866,7 @@ impl AppState {
             avis_valorant: Mutex::new(AvisValorant::new()),
             claude: crate::claude::Claude::open(data_dir),
             modules: crate::modules::Modules::charger(data_dir),
+            aide: crate::aide::Depannage::charger(),
             musique: crate::musique::Musique::new(data_dir),
             medias: crate::medias::Fabrique::new(fichier_max_mb),
             jetons_telephone: Default::default(),
@@ -1519,6 +1523,23 @@ impl AppState {
         }
     }
 
+    /// Le membre `user_id` est parti (son dernier appareil) : ses demandes
+    /// d'aide finissent, et celles qu'on lui adressait sans qu'il les ait
+    /// prises. Les autres l'apprennent.
+    pub fn fin_des_aides(&self, user_id: UserId) {
+        for (session, s) in self.aide.sur_depart(user_id) {
+            let raison = if s.aide == user_id {
+                format!("{} s'est déconnecté", s.aide_nom)
+            } else {
+                s.raison_de_fin(user_id)
+            };
+            self.audit.record("aide.fin", &s.aide_nom, &s.depanneur_nom, &raison);
+            let fin = ServerMsg::AideFinie { session, raison };
+            self.send_to(s.aide, &fin);
+            self.send_to(s.depanneur, &fin);
+        }
+    }
+
     /// Termine la diffusion éventuelle de ce compte et le retire de tous les
     /// publics. Toutes les sorties de salon vocal passent ici — sortie
     /// volontaire, changement de salon, déplacement par un modérateur,
@@ -1885,6 +1906,7 @@ impl AppState {
         // nouvelle.
         self.fin_de_streams(user_id);
         self.rebuild_voice_routes();
+        self.fin_des_aides(user_id);
         // La liste du serveur change pour tout le monde — mais une seule
         // fiche a bougé : celle qui vient de passer hors ligne. Le compte
         // reste dans la liste, éteint, comme le ferait un roster complet.
@@ -2097,6 +2119,7 @@ mod tests {
             matchs_groupe: true,
             claude: true,
             modules: true,
+            depannage: Some(ki_protocol::ConfigDepannage { hote: "h".repeat(253), cle: "=".repeat(100) }),
             protocole: ki_protocol::PROTOCOLE,
         };
         assert!(encode(&welcome).is_some(), "le Welcome dépasse MAX_LINE");

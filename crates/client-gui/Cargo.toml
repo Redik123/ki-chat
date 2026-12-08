@@ -170,6 +170,9 @@ windows = { version = "0.62", features = [
     # CreateToolhelp32Snapshot : une instance d'avant 0.1.45 figée n'affiche
     # pas son numéro — on la retrouve par le nom de son exécutable.
     "Win32_System_Diagnostics_ToolHelp",
+    # CreateJobObjectW : le RustDesk de l'aide à distance tourne dans un job
+    # qui l'arrête avec la session — ou avec ki-chat (rustdesk.rs).
+    "Win32_System_JobObjects",
     # CoInitializeEx + CoCreateInstance(TaskbarList) : l'interface
     # ITaskbarList (Win32_UI_Shell) retire et remet le bouton de la barre
     # des tâches quand ki-chat se réduit dans la zone de notification.

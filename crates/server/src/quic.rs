@@ -498,6 +498,8 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
         claude: state.claude.actif(),
         // Et le catalogue des modules, à qui le demande.
         modules: true,
+        // Et le serveur RustDesk du groupe, s'il en a un.
+        depannage: state.aide.config(),
         // Sa version du protocole : un client en retard le dira.
         protocole: ki_protocol::PROTOCOLE,
     });
@@ -3878,6 +3880,65 @@ fn handle_msg(
                     let _ = tx.send(ServerMsg::CatalogueRefuse { raison: e });
                 }
             });
+        }
+        ClientMsg::DemanderAide { depanneur, id_rustdesk, admin } => {
+            let refus = |raison: &str| {
+                let _ = tx.send(ServerMsg::AideRefusee { raison: raison.into() });
+            };
+            // Le dépanneur doit être là, et avoir le droit de dépanner :
+            // lus en une prise du verrou des connectés, relâché avant tout
+            // envoi.
+            let cible = {
+                let users = state.users.lock().unwrap();
+                users.get(&depanneur).map(|u| (u.username.clone(), ki_protocol::perm::has(u.perms, ki_protocol::perm::DEPANNER)))
+            };
+            let depanneur_nom = match cible {
+                None => return refus("ce dépanneur n'est pas connecté"),
+                Some((_, false)) => return refus("ce membre ne peut pas dépanner"),
+                Some((nom, true)) => nom,
+            };
+            let session = crate::aide::Session {
+                aide: user_id,
+                aide_nom: username.to_string(),
+                depanneur,
+                depanneur_nom: depanneur_nom.clone(),
+                id_rustdesk,
+                creee: std::time::Instant::now(),
+                prise: false,
+            };
+            match state.aide.ouvrir(session) {
+                Ok(session) => {
+                    let detail = if admin { "avec élévation" } else { "" };
+                    state.audit.record("aide.demande", username, &depanneur_nom, detail);
+                    let _ = tx.send(ServerMsg::AideEnvoyee { session, depanneur });
+                    state.send_to(
+                        depanneur,
+                        &ServerMsg::AideDemandee { session, de: user_id, nom: username.to_string(), admin },
+                    );
+                }
+                Err(raison) => refus(&raison),
+            }
+        }
+        ClientMsg::PrendreLaMain { session } => match state.aide.prendre(session, user_id) {
+            Ok(s) => {
+                state.audit.record("aide.debut", username, &s.aide_nom, "");
+                // L'identifiant à cet appareil seul : celui qui a cliqué.
+                let _ = tx.send(ServerMsg::AideConnecter { session, id_rustdesk: s.id_rustdesk });
+                state.send_to(s.aide, &ServerMsg::AidePrise { session });
+                state.send_to(user_id, &ServerMsg::AidePrise { session });
+            }
+            Err(raison) => {
+                let _ = tx.send(ServerMsg::AideRefusee { raison });
+            }
+        },
+        ClientMsg::FinAide { session } => {
+            if let Some(s) = state.aide.finir(session, user_id) {
+                let raison = s.raison_de_fin(user_id);
+                state.audit.record("aide.fin", &s.aide_nom, &s.depanneur_nom, &raison);
+                let fin = ServerMsg::AideFinie { session, raison };
+                state.send_to(s.aide, &fin);
+                state.send_to(s.depanneur, &fin);
+            }
         }
         ClientMsg::ClaudeRegler { modele, par_jour } => {
             if !state.est_proprietaire(user_id) {

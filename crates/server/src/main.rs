@@ -14,6 +14,9 @@
 //!   KI_HENRIK_KEY       clé HenrikDev pour les fiches VALORANT (sinon data/henrik.key ; absente : liaisons fermées)
 //!   KI_ANTHROPIC_KEY    clé d'API Anthropic pour le salon Claude (sinon
 //!                       data/anthropic.key ; absente : pas de salon Claude)
+//!   KI_RUSTDESK_HOST    le serveur RustDesk du groupe (ex. ts.baws.fun) et
+//!   KI_RUSTDESK_KEY     sa clé publique, pour l'aide à distance ; il faut les
+//!                       deux, sinon pas d'aide à distance (voir `aide`)
 //!   KI_CLAUDE_WEB       les sites où Claude peut chercher sur internet, séparés
 //!                       par des virgules (défaut : une liste de sites de
 //!                       confiance, voir `claude`) ; 0 : pas de recherche
@@ -64,6 +67,7 @@ mod pokes;
 mod medias;
 mod meta;
 mod modules;
+mod aide;
 mod musique;
 mod porte;
 mod processus;

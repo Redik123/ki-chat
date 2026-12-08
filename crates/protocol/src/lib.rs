@@ -65,6 +65,9 @@ pub mod perm {
     pub const DELETE_MESSAGES: u64 = 1 << 15;
     /// Piloter le bot musique : lecture, file d'attente, volume global.
     pub const CONTROL_MUSIC: u64 = 1 << 16;
+    /// Recevoir les demandes d'aide et prendre la main à distance (RustDesk)
+    /// sur le PC de qui l'a demandé — avec son accord, à chaque fois.
+    pub const DEPANNER: u64 = 1 << 17;
     /// Tout permis. Placé au bit de poids fort pour que les permissions
     /// futures remplissent le bas sans jamais entrer en collision.
     pub const ADMINISTRATOR: u64 = 1 << 63;
@@ -82,6 +85,7 @@ pub mod perm {
     /// sous son propre rang. La règle vit ici pour que le serveur la fasse
     /// respecter et que l'interface cesse de proposer ce qui sera refusé.
     pub const NOT_FOR_EVERYONE: u64 = ADMINISTRATOR
+        | DEPANNER
         | CONTROL_MUSIC
         | MANAGE_ROLES
         | MANAGE_CHANNELS
@@ -113,6 +117,7 @@ pub mod perm {
         (MOVE_MEMBERS, "Déplacer en vocal", "changer quelqu'un de salon vocal, ou l'en sortir"),
         (DELETE_MESSAGES, "Supprimer les messages", "effacer les messages des autres"),
         (CONTROL_MUSIC, "Contrôler la musique", "piloter le bot musique : lecture, file, volume"),
+        (DEPANNER, "Dépanner", "recevoir les demandes d'aide et prendre la main sur un PC, avec l'accord de la personne à chaque fois"),
         (ADMINISTRATOR, "Administrateur", "toutes les permissions, présentes et futures"),
     ];
 
@@ -647,6 +652,21 @@ pub enum ClientMsg {
     /// `ServerMsg::CatalogueRefuse` sinon. À n'envoyer qu'à un serveur qui
     /// l'annonce (`Welcome::modules`).
     PublierCatalogue { catalogue: CatalogueSigne },
+    /// Demander de l'aide à un dépanneur (un membre qui a
+    /// `perm::DEPANNER`) : le RustDesk de ce PC tourne déjà, en attente,
+    /// et `id_rustdesk` est son identifiant. Le serveur ne le transmet
+    /// qu'au dépanneur qui prendra la main. `admin` : la personne a accepté
+    /// l'élévation au lancement de RustDesk. Réponse : `AideEnvoyee` ou
+    /// `AideRefusee`. À n'envoyer qu'à un serveur qui annonce
+    /// `Welcome::depannage`.
+    DemanderAide { depanneur: UserId, id_rustdesk: String, admin: bool },
+    /// Dépanneur : prendre la demande `session`. Réponse : `AideConnecter`
+    /// à cet appareil seul, `AidePrise` aux deux membres — ou
+    /// `AideRefusee`.
+    PrendreLaMain { session: u64 },
+    /// L'un ou l'autre : refuser, annuler ou terminer la session. Les deux
+    /// reçoivent `AideFinie`.
+    FinAide { session: u64 },
     /// Keepalive.
     Ping,
 }
@@ -654,6 +674,38 @@ pub enum ClientMsg {
 /// Le catalogue des modules tel qu'il voyage : son texte, à l'octet près
 /// (c'est lui qui est signé), et sa signature en hexadécimal. Le format et
 /// la vérification vivent dans `crates/modules`.
+/// Le serveur RustDesk du groupe, tel que le donne le serveur ki-chat
+/// (`KI_RUSTDESK_HOST`, `KI_RUSTDESK_KEY`) : son adresse et sa clé
+/// publique. La clé ne protège rien du chiffrement, mais c'est elle qui
+/// tient les inconnus à l'écart du serveur RustDesk : elle ne va qu'aux
+/// membres.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigDepannage {
+    pub hote: String,
+    pub cle: String,
+}
+
+impl ConfigDepannage {
+    /// Une adresse de machine (lettres, chiffres, `.`, `-`, `:` pour un
+    /// port) et une clé en base64, comme les écrit RustDesk : rien d'autre
+    /// ne part dans un nom de fichier ni dans une ligne de commande.
+    pub fn valide(&self) -> bool {
+        let hote = !self.hote.is_empty()
+            && self.hote.len() <= 253
+            && self.hote.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'));
+        let cle = (20..=100).contains(&self.cle.len())
+            && self.cle.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
+        hote && cle
+    }
+}
+
+/// Un identifiant RustDesk : des chiffres en général, parfois des lettres
+/// et `_` (identifiant choisi), de 6 à 16 caractères. Rien d'autre ne
+/// passe dans une ligne de commande.
+pub fn id_rustdesk_valide(id: &str) -> bool {
+    (6..=16).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogueSigne {
     pub texte: String,
@@ -854,6 +906,12 @@ pub enum ServerMsg {
         /// l'accueil est déjà près de sa borne.
         #[serde(default)]
         modules: bool,
+        /// Le serveur RustDesk du groupe, si ce serveur ki-chat en a un : de
+        /// quoi demander de l'aide et dépanner (`ClientMsg::DemanderAide`).
+        /// Seuls les membres le reçoivent ; un serveur antérieur, ou sans
+        /// serveur RustDesk, ne pose pas le champ (depuis 0.2.3).
+        #[serde(default)]
+        depannage: Option<ConfigDepannage>,
         /// La version du protocole que parle le serveur ([`PROTOCOLE`]) ; 0
         /// pour un serveur antérieur. Plus haute que celle du client : le
         /// client est en retard, et le dit.
@@ -1341,6 +1399,24 @@ pub enum ServerMsg {
     /// dépassée, signature fausse…). Un `Error` aurait fait l'affaire pour
     /// l'affichage, pas pour rattacher le refus à la publication en cours.
     CatalogueRefuse { raison: String },
+    /// Ta demande d'aide est partie : `session` la désigne désormais.
+    AideEnvoyee { session: u64, depanneur: UserId },
+    /// Ta demande d'aide, ou ta prise en main, n'a pas abouti : `raison`
+    /// dit pourquoi, en toutes lettres et en français.
+    AideRefusee { raison: String },
+    /// Au dépanneur : `nom` demande ton aide. L'identifiant RustDesk ne
+    /// viendra qu'avec `AideConnecter`, si tu prends la main.
+    AideDemandee { session: u64, de: UserId, nom: String, admin: bool },
+    /// Aux deux membres : le dépanneur a pris la main — chez la personne
+    /// aidée, RustDesk va demander d'accepter.
+    AidePrise { session: u64 },
+    /// À l'appareil du dépanneur qui a pris la main : de quoi lancer
+    /// RustDesk vers la personne aidée.
+    AideConnecter { session: u64, id_rustdesk: String },
+    /// Aux deux membres : la session est finie (refusée, annulée,
+    /// terminée, personne parti) — chez la personne aidée, RustDesk
+    /// s'arrête.
+    AideFinie { session: u64, raison: String },
     /// Réponse au Ping.
     Pong,
 }
@@ -6798,6 +6874,50 @@ mod tests {
             panic!("pas un CatalogueRefuse")
         };
         assert_eq!(raison, "série 1 déjà publiée");
+    }
+
+    /// Ce qui part dans un nom de fichier ou une ligne de commande chez un
+    /// membre est borné ici, des deux côtés.
+    #[test]
+    fn la_config_et_l_identifiant_rustdesk_sont_bornes() {
+        let bonne = ConfigDepannage {
+            hote: "ts.baws.fun".into(),
+            cle: "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=".into(),
+        };
+        assert!(bonne.valide());
+        assert!(ConfigDepannage { hote: "ts.baws.fun:21116".into(), ..bonne.clone() }.valide());
+        for hote in ["", "ts.baws.fun,key=autre", "a b", "ts.baws.fun\\..\\x", "hôte.fr"] {
+            assert!(!ConfigDepannage { hote: hote.into(), ..bonne.clone() }.valide(), "{hote}");
+        }
+        for cle in ["court", "clé avec espace et assez longue pour passer", "x--y,host=ailleurs.fun,abcdefgh"] {
+            assert!(!ConfigDepannage { cle: cle.into(), ..bonne.clone() }.valide(), "{cle}");
+        }
+        assert!(id_rustdesk_valide("123456789"));
+        assert!(id_rustdesk_valide("drion_pc"));
+        for id in ["12345", "12345678901234567", "123 456 789", "1234--quit", "1@ts.baws.fun"] {
+            assert!(!id_rustdesk_valide(id), "{id}");
+        }
+    }
+
+    /// Les messages de la demande d'aide gardent leurs noms sur le fil, et
+    /// un accueil sans `depannage` (serveur antérieur) se lit sans lui.
+    #[test]
+    fn les_messages_de_l_aide_a_distance() {
+        let json = serde_json::to_string(&ClientMsg::DemanderAide {
+            depanneur: 2,
+            id_rustdesk: "123456789".into(),
+            admin: true,
+        })
+        .unwrap();
+        assert_eq!(json, r#"{"type":"demander_aide","depanneur":2,"id_rustdesk":"123456789","admin":true}"#);
+        let json = serde_json::to_string(&ServerMsg::AideFinie { session: 7, raison: "fini".into() }).unwrap();
+        assert_eq!(json, r#"{"type":"aide_finie","session":7,"raison":"fini"}"#);
+        let ServerMsg::AideConnecter { session, id_rustdesk } =
+            serde_json::from_str(r#"{"type":"aide_connecter","session":3,"id_rustdesk":"987654321"}"#).unwrap()
+        else {
+            panic!("pas un AideConnecter")
+        };
+        assert_eq!((session, id_rustdesk.as_str()), (3, "987654321"));
     }
 
     /// Et dans l'autre sens : un serveur antérieur ne connaît ni le motif

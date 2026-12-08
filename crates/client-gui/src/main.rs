@@ -31,6 +31,10 @@ mod loupedeck;
 mod mcp;
 mod modules;
 mod modules_ui;
+mod rustdesk;
+// L'aide à distance : la mécanique, puis ses fenêtres.
+mod aide;
+mod aide_ui;
 mod loupedeck_config;
 mod loupedeck_page;
 mod loupedeck_ui;
@@ -769,6 +773,8 @@ struct KiApp {
     /// Les modules (RustDesk…) : le catalogue du serveur, ce qui est
     /// installé, le travail en cours.
     modules: modules::Gestionnaire,
+    /// L'aide à distance par RustDesk, des deux côtés.
+    aide: aide::Aide,
     /// Ce que le registre dit du démarrage avec Windows, relu à l'ouverture
     /// des réglages et après chaque changement.
     demarrage_windows: Option<demarrage::Etat>,
@@ -1128,6 +1134,7 @@ impl KiApp {
             link: net::VoiceLink::default(),
             claude: claude_ui::Claude::default(),
             modules: modules::Gestionnaire::charger(&get("modules_series", ""), &get("modules_refus", "")),
+            aide: aide::Aide::nouvelle(),
             demarrage_windows: None,
             echelle_posee: 1.0,
             fenetre_a_verifier: 0,
@@ -2724,6 +2731,9 @@ impl KiApp {
         self.session.connect_started = None;
         self.session.welcomed = false;
         self.modules.sur_deconnexion();
+        // La connexion tombée a fini nos sessions d'aide chez le serveur :
+        // RustDesk s'arrête ici aussi.
+        self.aide.sur_deconnexion();
 
         // --- Identité et droits ---
         self.session.my_id = None;
@@ -4258,6 +4268,7 @@ impl KiApp {
         #[cfg(all(debug_assertions, windows))]
         self.mcp_tick(ctx);
         self.envoyer_liens_prets();
+        self.tick_aide(ctx);
         // Après les messages reçus : c'est eux qui programment les `Lu`.
         self.tick_lus(ctx);
         self.check_connect_timeout();
@@ -4488,6 +4499,9 @@ impl KiApp {
         if self.session.welcomed && matches!(self.updater.status(), update::Status::Idle) {
             self.fenetre_proposition_module(ctx);
         }
+        if self.session.welcomed {
+            self.fenetres_aide(ctx);
+        }
         self.zone_dialogue_window(ctx);
 
         // Ce que l'appli a à dire sans qu'on l'ait demandé — « connexion
@@ -4620,6 +4634,11 @@ impl KiApp {
         let regard = self.regard.flux.take();
         if let Some(r) = &regard {
             self.send(ClientMsg::Unwatch { stream_id: r.stream_id });
+        }
+        // Une aide à distance en cours : RustDesk s'arrête, ses réglages
+        // sont remis, et le serveur l'apprend.
+        if let Some(fin) = self.aide.a_la_fermeture() {
+            self.send(fin);
         }
         if let Some(mut conn) = self.session.conn.take() {
             conn.quitter_borne(FERMETURE_CONNEXION);

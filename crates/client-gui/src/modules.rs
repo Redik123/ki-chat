@@ -130,7 +130,7 @@ pub(crate) fn installe(racine: &Path, module: &ModuleConnu) -> Option<Installe> 
 }
 
 /// Écrit un petit fichier d'un coup : à côté, puis renommé par-dessus.
-fn ecrire_atomique(chemin: &Path, contenu: &[u8]) -> std::io::Result<()> {
+pub(crate) fn ecrire_atomique(chemin: &Path, contenu: &[u8]) -> std::io::Result<()> {
     let provisoire = chemin.with_extension("ecriture");
     std::fs::write(&provisoire, contenu)?;
     std::fs::rename(&provisoire, chemin)
@@ -379,6 +379,9 @@ pub(crate) struct Gestionnaire {
     /// La proposition de mise à jour a été fermée pour cette session.
     pub(crate) proposition_fermee: bool,
     pub(crate) publication: Publication,
+    /// Une aide à distance est en cours chez nous : RustDesk ne s'installe,
+    /// ne se met à jour ni ne se désinstalle sous elle.
+    pub(crate) en_session: bool,
 }
 
 impl Gestionnaire {
@@ -414,6 +417,7 @@ impl Gestionnaire {
             fini_vu: true,
             proposition_fermee: false,
             publication: Publication::default(),
+            en_session: false,
         }
     }
 
@@ -438,6 +442,13 @@ impl Gestionnaire {
     /// Ce qui est installé de ce module.
     pub(crate) fn installe(&self, id: &str) -> Option<&Installe> {
         self.installes.get(id)
+    }
+
+    /// Le fichier installé de ce module, à lancer.
+    pub(crate) fn executable(&self, id: &str) -> Option<PathBuf> {
+        let module = connu(id)?;
+        let installe = self.installes.get(id)?;
+        Some(racine()?.join(module.id).join(&installe.version).join(module.fichier))
     }
 
     /// L'accueil d'un serveur : sert-il des modules ? S'il en sert, le
@@ -507,7 +518,10 @@ impl Gestionnaire {
     /// donne une autre version — plus récente, ou plus ancienne si drion l'a
     /// voulu — que l'on n'a pas refusée. Jamais pendant un travail.
     pub(crate) fn proposition(&self) -> Option<(&'static ModuleConnu, Entree, String)> {
-        if self.proposition_fermee || !matches!(*self.travail.lock().unwrap(), Travail::Rien | Travail::Fini { .. }) {
+        if self.proposition_fermee
+            || self.en_session
+            || !matches!(*self.travail.lock().unwrap(), Travail::Rien | Travail::Fini { .. })
+        {
             return None;
         }
         CONNUS.iter().find_map(|m| {
@@ -543,8 +557,9 @@ impl Gestionnaire {
         }
     }
 
+    /// Un travail tourne, ou une aide à distance : pas d'autre geste.
     pub(crate) fn occupe(&self) -> bool {
-        matches!(*self.travail.lock().unwrap(), Travail::EnCours { .. })
+        self.en_session || matches!(*self.travail.lock().unwrap(), Travail::EnCours { .. })
     }
 
     /// Lance un travail sur un fil : il rend son message de réussite.

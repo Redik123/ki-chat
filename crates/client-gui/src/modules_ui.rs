@@ -62,6 +62,10 @@ impl KiApp {
         }
         ui.add_space(espace::L);
 
+        if self.modules.en_session {
+            ui::bandeau(ui, Ton::Info, "Une aide à distance est en cours : RustDesk reste tel quel jusqu'à la fin.");
+            ui.add_space(espace::L);
+        }
         let travail = self.modules.travail();
         let occupe = self.modules.occupe();
         for module in self.modules.a_montrer() {

@@ -142,6 +142,12 @@ impl KiApp {
             ServerMsg::CatalogueRefuse { raison } => {
                 self.modules.publication_refusee(ki_protocol::safe_display(&raison, 300));
             }
+            ServerMsg::AideEnvoyee { .. }
+            | ServerMsg::AideRefusee { .. }
+            | ServerMsg::AideDemandee { .. }
+            | ServerMsg::AidePrise { .. }
+            | ServerMsg::AideConnecter { .. }
+            | ServerMsg::AideFinie { .. } => self.recu_aide(msg),
             ServerMsg::PorteOuverte { .. }
             | ServerMsg::PorteDemande { .. }
             | ServerMsg::PorteEtat { .. }
@@ -175,6 +181,7 @@ impl KiApp {
                 matchs_groupe,
                 claude,
                 modules,
+                depannage,
                 protocole,
                 ..
             } => {
@@ -234,6 +241,9 @@ impl KiApp {
                 if self.modules.sur_bienvenue(modules) {
                     self.send(ClientMsg::DemanderCatalogue);
                 }
+                // Et pour l'aide à distance : le serveur RustDesk du groupe,
+                // s'il en a un.
+                self.aide.sur_bienvenue(depannage);
                 // Et pour nos comptes Riot, qu'il envoie juste après.
                 self.donnees_valo.serveur_comptes_joues = comptes_joues;
                 self.donnees_valo.mes_comptes.clear();

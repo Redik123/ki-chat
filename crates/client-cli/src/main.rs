@@ -185,6 +185,14 @@ async fn main() -> anyhow::Result<()> {
                 | ServerMsg::ClaudeMembres { .. }
                 | ServerMsg::CatalogueModules { .. }
                 | ServerMsg::CatalogueRefuse { .. } => {}
+                // L'aide à distance : montrée telle quelle, pour les essais
+                // (`/aide`, `/prendre`, `/finaide`). Rien ne se lance ici.
+                msg @ (ServerMsg::AideEnvoyee { .. }
+                | ServerMsg::AideRefusee { .. }
+                | ServerMsg::AideDemandee { .. }
+                | ServerMsg::AidePrise { .. }
+                | ServerMsg::AideConnecter { .. }
+                | ServerMsg::AideFinie { .. }) => println!("* aide : {msg:?}"),
                 ServerMsg::History { messages } => {
                     for m in messages {
                         println!("  [ancien] <{}> {}", m.username, m.text);
@@ -653,6 +661,37 @@ async fn main() -> anyhow::Result<()> {
                 },
                 _ => {
                     eprintln!("! usage : /kick <id utilisateur> [motif]");
+                    continue;
+                }
+            }
+        } else if let Some(rest) = line.strip_prefix("/aide ") {
+            // `/aide <id du dépanneur> <identifiant RustDesk> [admin]` : une
+            // demande d'aide, sans RustDesk — pour essayer l'autre côté.
+            let parts: Vec<&str> = rest.split_whitespace().collect();
+            match (parts.first().map(|p| p.parse()), parts.get(1)) {
+                (Some(Ok(depanneur)), Some(id)) => ClientMsg::DemanderAide {
+                    depanneur,
+                    id_rustdesk: id.to_string(),
+                    admin: parts.get(2) == Some(&"admin"),
+                },
+                _ => {
+                    eprintln!("! usage : /aide <id du dépanneur> <identifiant RustDesk> [admin]");
+                    continue;
+                }
+            }
+        } else if let Some(rest) = line.strip_prefix("/prendre ") {
+            match rest.trim().parse() {
+                Ok(session) => ClientMsg::PrendreLaMain { session },
+                Err(_) => {
+                    eprintln!("! usage : /prendre <session>");
+                    continue;
+                }
+            }
+        } else if let Some(rest) = line.strip_prefix("/finaide ") {
+            match rest.trim().parse() {
+                Ok(session) => ClientMsg::FinAide { session },
+                Err(_) => {
+                    eprintln!("! usage : /finaide <session>");
                     continue;
                 }
             }

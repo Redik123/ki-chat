@@ -74,7 +74,7 @@ vu dans le code est marqué **vérifié** (sur `main` au 8 décembre).
   release est ensuite copiée sur la forge.
 - **Les permissions** en bits `u64` dans `crates/protocol/src/lib.rs`
   (dernière : `CONTROL_MUSIC = 1 << 16` ; `ADMINISTRATOR = 1 << 63` ;
-  liste `NOT_FOR_EVERYONE`). Le bit 17 est libre.
+  liste `NOT_FOR_EVERYONE`).
 - **L'audit append-only** (`crates/server/src/audit.rs`,
   `data/audit.jsonl`) et ses verbes stables non traduits (`invite.create`,
   `member.ban`, `musique.ajouter`…), consultable avec `VIEW_AUDIT_LOG`.
@@ -132,26 +132,47 @@ vu dans le code est marqué **vérifié** (sur `main` au 8 décembre).
   signé, qui commence lui aussi par `MZ`, serait accepté comme nouveau
   `ki-chat.exe`.
 
-### Le flux « Demander de l'aide »
+### Le flux « Demander de l'aide » — écrit le 8 décembre, à essayer avec un pote
 
-1. Le pote clique **Demander de l'aide** et choisit un dépanneur (un
-   membre qui a la permission dédiée).
-2. Chez le pote, ki-chat lance RustDesk en mode portable, configuré sur
-   notre serveur (hôte + clé publique), avec validation par clic.
-3. ki-chat lit l'ID RustDesk (`--get-id`) et l'envoie au dépanneur, et à
-   lui seul, via le serveur ki-chat.
-4. Le dépanneur clique **Prendre la main** : son ki-chat lance
-   `rustdesk --connect <ID>`.
-5. Chez le pote, RustDesk affiche sa fenêtre d'acceptation ; le pote
-   accepte.
-6. Fin de session (bouton dans le ki-chat de l'un ou de l'autre, ou
-   fermeture de RustDesk) : ki-chat arrête le processus RustDesk chez le
-   pote. Plus rien n'attend de connexion.
-7. Le serveur ki-chat écrit dans l'audit : qui a demandé, à qui, début,
-   fin.
+Sous Windows (`crates/client-gui/src/aide.rs`, `aide_ui.rs`,
+`rustdesk.rs` ; `crates/server/src/aide.rs`) :
 
-Une demande restée sans réponse expire au bout de quelques minutes et
-arrête RustDesk de la même façon.
+1. Le pote ouvre le menu d'un dépanneur connecté (un membre qui a la
+   permission **Dépanner**, `perm::DEPANNER`, ou administrateur) et clique
+   **Demander de l'aide**. Il coche, s'il le veut, **Autoriser les actions
+   administrateur** (décision de drion : le pote choisit). RustDesk pas
+   encore installé : la fenêtre l'installe.
+2. Son ki-chat lance le module sous un second nom (un lien physique) qui
+   porte la config du serveur du groupe : `rustdesk--<config>--.exe`, ou
+   `rustdesk-qs--<config>--.exe` pour l'élévation, que Windows fait
+   confirmer au lancement. Le temps de la session, ki-chat pose dans
+   `%APPDATA%\RustDesk\config\RustDesk2.toml` notre serveur, la
+   validation par clic et le mot de passe à usage unique, après en avoir
+   gardé une copie (`%LOCALAPPDATA%\ki-chat\aide-a-distance`) qu'il remet
+   à la fin — ou au démarrage suivant, si ki-chat s'est arrêté net.
+3. Un RustDesk déjà ouvert chez le pote (décision de drion : **lui faire
+   quitter le sien**) : ki-chat le lui dit et ne lance rien. Installé sur
+   la machine, RustDesk ignore l'élévation : la fenêtre le dit.
+4. ki-chat lit l'ID (`--get-id`) et envoie la demande ; le serveur la
+   montre au dépanneur (son, clignotement, overlay), sans l'ID.
+5. Le dépanneur clique **Prendre la main** : le serveur donne l'ID à cet
+   appareil seul, qui lance `--connect <ID> --request-approval`. Chez le
+   pote, RustDesk demande d'accepter. Un RustDesk du dépanneur réglé sur
+   un autre serveur raterait la connexion : sa fenêtre le signale.
+6. La fin : **Terminer** d'un côté ou de l'autre, RustDesk fermé par le
+   pote, 5 minutes sans réponse, départ du pote, fermeture de ki-chat.
+   RustDesk tourne dans un job Windows : il s'arrête avec la session, ou
+   avec ki-chat, même tué. Pendant la session, le module ne bouge pas
+   (ni mise à jour, ni désinstallation).
+7. L'audit : `aide.demande` (« avec élévation » si cochée), `aide.debut`,
+   `aide.fin` (avec la raison).
+
+La stack : `KI_RUSTDESK_HOST` et `KI_RUSTDESK_KEY`, les deux ou rien
+(vides : pas de dépannage, rien d'autre ne change). L'accueil les donne
+aux membres connectés ; l'ID RustDesk ne vit que dans la mémoire du
+serveur, le temps de la session. La clé ne protège rien du chiffrement,
+mais c'est elle qui tient les inconnus à l'écart du serveur RustDesk :
+jamais dans le dépôt, jamais à qui n'est pas membre.
 
 ### Le gestionnaire de modules — livré le 8 décembre
 
@@ -168,13 +189,6 @@ jetable (`KI_CLE_MODULES_ESSAI`, lue en debug seulement).
 
 Ce qui en reste pour la suite :
 
-- **Jamais de proposition pendant une session d'aide** (étape 3) : ni
-  fenêtre de mise à jour, ni changement de version pendant que RustDesk
-  tourne. La désinstallation refuse déjà un exécutable ouvert.
-- **L'intégration RustDesk** (étape 3) — ce que ki-chat règle à la place
-  du pote : serveur d'ID et clé publique, validation par clic, mot de
-  passe à usage unique seulement (jamais de permanent). Les valeurs
-  viennent du serveur ki-chat (voir ci-dessous).
 - **macOS** (étape 4) : RustDesk est livré en `.dmg`, pas en archive :
   monter, copier `RustDesk.app`, démonter. Au premier lancement, macOS
   demande Enregistrement de l'écran et Accessibilité : prévoir un écran
@@ -186,24 +200,6 @@ Ce qui en reste pour la suite :
 - **À régler une fois par drion sur GitHub**, avant le premier
   catalogue : ajouter la règle de tag `modules-*` aux tags permis de
   l'environnement `release` (`deploy/SIGNATURE.md`).
-
-### Côté serveur ki-chat
-
-- **Une nouvelle permission** (le bit 17, nom à choisir, dans
-  `NOT_FOR_EVERYONE`) : qui peut recevoir des demandes d'aide.
-- **Des messages de protocole** : demande d'aide, réponse (acceptée,
-  refusée, expirée), transmission de l'ID RustDesk au seul dépanneur
-  choisi, fin de session. L'ID ne fait que transiter, il n'est pas
-  stocké. Comme toujours : champs nouveaux en `#[serde(default)]`, et un
-  client d'avant doit pouvoir se connecter sans rien voir.
-- **Des verbes d'audit** pour la demande, le début et la fin.
-- **Deux variables de stack**, par exemple `KI_RUSTDESK_HOST`
-  (`ts.baws.fun`) et `KI_RUSTDESK_KEY` (la clé publique du serveur
-  RustDesk). Vides : pas de dépannage, rien d'autre ne change. Le serveur
-  les transmet aux clients connectés, qui configurent RustDesk avec. La
-  clé ne protège rien du chiffrement, mais c'est elle qui tient les
-  inconnus à l'écart du serveur RustDesk : jamais dans le dépôt, jamais
-  à qui n'est pas membre.
 
 Le serveur RustDesk n'a aucun lien avec le serveur ki-chat : il met les
 PC en relation et relaie, c'est tout.
@@ -235,8 +231,9 @@ drion.
 
 1. ~~Le serveur RustDesk~~ : fait et essayé le 8 décembre.
 2. ~~Le catalogue et le gestionnaire~~ : fait et essayé le 8 décembre.
-3. **Le flux « Demander de l'aide »**, sous Windows : protocole,
-   permission, interface, audit.
+3. **Le flux « Demander de l'aide »**, sous Windows : écrit le
+   8 décembre ; reste l'essai avec un pote (build local), puis la
+   publication.
 4. **macOS** : `.dmg`, autorisations guidées.
 5. **ki-studio** entre dans le catalogue, au même format.
 
@@ -249,20 +246,13 @@ drion.
 
 ### Ce qui reste ouvert
 
-- **Les options exactes de la version de RustDesk visée**, à tester avant
-  d'écrire le code : `--get-id` en mode portable, `--connect <ID>` sans
-  mot de passe quand la validation est au clic, et comment poser la
-  config **sans droits admin** en portable (fichier `RustDesk2.toml` du
-  profil, ou `--config`, qui peut exiger l'admin).
-- **Un pote qui a déjà RustDesk installé** : la config du portable
-  vit-elle au même endroit que la sienne ? Ne jamais écraser ses réglages
-  sans le lui dire.
-- **L'élévation sous Windows** : en portable sans admin, les fenêtres UAC
-  n'apparaissent pas chez le dépanneur et la souris est ignorée dans les
-  fenêtres lancées en admin. Élever au lancement (nom de fichier contenant
-  `-qs-`, depuis la 1.4.6) ou à la demande pendant la session : à
-  choisir. L'UAC validé par le pote est un consentement de plus.
-- **Le nom de la permission** et ceux des verbes d'audit.
+- **À voir pendant l'essai avec un pote** : que le service lancé par
+  l'élévation (hors du job de ki-chat) s'arrête bien avec la session ;
+  un pote qui a RustDesk installé (son service à arrêter le temps de
+  l'aide, puis à relancer) ; la connexion entre deux box différentes.
+- **Pas sur mobile** : l'appli Android ne demande ni ne donne d'aide, et
+  une demande adressée à un dépanneur connecté depuis son seul téléphone
+  n'y apparaît pas (elle expire au bout de 5 minutes).
 
 ---
 

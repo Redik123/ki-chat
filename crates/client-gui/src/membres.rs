@@ -568,6 +568,22 @@ impl KiApp {
                     }
                 });
             }
+            // L'aide à distance : à un dépanneur connecté, sur un serveur
+            // qui a un serveur RustDesk. C'est toujours l'aidé qui demande.
+            if !is_me && m.online && self.aide.disponible() && self.peut_depanner(m) {
+                ui.add_space(espace::XS);
+                let occupe = self.aide.demande_active();
+                let bouton = ui::Bouton::new("Demander de l'aide").icone(Icon::Screen).actif(!occupe).show(ui);
+                let bouton = if occupe {
+                    bouton.on_disabled_hover_text("une demande d'aide est déjà en cours")
+                } else {
+                    bouton.on_hover_text("il pourra prendre la main sur ton PC, avec ton accord")
+                };
+                if bouton.clicked() {
+                    self.aide.ouvrir(m.user_id, m.username.clone());
+                    ui.close();
+                }
+            }
 
             // Ce que le rang masque se dit, chiffres à l'appui : sans ce mot,
             // un modérateur face à un égal voyait le menu d'un simple membre
