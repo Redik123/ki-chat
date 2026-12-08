@@ -1,10 +1,10 @@
 # Plan — ce qui reste à faire dans ki-chat
 
 Le seul plan du dépôt. Il remplace, le 8 décembre 2026, les huit plans et
-audits d'avant (liste et moyen de les relire à la fin). Chaque point a été
-revérifié dans le code de `main` à cette date (commit `91acd61`) : n'est
-ici que ce qui n'est **pas fait**, ou fait à moitié, ou qui attend une
-décision de drion.
+audits d'avant (liste et moyen de les relire à la fin). État rapproché de
+`main` (`09b3486`, v0.2.3), des releases et de la forge le 8 décembre 2026.
+Il ne reste ici que les travaux ouverts, les essais à faire et les décisions
+à prendre.
 
 La règle pour la suite : **un point livré sort de ce fichier**, dans le
 commit qui le livre. Ce qui est fait se lit dans le README, dans `git log`
@@ -12,297 +12,22 @@ et dans les commentaires du code.
 
 ## Dans quel ordre
 
-1. **Les urgences**, avant toute fonction neuve :
-   - les durcissements de sécurité encore ouverts, suivis hors du dépôt
-     (voir « Sécurité ») ;
-   - vérifier l'adresse réelle des invités web derrière Caddy (voir
-     « Porte web ») ;
-   - vérifier le premier passage du filet de tests sur la forge
-     (voir « Robustesse »).
-2. **Le prochain chantier : les modules et le dépannage à distance**
-   (RustDesk piloté par ki-chat), ci-dessous en entier.
-3. **Les restes des chantiers livrés**, par domaine, au fil de l'eau.
-4. **Plus tard** : la feuille de route 0.2.2 et suivantes.
+1. **Les durcissements de sécurité** avant toute fonction neuve (voir
+   « Sécurité »).
+2. **Les restes des chantiers livrés**, par domaine, au fil de l'eau.
+3. **Plus tard** : voir la feuille de route en fin de plan.
 
 ---
 
-## Le prochain chantier : les modules et le dépannage à distance
+## Dépannage à distance — en pause
 
-C'est souvent drion qui répare les PC de ses potes. Aujourd'hui, ça passe
-par TeamViewer chez l'un, par un partage d'écran commenté chez l'autre. Le
-but : depuis ki-chat, un pote clique « Demander de l'aide », drion clique
-« Prendre la main », le pote accepte, et c'est parti — sans que le pote ait
-installé ou configuré quoi que ce soit à la main. Le moteur de la prise en
-main, c'est RustDesk, piloté par ki-chat.
-
-Pour que RustDesk arrive chez les potes sans prise de tête, ki-chat gagne
-un **gestionnaire de modules** : un petit catalogue, rempli par drion seul,
-d'où l'on installe et met à jour des programmes externes en un clic, déjà
-configurés. RustDesk est le premier module ; ki-studio et d'autres suivront
-avec le même format.
-
-Écrit le 8 décembre 2026 à partir d'une discussion avec drion. Ce qui a été
-vu dans le code est marqué **vérifié** (sur `main` au 8 décembre).
-
-### Ce qu'on veut
-
-- **Aucune prise en main sans l'accord de la personne, à chaque fois.**
-  C'est l'exigence n° 1, avant le confort.
-- **Zéro configuration pour le pote** : installer le module, cliquer
-  « Demander de l'aide ». Serveur, clé, réglages de sécurité : ki-chat
-  s'en charge.
-- **Des modules qui se mettent à jour depuis ki-chat**, comme ki-chat
-  lui-même : proposé, jamais imposé.
-- **Un seul format de module** : RustDesk aujourd'hui, ki-studio demain.
-- **Un serveur RustDesk à nous**, auto-hébergé, que personne d'autre ne
-  peut utiliser.
-
-### Ce que ki-chat a déjà (**vérifié** le 8 décembre)
-
-- **L'updater signé** (`crates/client-gui/src/update.rs`,
-  `deploy/SIGNATURE.md`) : clé publique Ed25519 gravée
-  (`RELEASE_PUBKEY_HEX`), manifeste signé qui lie plateforme, version et
-  SHA-256 de l'actif (`verifier_manifeste`), première ligne exigée
-  `ki-chat-maj 1`, contrôle de la forme du fichier (`MZ` sous Windows,
-  gzip sous macOS), refus explicite sans rien remplacer. Les releases sont
-  lues sur la forge du groupe d'abord, puis sur GitHub
-  (`ki_core::maj::SOURCES`). Installation dans le profil (`%LOCALAPPDATA%`,
-  `~/Applications`), remplacement par renommage, accord de l'utilisateur,
-  refus mémorisé par version (`update_skipped` dans les prefs).
-- **Le signeur** (`crates/signer`, mode
-  `--manifeste <plateforme> <version> <sortie> --cle-attendue`), dans un
-  travail isolé de `release.yml`, environnement GitHub `release` ; la
-  release est ensuite copiée sur la forge.
-- **Les permissions** en bits `u64` dans `crates/protocol/src/lib.rs`
-  (dernière : `CONTROL_MUSIC = 1 << 16` ; `ADMINISTRATOR = 1 << 63` ;
-  liste `NOT_FOR_EVERYONE`).
-- **L'audit append-only** (`crates/server/src/audit.rs`,
-  `data/audit.jsonl`) et ses verbes stables non traduits (`invite.create`,
-  `member.ban`, `musique.ajouter`…), consultable avec `VIEW_AUDIT_LOG`.
-- **La stack Portainer** (`deploy/docker-compose.yml`,
-  `deploy/stack.env.example`) et sa convention : une variable
-  d'environnement vide coupe la fonction, sans rien casser d'autre
-  (`KI_HENRIK_KEY`, `KI_ANTHROPIC_KEY`…).
-
-### Décisions prises avec drion
-
-1. **RustDesk reste un programme à part** : binaire officiel, non
-   modifié, lancé et piloté par ki-chat en ligne de commande. Aucun code
-   RustDesk dans ki-chat : RustDesk est sous AGPL-3.0, et le lier à
-   ki-chat rendrait ki-chat AGPL, ce qui fermerait la porte à la brique
-   intégrable dans les applis des autres.
-2. **Serveur : RustDesk Server OSS** (hbbs + hbbr), dans sa propre stack
-   Portainer (`deploy/rustdesk-server-stack.yml`). Il ne connaît aucun
-   utilisateur et n'en connaîtra pas : comptes, droits et journal restent
-   dans ki-chat. Pas de Server Pro, et pas d'API communautaire greffée
-   dessus (ce serait une deuxième base d'utilisateurs à tenir synchro).
-3. **Le catalogue est réservé à drion** : lui seul publie. Un module est
-   un exécutable natif sans bac à sable, qui peut tout ce que peut
-   l'utilisateur — donc pas de modules tiers. Si un jour on ouvre aux
-   autres, ce sera des plugins WASM, pas des exécutables.
-4. **On réutilise la chaîne de signature existante** : même clé, même
-   signeur, même environnement `release`. Pas de nouvel outil de mise à
-   jour (Velopack écarté : l'updater existe).
-5. **Desktop seulement** : Windows d'abord, macOS ensuite, Linux si c'est
-   simple. Rien sur iOS (RustDesk n'y sert qu'à contrôler un autre
-   appareil, et iOS ne lance pas d'exécutable téléchargé), rien sur
-   Android pour l'instant.
-6. **Le catalogue est servi par le serveur ki-chat, derrière deux
-   verrous** (8 décembre) : le workflow GitHub le signe après l'accord de
-   drion, puis le propriétaire du serveur le publie lui-même depuis
-   Administration → Modules ; chaque client revérifie la signature. Un
-   GitHub piraté peut signer des liens douteux, pas les publier ; un
-   serveur piraté peut publier, pas signer. Et un autre serveur, pour un
-   autre projet, pourra servir d'autres modules.
-
-### Lignes rouges
-
-- **Jamais d'accès sans surveillance.** Pas de mot de passe permanent,
-  pas de RustDesk installé en service, aucun processus RustDesk qui tourne
-  chez le pote en dehors d'une session qu'il a lancée.
-- **C'est toujours la personne aidée qui lance la demande.** Un dépanneur
-  ne peut pas « appeler » quelqu'un pour prendre la main.
-- **Double consentement** : la demande dans ki-chat, puis la fenêtre
-  d'acceptation de RustDesk lui-même (`approve-mode=click`). Même avec un
-  compte ki-chat volé, personne n'ouvre de session seul.
-- **Rien ne s'exécute sans être passé par le catalogue signé** et la
-  vérification du SHA-256.
-- **Des formats séparés** : le catalogue a sa propre première ligne,
-  jamais `ki-chat-maj 1`. Un manifeste de module ne doit jamais passer
-  pour une mise à jour de ki-chat, ni l'inverse — sinon un `.exe` RustDesk
-  signé, qui commence lui aussi par `MZ`, serait accepté comme nouveau
-  `ki-chat.exe`.
-
-### Le flux « Demander de l'aide » — écrit et essayé avec un pote le 8 décembre
-
-Sous Windows (`crates/client-gui/src/aide.rs`, `aide_ui.rs`,
-`rustdesk.rs` ; `crates/server/src/aide.rs`) :
-
-1. Le pote ouvre le menu d'un dépanneur connecté (un membre qui a la
-   permission **Dépanner**, `perm::DEPANNER`, ou administrateur) et clique
-   **Demander de l'aide**. Il coche, s'il le veut, **Autoriser les actions
-   administrateur** (décision de drion : le pote choisit). RustDesk pas
-   encore installé : la fenêtre l'installe.
-2. Son ki-chat lance le module sous un second nom (un lien physique) qui
-   porte la config du serveur du groupe : `rustdesk--<config>--.exe`, ou
-   `rustdesk-qs--<config>--.exe` pour l'élévation, que Windows fait
-   confirmer au lancement. Le temps de la session, ki-chat pose dans
-   `%APPDATA%\RustDesk\config\RustDesk2.toml` notre serveur, la
-   validation par clic, le mot de passe à usage unique et le son coupé
-   (sinon le dépanneur s'entend en écho : le PC du pote joue le vocal de
-   ki-chat, et RustDesk le lui renvoie), après en avoir
-   gardé une copie (`%LOCALAPPDATA%\ki-chat\aide-a-distance`) qu'il remet
-   à la fin — ou au démarrage suivant, si ki-chat s'est arrêté net.
-3. Un RustDesk déjà ouvert chez le pote (décision de drion : **lui faire
-   quitter le sien**) : ki-chat le lui dit et ne lance rien. Installé sur
-   la machine, RustDesk ignore l'élévation : la fenêtre le dit.
-4. ki-chat lit l'ID (`--get-id`) et envoie la demande ; le serveur la
-   montre au dépanneur (son, clignotement, overlay), sans l'ID.
-5. Le dépanneur clique **Prendre la main** : le serveur donne l'ID à cet
-   appareil seul, qui lance `--connect <ID> --request-approval`. Chez le
-   pote, RustDesk demande d'accepter. Un RustDesk du dépanneur réglé sur
-   un autre serveur raterait la connexion : sa fenêtre le signale. La
-   première fois qu'il aide ce PC, ki-chat met le clavier en mode
-   « Traduire » (`peers\<ID>.toml`) : un clavier suisse tape juste sur un
-   PC français ; ensuite, RustDesk garde le choix du dépanneur.
-6. La fin : **Terminer** d'un côté ou de l'autre, RustDesk fermé par le
-   pote, 5 minutes sans réponse, départ du pote, fermeture de ki-chat.
-   RustDesk tourne dans un job Windows : il s'arrête avec la session, ou
-   avec ki-chat, même tué. Pendant la session, le module ne bouge pas
-   (ni mise à jour, ni désinstallation).
-7. L'audit : `aide.demande` (« avec élévation » si cochée), `aide.debut`,
-   `aide.fin` (avec la raison).
-
-La stack : `KI_RUSTDESK_HOST` et `KI_RUSTDESK_KEY`, les deux ou rien
-(vides : pas de dépannage, rien d'autre ne change). L'accueil les donne
-aux membres connectés ; l'ID RustDesk ne vit que dans la mémoire du
-serveur, le temps de la session. La clé ne protège rien du chiffrement,
-mais c'est elle qui tient les inconnus à l'écart du serveur RustDesk :
-jamais dans le dépôt, jamais à qui n'est pas membre.
-
-### Le gestionnaire de modules — livré le 8 décembre
-
-Le catalogue (format et règles dans `crates/modules`), sa signature
-(`ki-signer --catalogue`, workflow `catalogue.yml` lancé par un tag
-`modules-<série>`, mode d'emploi dans `deploy/SIGNATURE.md`), sa
-publication par le propriétaire (Administration → Modules, gardé dans
-`data/modules/catalogue.json`) et le gestionnaire du client (Réglages →
-Modules : installer, passer à une autre version, revenir à la précédente,
-désinstaller ; mises à jour proposées comme celles de ki-chat, refus
-mémorisé par version). Essayé de bout en bout le 8 décembre avec les
-vrais RustDesk 1.5.3 et 1.5.4, sur le serveur d'essai, avec une clé
-jetable (`KI_CLE_MODULES_ESSAI`, lue en debug seulement).
-
-Ce qui en reste pour la suite :
-
-- **macOS** (étape 4) : RustDesk est livré en `.dmg`, pas en archive :
-  monter, copier `RustDesk.app`, démonter. Au premier lancement, macOS
-  demande Enregistrement de l'écran et Accessibilité : prévoir un écran
-  qui guide le pote.
-- **Quelques jours de recul** avant de publier une nouvelle version de
-  RustDesk : les antivirus signalent souvent à tort ce genre d'outil
-  juste après une sortie (RustDesk 1.4.1 pour Android l'a été par
-  Sophos).
-
-Le serveur RustDesk n'a aucun lien avec le serveur ki-chat : il met les
-PC en relation et relaie, c'est tout.
-
-### Le serveur RustDesk — en place depuis le 8 décembre
-
-Sur le VPS, stack Portainer « rustdesk » d'après
-`deploy/rustdesk-server-stack.yml` (RustDesk Server OSS 1.1.16) : hbbs +
-hbbr, réseau de l'hôte, `-k _` des deux côtés (même clé, lue dans le
-volume `rustdesk_donnees`), aucun privilège, pas de Watchtower. Les
-clients le joignent par `ts.baws.fun`. Ouverts dans le pare-feu
-d'Infomaniak et dans ufw : 21115-21117/tcp et 21116/udp ; 21118, 21119 et
-21114 restent fermés. La clé se lit avec
-`docker logs rustdesk-hbbs | grep Key`.
-
-`python deploy/verifier-rustdesk.py ts.baws.fun <clé>` le vérifie depuis
-un PC, après chaque montée de version : ports, enregistrement UDP, clé
-fausse refusée par hbbs (`LICENSE_MISMATCH`) et par hbbr (connexion
-fermée), bonne clé acceptée, relais qui fait passer des octets. Tout
-était vert le 8 décembre.
-
-Essayé en vrai le 8 décembre : deux RustDesk configurés à la main
-(`ts.baws.fun` et la clé), prise en main réussie, passée par le relais
-(les deux PC derrière la même box). Une copie de la clé du serveur
-(`id_ed25519`, l'identité du serveur) est gardée hors du VPS, chez
-drion.
-
-### Étapes
-
-1. ~~Le serveur RustDesk~~ : fait et essayé le 8 décembre.
-2. ~~Le catalogue et le gestionnaire~~ : fait et essayé le 8 décembre.
-3. **Le flux « Demander de l'aide »**, sous Windows : écrit le
-   8 décembre, essayé le même jour avec un pote (build local, catalogue
-   `modules-1` publié) ; l'écho du vocal et le clavier corrigés ensuite.
-   Reste la publication.
-4. **macOS** : `.dmg`, autorisations guidées.
-5. **KI Studio et Horizon** dans le catalogue : écrits le 8 décembre (voir
-   ci-dessous). Reste à les publier.
-
-### KI Studio et Horizon — écrits le 8 décembre
-
-Choix de drion : KI Studio a son dépôt public sur la forge
-(`git.baws.fun/Drion/ki-studio`, `main` poussé le 8 décembre), lien donné
-dans la description du module (GPLv3) ; Horizon passe par son lanceur
-officiel, plus un pack KI ; le pack vise la nightly du 6 décembre, celle
-des mods et du serveur.
-
-- **KI Studio** (`ki-studio.exe`) : un module comme RustDesk, avec un
-  bouton « Ouvrir ». Ses données restent dans `%APPDATA%\KI Studio`.
-  Release `v2026.12.8` de son dépôt (commit 6a734841), dans le catalogue
-  série 2 avec le lanceur d'Horizon.
-- **Horizon** : le programme d'installation officiel
-  (`horizon-launcher-setup.exe`), lancé sans fenêtre (`setup --quiet
-  --desktop-shortcut`) puis effacé. Le lanceur se met à jour tout seul ;
-  ki-chat le trouve par le registre (`HKCU\Software\Horizon\Launcher`),
-  l'ouvre, et ouvre sa propre fenêtre de désinstallation.
-- **Le pack KI** (`horizon-ki`, `pack-ki.txt`, format dans
-  `crates/client-gui/src/horizon.rs`, fabriqué par
-  `deploy/modules/pack-horizon.py`) : la version du jeu, l'instance
-  dédiée « KI · Horizon », le serveur, et chaque mod avec sa taille et son
-  empreinte. ki-chat télécharge les mods avec le pack, puis, par la ligne
-  de commande du lanceur et jeu fermé : installe la version du jeu, crée
-  l'instance et la fige dessus, y pose les mods (les autres lignes de
-  `horizon-mods.txt` restent), ajoute le serveur, et la choisit pour
-  « Jouer » la première fois. Le retirer enlève les mods et rend
-  l'instance aux mises à jour ; l'instance et ses mondes restent.
-  `verifier-catalogue.py` vérifie aussi les mods du pack avant de signer.
-  Le pack a son dépôt public, `git.baws.fun/Drion/ki-pack-horizon` (choix
-  de drion) : **tous les `.hmod` de `mods/` vont chez tous**, `jeu.txt`
-  donne la version, l'instance et le serveur. Le 8 décembre : les cinq
-  mods du 6 décembre (`ki_admin_client`, `ki_map_client`, `ki_recettes`,
-  `ki_regard`, `ki_vitrine`), pack `2026.12.6` dans le catalogue série 2.
-
-Avant de publier :
-
-- une version de ki-chat qui connaisse ces modules : les clients
-  d'aujourd'hui ne montrent pas un module qu'ils ne connaissent pas ;
-- les mods du 6 décembre vérifiés en jeu, et mc.baws.fun passé sur
-  cette nightly (session Horizon) ; puis poser et pousser le tag
-  `2026.12.6` du dépôt du pack : les adresses du pack pointent sur ce
-  tag, et sans lui `verifier-catalogue.py` refuse le catalogue ;
-- un essai réel sur un PC sans Horizon : installation, préparation par
-  le lanceur, connexion à mc.baws.fun.
-
-### Comment on saura que c'est fini
-
-- Un pote qui n'a rien configuré installe le module en un clic, demande
-  de l'aide, et drion prend la main après son acceptation.
-- **En dehors d'une session, RustDesk ne tourne pas chez le pote**, et
-  connaître son ID ne suffit pas pour se connecter.
-
-### Ce qui reste ouvert
-
-- **À voir lors des prochains essais** : que le service lancé par
-  l'élévation (hors du job de ki-chat) s'arrête bien avec la session ;
-  un pote qui a RustDesk installé (son service à arrêter le temps de
-  l'aide, puis à relancer) ; la connexion entre deux box différentes.
-- **Pas sur mobile** : l'appli Android ne demande ni ne donne d'aide, et
-  une demande adressée à un dépanneur connecté depuis son seul téléphone
-  n'y apparaît pas (elle expire au bout de 5 minutes).
+- **macOS** : ajouter la prise en charge du `.dmg` (monter, copier
+  `RustDesk.app`, démonter) et guider les autorisations d'enregistrement
+  de l'écran et d'accessibilité. La compilation du client macOS ne couvre
+  pas cette intégration ; la release v0.2.3 ne contient pas de binaire macOS.
+- **Aux prochains essais Windows** : vérifier l'arrêt du service lancé
+  avec élévation à la fin de la session, le cas d'un RustDesk déjà installé
+  et la prise en main entre deux box différentes.
 
 ---
 
@@ -316,11 +41,6 @@ le commit qui le corrige dit ce qu'il corrige.
 
 ## Porte web
 
-- **Vérifier l'adresse réelle des invités derrière Caddy.** Publiée le
-  8 décembre, `KI_WEB_PROXY_IP` posée par drion dans la stack de
-  production (voir `deploy/DEPLOY-DOCKER.md`). Reste à essayer avec deux
-  invités d'adresses différentes : leurs demandes arrivent ensemble, et
-  l'audit indique les bonnes adresses.
 - **Les portes au tableau de bord** : le serveur envoie déjà
   `TableauAdmin.portes` (`tableau.rs`), `peindre_tableau`
   (`admin_ui.rs`) n'a pas de section Portes.
@@ -336,44 +56,13 @@ le commit qui le corrige dit ce qu'il corrige.
 
 ## Voix
 
-**Retour du terrain (8 décembre)** : des membres trouvent la voix de
-ki-chat moins bonne que celle de Discord. drion soupçonne la qualité
-variable.
-
-Ce que fait la voix aujourd'hui (vérifié le 8 décembre dans
-`voice/src/lib.rs` et `core/src/debit.rs`) :
-
-- Opus **mono**, en mode `Voip`, trames de 20 ms, FEC intra-bande, DRED
-  quand le serveur mesure des pertes.
-- Débit **Auto** par défaut : part de 64 kbit/s et ne monte jamais
-  au-dessus ; descend d'un cran au-dessus de 5 % de pertes (jusqu'à
-  24 kbit/s), remonte d'un cran par 15 s sans pertes, donc 45 s pour
-  revenir de 32 à 64. À la main : 24 à 128 kbit/s, mais c'est l'émetteur
-  qui choisit ce que les autres entendent, et personne ne le sait. Les
-  salons vocaux HD imposent le leur.
-- Chaîne du micro par défaut : réduction de bruit RNNoise, AGC,
-  annulation d'écho, compression douce, « adoucir les cris ».
-
-**Ce que le banc a montré** (`cargo run --release -p ki-voice --example
-banc-opus -- essai-brut.wav`, sur un essai de drion) : le mode d'Opus ne
-se joue pas entre `Voip` et `Audio` mais sur la perte annoncée à
-l'encodeur. L'émetteur annonce 10 % en permanence pour faire vivre la FEC
-intra-bande, qui n'existe que dans SILK : Opus garde alors la voix en
-**hybride** (SILK, un codeur de parole, jusqu'à 8 kHz) à tous les débits,
-dans les deux modes. Écart de spectre avec l'original, trame par trame, à
-64 kbit/s : 0,9 dB sous 4 kHz et 2,1 au-dessus en hybride, 0,5 et 0,5 en
-CELT (mode `Audio`, sans FEC). Le banc écrit les voix décodées en WAV,
-pour les écouter.
-
-**Reste à mesurer** :
-
 - **Écouter ce qui part** : enregistrer la sortie de la chaîne (l'essai
   « Enregistrer 5 s » de la page Casque le fait déjà pour son propre
   micro) et comparer, à débit égal, avec la chaîne coupée. Si RNNoise,
   la porte ou l'AGC abîment la voix, monter le débit n'y changera rien.
-- **Le temps passé sous 64 kbit/s** : les journaux disent chaque
-  changement (`débit Opus : … kbps`), et les diagnostics partagés
-  peuvent le remonter.
+- **Le temps passé sous 64 kbit/s** : le tableau de bord montre le débit,
+  le mode Opus et la bande pendant que le membre parle. Mesurer la durée
+  passée sous le seuil sur une vraie session.
 - **La réception** : gigue et masquage des pertes (`jitter.rs`) font
   aussi « moins bien », quel que soit le débit.
 - **Les salons HD en vrai** : le coût côté serveur, qui relaie sans
@@ -381,7 +70,6 @@ pour les écouter.
   128 kbit/s, c'est 6 × 5 × 128 kbit/s ≈ 3,8 Mbit/s sortants), et la
   tenue de CELT sans FEC intra-bande sur un Wi-Fi qui perd un peu, sous
   le seuil où DRED s'engage (2 %).
-- Les invités web d'un salon HD parlent à leur propre débit (WebCodecs).
 
 ## Partage d'écran
 
@@ -515,11 +203,9 @@ Le travail existe sur des branches locales, ni versées ni poussées :
 
 - **Protéger les liens des fichiers partagés** (aujourd'hui, qui a le lien
   a le fichier) : preuve par jeton de session, liens temporaires signés.
-  Sur `fable/ki-protect`, qui contient aussi `fable/liens-fichiers` ;
-  28 commits de retard sur `main`, 5 blocs en conflit (`files.rs`,
-  `state.rs`, `client-gui/src/main.rs`). Remettre à jour, essayer sur le
-  serveur d'essai, revoir la portée et la durée des liens avant le mode
-  strict.
+  Sur `fable/ki-protect`, qui contient aussi `fable/liens-fichiers`.
+  Remettre la branche à jour sur `main`, essayer sur le serveur d'essai,
+  revoir la portée et la durée des liens avant le mode strict.
 - **Le second temps** (`KI_FICHIERS_PREUVE=1`, refuser les anciens liens)
   quand l'onglet Tableau montre tout le monde en 0.2.x, et sur ordre de
   drion seulement.
@@ -540,12 +226,7 @@ Le travail existe sur des branches locales, ni versées ni poussées :
   part.
 - **Le moteur vocal à la demande sur PC** (le micro n'est ouvert qu'en
   vocal) : fait sur la branche locale `claude/sweet-napier-a5e10f`
-  (`7920b00`, 48 commits de retard, pas de conflit de texte mais six
-  fichiers bougés des deux côtés : recompiler et réessayer). Android l'a
-  déjà.
-- **Saisie** : Entrée au milieu du texte envoie le message avec un saut de
-  ligne intérieur, ou écrase la sélection (`saisie.rs`).
-- **Confirmer** avant de supprimer un salon ou un rôle (`admin_ui.rs`).
+  (`7920b00`). Remettre la branche à jour sur `main`, recompiler et réessayer.
 - **La détection vocale coupe le premier mot** : pas de pré-roll
   (`voice/src/parole.rs`).
 - **Ce qui attend encore sur le fil de l'interface** : le démarrage de la
@@ -555,10 +236,9 @@ Le travail existe sur des branches locales, ni versées ni poussées :
 
 ## Robustesse et dette
 
-- **Le filet avant la production** : vérifier le premier passage des tests
-  du serveur et du protocole dans `.forgejo/workflows/serveur.yml`. Clippy
-  et l'essai de charge restent dans la CI GitHub, qui ne conditionne pas
-  l'image de la forge. Voir aussi la décision « déployer sur tag ».
+- **Étendre le filet Forgejo** : décider si Clippy et l'essai de charge
+  doivent aussi bloquer la publication de l'image ; ils tournent dans la
+  CI GitHub. Voir aussi la décision « déployer sur tag ».
 - **Contre les paniques** : `clippy::string_slice`, un profil `unwind`
   pour le serveur (tout est en `panic = "abort"`), le lint
   `undocumented_unsafe_blocks` (384 blocs `unsafe`, 49 commentaires de
@@ -591,9 +271,10 @@ Le travail existe sur des branches locales, ni versées ni poussées :
   `diffusion_gpu.rs` ; un réducteur testable sans fenêtre côté PC (il
   existe pour le téléphone, `core/src/etat.rs`) ; un seul `Scelleur`
   partagé par la voix, le serveur et `ki-load`.
-- **Les outils de test** : graines de fuzzing pour `ServerMsg`, les
-  images et les datagrammes, corpus gardé ; le test NVENC qui réussit sans
-  carte ; `ki-video` et `ki-media` jamais testés sous Linux ; `ki-load`
+- **Les outils de test** : compléter les graines de fuzzing avec des
+  `ServerMsg`, des images et des datagrammes, garder le corpus entre les
+  runs ; le test NVENC qui réussit sans carte ; `ki-video` et `ki-media`
+  jamais testés sous Linux ; `ki-load`
   (RTT non mesuré, comptes de charge jamais supprimés) ;
   `cargo fmt --check` absent de la CI.
 - **Une image du serveur reproductible** : yt-dlp et deno en `latest`,
@@ -649,12 +330,12 @@ Le travail existe sur des branches locales, ni versées ni poussées :
 
 ## Plus tard
 
-- **0.2.2, le stream** : débit réglé à chaud, qualité choisie par le
+- **Le stream** : débit réglé à chaud, qualité choisie par le
   spectateur (le client demande toujours les deux couches), plusieurs
   streams à la fois, coût du trafic mesuré par stream.
-- **0.2.3, la console d'admin** : mesures gardées 13 mois, onglets Santé,
+- **La console d'admin** : mesures gardées 13 mois, onglets Santé,
   Serveur et Usage, alertes dans un salon admin.
-- **0.2.4 et suivantes** : recherche indexée, messages privés, fils,
+- **Autres pistes** : recherche indexée, messages privés, fils,
   sondages, Android à parité, AV1, pair à pair.
 
 ---
@@ -680,6 +361,24 @@ Elles viennent des anciens plans et gouvernent encore le code.
   et échappé par le serveur (`rendu_html`), `textContent` pour tout le
   reste, CSP sans `unsafe-inline`.
 - DPAPI et Trousseau sans repli en clair.
+
+**Modules et aide à distance**
+
+- Le propriétaire publie dans Administration → Modules un catalogue
+  approuvé et signé séparément. Chaque client revérifie sa signature et
+  le SHA-256 avant exécution. Le format du catalogue reste distinct des
+  mises à jour ki-chat (`ki-chat-maj 1`). Les mises à jour sont proposées,
+  jamais imposées ; pas d'exécutables tiers proposés par des membres.
+- RustDesk reste un programme externe officiel, avec un serveur OSS
+  séparé ; les comptes, les permissions et l'audit restent dans ki-chat.
+  La clé du serveur RustDesk reste réservée aux membres.
+- Seule la personne aidée peut lancer la demande ; RustDesk exige ensuite
+  son acceptation, à chaque session. L'élévation reste à son choix. Pas
+  d'accès sans surveillance, de mot de passe permanent ni de processus
+  laissé en service hors session. Connaître l'identifiant ne suffit pas.
+- Modules natifs sur desktop uniquement : Windows d'abord, macOS ensuite,
+  Linux si simple. Pour une nouvelle version de RustDesk, attendre quelques
+  jours et vérifier les remontées antivirus avant de la proposer.
 
 **Partage d'écran**
 

@@ -53,6 +53,7 @@ pub(crate) struct Admin {
     /// seul de chaque à la fois : deux formulaires ouverts sur la même
     /// liste, on ne sait plus lequel on remplit.
     pub(crate) salon_edite: Option<ChannelEdit>,
+    pub(crate) suppression: Option<SuppressionAdmin>,
     pub(crate) verrou: Option<VerrouDraft>,
     /// Salon vocal qu'on passe en HD, et le débit choisi.
     pub(crate) hd: Option<(ki_protocol::ChannelId, u32)>,
@@ -82,6 +83,12 @@ pub(crate) struct Admin {
     pub(crate) reseau: ReseauRecu,
     pub(crate) reseau_demande: Option<std::time::Instant>,
     pub(crate) reseau_en_vol: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SuppressionAdmin {
+    Salon(ChannelId),
+    Role(ki_protocol::RoleId),
 }
 
 /// Onglets de la fenêtre d'administration. Tout tenait auparavant dans une
@@ -1189,6 +1196,64 @@ impl KiApp {
         }
         if !open {
             self.close_admin();
+        } else {
+            self.confirmer_suppression_admin(ctx);
+        }
+    }
+
+    fn confirmer_suppression_admin(&mut self, ctx: &egui::Context) {
+        let Some(cible) = self.admin.suppression else { return };
+        let details = match cible {
+            SuppressionAdmin::Salon(channel) if self.onglet_ouvert(AdminTab::Channels) => {
+                self.session.channels.iter().find(|ch| ch.id == channel).map(|ch| {
+                    let consequence = if ch.expire_le.is_some() {
+                        "La porte web sera fermée, les invités déconnectés et son historique effacé."
+                    } else {
+                        "Le salon sera retiré et son historique archivé."
+                    };
+                    (
+                        "Supprimer ce salon ?",
+                        &ch.name,
+                        consequence,
+                        ClientMsg::AdminDeleteChannel { channel },
+                    )
+                })
+            }
+            SuppressionAdmin::Role(id) if self.onglet_ouvert(AdminTab::Roles) => {
+                self.session.roles.iter()
+                    .find(|role| role.id == id && !role.system && self.outranks(role.rank))
+                    .map(|role| {
+                        (
+                            "Supprimer ce rôle ?",
+                            &role.name,
+                            "Le rôle sera retiré des membres et des restrictions de salons.",
+                            ClientMsg::AdminDeleteRole { id },
+                        )
+                    })
+            }
+            _ => None,
+        };
+        let Some((titre, nom, consequence, message)) = details else {
+            self.admin.suppression = None;
+            return;
+        };
+
+        let boite = ki_ui::fenetre::Modale::new("suppression_admin", titre).show(ctx, |ui| {
+            ui.label(Texte::Corps.gras(ui, nom));
+            ui::hint(ui, consequence);
+            ui.add_space(espace::M);
+            ui.horizontal(|ui| {
+                let annuler = ui::Bouton::new("Annuler").icone(Icon::Close).show(ui).clicked();
+                let supprimer = ui::Bouton::new("Supprimer").icone(Icon::Trash).teinte(Ton::Danger).show(ui).clicked();
+                (annuler, supprimer)
+            }).inner
+        });
+        let (annuler, supprimer) = boite.inner;
+        if boite.fermee || annuler || supprimer {
+            self.admin.suppression = None;
+        }
+        if supprimer && !boite.fermee && !annuler {
+            self.send(message);
         }
     }
 
@@ -1253,7 +1318,7 @@ impl KiApp {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui::Bouton::icone_seule(Icon::Trash).cote(24.0).bulle("Supprimer").show(ui).clicked() {
-                        to_send.push(ClientMsg::AdminDeleteChannel { channel: ch.id });
+                        self.admin.suppression = Some(SuppressionAdmin::Salon(ch.id));
                     }
                     if ui::Bouton::icone_seule(Icon::Pencil).cote(24.0).bulle("Renommer").show(ui).clicked() {
                         // Un formulaire déjà ouvert sur ce salon se referme :
@@ -1448,10 +1513,6 @@ impl KiApp {
                 }
             }
         }
-        ui::hint(
-            ui,
-            "supprimer un salon n'efface pas son historique : le fichier est archivé",
-        );
     }
 
     /// Onglet « Rôles » : couleur, rang, permissions.
@@ -1498,7 +1559,7 @@ impl KiApp {
                         && !role.system
                         && ui::Bouton::icone_seule(Icon::Trash).cote(24.0).bulle("Supprimer").show(ui).clicked()
                     {
-                        to_send.push(ClientMsg::AdminDeleteRole { id: role.id });
+                        self.admin.suppression = Some(SuppressionAdmin::Role(role.id));
                     }
                     // `@everyone` se modifie aussi, et c'est indispensable :
                     // les permissions étant une union, c'est le seul endroit
@@ -2071,6 +2132,7 @@ impl KiApp {
         self.admin.tableau_demande = None;
         self.admin.reseau_demande = None;
         self.admin.ouverte = false;
+        self.admin.suppression = None;
         self.info = None;
         self.admin.derniere_invitation = None;
         self.admin.icone = IconChange::Keep;

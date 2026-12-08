@@ -176,6 +176,7 @@ curl -k -H "x-ki-admin: $(cat data/diag.token)" https://ton-serveur:8080/diag
   - **DRED (Deep Redundancy)** : En cas de perte de paquets, jusqu'à 1 seconde de voix passée est resynthétisée par réseau neuronal.
   - **Deep PLC** : Masquage neuronal des trames perdues lorsqu'aucune redondance n'est disponible.
 - **Salons vocaux HD** : Qui gère les salons fait d'un salon vocal un salon HD à 96 ou 128 kbit/s (pastille « HD » sur PC et sur Android). Chacun y parle à ce débit au lieu du sien, en pleine fidélité : sans perte annoncée à l'encodeur, Opus code toute la bande en CELT au lieu de l'hybride SILK + CELT. Si le réseau perd, le débit redescend et la protection DRED s'engage, puis tout remonte au calme.
+- **Qualité de la voix** : le tableau de bord d'administration affiche le débit mesuré pendant la parole, le mode Opus et la bande audio de chaque membre en vocal. Le serveur ne conserve aucun son pour cette mesure.
 - **Réduction de bruit DeepFilterNet3** : Réseau de neurones de qualité studio exécuté en local via le moteur d'inférence Tract (~1 ms de calcul CPU par trame de 20 ms), éliminant bruits de fond, climatiseurs et frappes de touches sans dénaturer le timbre de la voix.
 - **Interpolation cubique de Hermite** : Le rééchantillonnage de 44,1 kHz à 48 kHz réduit l'erreur harmonique d'un facteur 53 par rapport à une interpolation linéaire classique, prévenant tout micro-craquement.
 - **Réseau résilient & DSCP EF** : Paquets vocaux marqués `Expedited Forwarding` pour être priorisés par les routeurs DiffServ, couplés à un tampon de gigue adaptatif oscillant entre 40 et 160 ms.
@@ -391,6 +392,21 @@ Les binaires publiés n'embarquent pas encore les notices des bibliothèques tie
 - [x] **Zone de notification (0.1.43)** — La croix ne quitte plus ki-chat : la fenêtre se réduit à côté de l'horloge (icône avec menu Ouvrir / Quitter, clic ou double-clic pour rouvrir) et tout continue — messages, sons, pokes, vocal, push-to-talk, reprise réseau — parce que la fenêtre reste une fenêtre que Windows repeint (cloakée par le compositeur et minimisée, bouton de la barre des tâches retiré ; jamais cachée, ce qui gèle `update()`). Réduit, l'icône porte une pastille et compte les non-lus dans son tooltip. Un garde-fou rouvre la fenêtre de force si elle ne peint plus pendant trois secondes, et une relance ou une mise à jour survenue réduit repart réduit (`--reduit`). Réglage ⚙ → Sons & notifications, coché par défaut, expliqué à la première fermeture. Une seule instance par session (0.1.44) : relancer ki-chat depuis l'icône du Bureau alors qu'il est réduit ramène la fenêtre existante au premier plan au lieu d'en ouvrir une seconde (`--nouvelle-instance` pour en vouloir vraiment une de plus).
 - [x] **Porte web (0.1.44)** — Un lien vers un salon textuel temporaire pour des invités sans compte : page servie par le serveur (`/s/salon1`, WebSocket parlant le JSON du protocole, CSP sans `unsafe-inline`), demande d'accès approuvée en bannière par l'hôte ou qui peut expulser, invité marqué « (web) » dans une plage d'identifiants réservée, vocal par la même WebSocket avec chiffrement par le serveur, plafonds et audit, salon effacé à la fermeture, code d'invitation offert en un clic. Côté déploiement, une seconde écoute HTTPS (`KI_TLS_CERT` / `KI_TLS_KEY`, 443) sert le même routeur derrière un certificat public relu chaque heure, sans toucher au 8080 épinglé. Un client d'avant ne voit qu'un salon textuel de plus.
 
+### Modules et aide à distance (0.2.3)
+
+Sous Windows, **Réglages → Modules** installe et met à jour les programmes
+du catalogue signé du serveur. Il prend en charge RustDesk, KI Studio, le
+lanceur Horizon et le pack KI pour Horizon. Le serveur du groupe propose
+le [catalogue signé `modules-2`](https://github.com/Redik123/ki-chat/releases/tag/modules-2).
+Pour l'aide à distance, un
+membre demande de l'aide à un dépanneur, puis accepte lui-même la prise en
+main dans RustDesk. Voir la [publication du catalogue](deploy/SIGNATURE.md)
+et la [stack RustDesk Server OSS](deploy/rustdesk-server-stack.yml).
+
 ### Perspectives & Prochains jalons
 
-Ce qui reste à faire tient dans un seul fichier, [`PLAN.md`](PLAN.md), revérifié dans le code le 8 décembre 2026. Le prochain chantier y est décrit en entier : un **gestionnaire de modules** (des programmes externes installés et mis à jour en un clic depuis ki-chat, sous la même signature que ki-chat) et, premier module, le **dépannage à distance** par RustDesk — un membre demande de l'aide, un dépanneur prend la main après son accord, sans rien configurer.
+Ce qui reste à faire tient dans un seul fichier, [`PLAN.md`](PLAN.md).
+La [forge construit l'image du serveur](.forgejo/workflows/serveur.yml)
+après les tests du serveur et du protocole. Derrière Caddy, les portes web
+utilisent l'IP de chaque invité pour les demandes et l'audit ; le
+[guide Docker](deploy/DEPLOY-DOCKER.md) décrit le réglage.

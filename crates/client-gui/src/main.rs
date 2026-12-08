@@ -952,6 +952,7 @@ impl KiApp {
                 role: None,
                 salon: None,
                 salon_edite: None,
+                suppression: None,
                 verrou: None,
                 hd: None,
                 roles_cible: None,

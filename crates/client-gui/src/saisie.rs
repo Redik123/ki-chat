@@ -177,6 +177,10 @@ impl KiApp {
                         format!("Message dans #{channel_name}")
                     };
                     f.grandit(|ui| {
+                        if ui.memory(|m| m.has_focus(id_saisie())) && ui.input_mut(suggestions::prendre_entree) {
+                            submit = true;
+                            self.focus_input = true;
+                        }
                         // Les emoji en couleur : la mise en page de ki-ui, puis
                         // leurs images posées sur le texte.
                         let mut mise_en_page = |ui: &egui::Ui, tampon: &dyn egui::TextBuffer, largeur: f32| {
@@ -206,22 +210,6 @@ impl KiApp {
                             sortie.cursor_range.filter(|r| r.primary == r.secondary).map(|r| r.primary.index.0);
                         let response = sortie.response.response;
                         if menu_edition(&response, &mut self.input, false) {
-                            self.focus_input = true;
-                        }
-                        // Entrée envoie, Maj+Entrée va à la ligne. La zone
-                        // multiligne consomme Entrée pour son propre compte : on
-                        // intercepte donc AVANT elle, et l'on retire le saut de
-                        // ligne qu'elle vient d'insérer.
-                        if response.has_focus()
-                            && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift)
-                        {
-                            // egui a déjà écrit le saut de ligne dans le tampon au
-                            // moment où l'on regarde : on l'enlève, sinon chaque
-                            // message partirait avec une ligne vide en trop.
-                            if self.input.ends_with('\n') {
-                                self.input.pop();
-                            }
-                            submit = true;
                             self.focus_input = true;
                         }
                         // Flèche haut dans un champ vide : reprendre son dernier
@@ -660,5 +648,46 @@ impl KiApp {
             self.reponse_a = None;
         }
         ui.add_space(espace::XS);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::text::{CCursor, CCursorRange};
+
+    #[test]
+    fn entree_envoie_sans_modifier_la_selection_et_maj_entree_va_a_la_ligne() {
+        let ctx = egui::Context::default();
+        let id = id_saisie();
+        let mut texte = "Déjà fini".to_owned();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::TextEdit::multiline(&mut texte).id(id).show(ui).response.response.request_focus();
+            let mut etat = egui::TextEdit::load_state(ui.ctx(), id).unwrap();
+            etat.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(2), CCursor::new(4))));
+            etat.store(ui.ctx(), id);
+        }).drop_without_applying_deltas();
+
+        for (modifiers, envoi_attendu, texte_attendu) in [
+            (egui::Modifiers::NONE, true, "Déjà fini"),
+            (egui::Modifiers::SHIFT, false, "Dé\n fini"),
+        ] {
+            let entree = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            };
+            ctx.run_ui(entree, |ui| {
+                assert!(ui.memory(|m| m.has_focus(id)));
+                assert_eq!(ui.input_mut(suggestions::prendre_entree), envoi_attendu);
+                egui::TextEdit::multiline(&mut texte).id(id).show(ui);
+            }).drop_without_applying_deltas();
+            assert_eq!(texte, texte_attendu);
+        }
     }
 }

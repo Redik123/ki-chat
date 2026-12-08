@@ -292,6 +292,22 @@ pub struct Suggestions {
     derniere_image: u64,
 }
 
+/// Prend Entrée avant que le champ multiligne ne remplace la sélection par
+/// un saut de ligne. Maj+Entrée reste au champ, même avec des suggestions.
+pub(crate) fn prendre_entree(i: &mut egui::InputState) -> bool {
+    let mut prise = false;
+    i.events.retain(|event| {
+        let valider = matches!(
+            event,
+            egui::Event::Key { key: Key::Enter, pressed: true, modifiers, .. }
+                if !modifiers.shift
+        );
+        prise |= valider;
+        !valider
+    });
+    prise
+}
+
 impl Suggestions {
     /// La zone de saisie a-t-elle été dessinée à l'image d'avant ? Sinon, on est
     /// sur une autre page, et ses touches ne sont pas pour nous.
@@ -323,7 +339,7 @@ impl Suggestions {
                 i.count_and_consume_key(Modifiers::NONE, Key::ArrowDown),
                 i.count_and_consume_key(Modifiers::NONE, Key::ArrowUp),
                 // `|` et non `||` : les deux touches sont consommées.
-                i.consume_key(Modifiers::NONE, Key::Enter) | i.consume_key(Modifiers::NONE, Key::Tab),
+                prendre_entree(i) | i.consume_key(Modifiers::NONE, Key::Tab),
             )
         });
         let n = self.liste.len();
@@ -697,15 +713,13 @@ mod tests {
                 if let Some(choix) = self.suggestions.clavier(ui.ctx()) {
                     self.appliquer(ui.ctx(), &choix);
                 }
+                let envoyer = ui.memory(|m| m.has_focus(Self::id())) && ui.input_mut(prendre_entree);
                 let edit = TextEdit::multiline(&mut self.texte).id(Self::id()).show(ui);
                 let reponse = edit.response.response;
                 if std::mem::take(&mut self.redonner_focus) {
                     reponse.request_focus();
                 }
-                if reponse.has_focus() && ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift) {
-                    if self.texte.ends_with('\n') {
-                        self.texte.pop();
-                    }
+                if envoyer {
                     self.envoyes.push(std::mem::take(&mut self.texte));
                 }
                 let curseur = edit
@@ -829,8 +843,10 @@ mod tests {
         assert_eq!(banc.envoyes, ["bonjour"]);
         // Maj+Entrée va à la ligne, panneau ouvert ou non.
         banc.taper("@ma");
+        assert!(banc.ouvert());
         banc.image(vec![touche(Key::Enter, Modifiers::SHIFT)]);
-        assert!(banc.envoyes.len() == 1);
+        assert_eq!(banc.envoyes, ["bonjour"]);
+        assert_eq!(banc.texte, "@ma\n");
     }
 
     /// Un clic retire le focus à la saisie au relâchement : le panneau doit tenir
