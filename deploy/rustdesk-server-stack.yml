@@ -1,0 +1,80 @@
+# Le serveur RustDesk du groupe : hbbs (annuaire des ID, mise en relation)
+# et hbbr (relais), RustDesk Server OSS tel quel. Stack à part, sans lien
+# avec ki-chat : il ne connaît aucun utilisateur ; comptes, droits et
+# journal restent dans ki-chat (PLAN.md, « Le serveur RustDesk »).
+#
+# Coller ce fichier dans Portainer → Stacks → Add stack → Web editor,
+# nom « rustdesk », déployer. Aucune variable à définir.
+#
+# Réseau de l'hôte : sans lui, Docker réécrit les adresses, le perçage de
+# NAT échoue et toutes les sessions partent au relais. Ports à ouvrir, dans
+# le pare-feu de l'hébergeur ET dans ufw (le réseau de l'hôte passe par
+# ufw, contrairement aux ports publiés par Docker) :
+#   21115/tcp  test du type de NAT
+#   21116/tcp  mise en relation (perçage de NAT)
+#   21116/udp  enregistrement des ID et battements de cœur
+#   21117/tcp  relais
+# 21118 et 21119 (client web) et 21114 (console de la version Pro) restent
+# fermés : rien ne s'en sert.
+#
+# La clé : au premier démarrage, hbbs crée id_ed25519 et id_ed25519.pub
+# dans le volume, et refuse les clients qui n'ont pas la clé publique.
+# hbbr lit la même avec `-k _` : sans elle, le relais relaie n'importe qui
+# (un proxy ouvert). Les deux journaux affichent « Key: … » au démarrage :
+# ce doit être la même. Cette clé publique ira dans KI_RUSTDESK_KEY de la
+# stack ki-chat. Elle ne protège rien du chiffrement, mais c'est elle qui
+# tient les inconnus à l'écart du serveur : jamais dans le dépôt, et
+# ki-chat ne la donne qu'à ses membres connectés. Le volume EST l'identité
+# du serveur : le perdre change la clé, et tous les clients configurés avec
+# l'ancienne sont refusés. Garder une copie de id_ed25519 hors du VPS.
+#
+# Version épinglée — la 1.1.16 corrige une amplification UDP par des
+# demandes de perçage non authentifiées. Pas de Watchtower : on monte de
+# version à la main, après avoir lu les notes de version, puis on vérifie
+# depuis un PC : python deploy/verifier-rustdesk.py <hôte> <clé>.
+
+x-sobre: &sobre
+  image: rustdesk/rustdesk-server:1.1.16
+  restart: unless-stopped
+  network_mode: host
+  # Aucun privilège : les ports sont au-dessus de 1024, et l'image (vide,
+  # sans shell) n'écrit que dans son volume.
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  read_only: true
+  tmpfs:
+    - /tmp
+  mem_limit: 256m
+  pids_limit: 128
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  volumes:
+    - donnees:/root
+  labels:
+    # Exclu de Watchtower, même d'une instance qui surveillerait tout.
+    com.centurylinklabs.watchtower.enable: "false"
+
+services:
+  hbbs:
+    <<: *sobre
+    container_name: rustdesk-hbbs
+    # `-k _` : charger (ou créer) la paire de clés et l'exiger des clients.
+    # C'est déjà le défaut depuis la 1.1.11 ; l'écrire évite de dépendre
+    # d'un défaut qui changerait. Pas de `-r` : le relais est à la même
+    # adresse, sur 21117, les clients le déduisent.
+    command: hbbs -k _
+
+  hbbr:
+    <<: *sobre
+    container_name: rustdesk-hbbr
+    # Après hbbs, pour que la clé soit créée une fois, par lui.
+    depends_on:
+      - hbbs
+    command: hbbr -k _
+
+volumes:
+  donnees:

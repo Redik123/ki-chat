@@ -211,25 +211,37 @@ ki-chat (voir ci-dessous).
   stocké. Comme toujours : champs nouveaux en `#[serde(default)]`, et un
   client d'avant doit pouvoir se connecter sans rien voir.
 - **Des verbes d'audit** pour la demande, le début et la fin.
-- **Deux variables de stack**, par exemple `KI_RUSTDESK_HOST` et
-  `KI_RUSTDESK_KEY` (la clé publique du serveur RustDesk, pas un secret).
-  Vides : pas de dépannage, rien d'autre ne change. Le serveur les
-  transmet aux clients, qui configurent RustDesk avec.
+- **Deux variables de stack**, par exemple `KI_RUSTDESK_HOST`
+  (`ts.baws.fun`) et `KI_RUSTDESK_KEY` (la clé publique du serveur
+  RustDesk). Vides : pas de dépannage, rien d'autre ne change. Le serveur
+  les transmet aux clients connectés, qui configurent RustDesk avec. La
+  clé ne protège rien du chiffrement, mais c'est elle qui tient les
+  inconnus à l'écart du serveur RustDesk : jamais dans le dépôt, jamais
+  à qui n'est pas membre.
 
 Le serveur RustDesk n'a aucun lien avec le serveur ki-chat : il met les
 PC en relation et relaie, c'est tout.
 
-### Le serveur RustDesk
+### Le serveur RustDesk — en place depuis le 8 décembre
 
-`deploy/rustdesk-server-stack.yml` (préparé à part, **pas encore dans le
-dépôt** au 8 décembre : à y verser à l'étape 1) : hbbs + hbbr, réseau de
-l'hôte (sans lui, les connexions directes ne passent pas et tout part au
-relais), `-k _` sur **hbbr** (sans lui, le relais est un proxy ouvert),
-volume nommé, aucun privilège, pas de Watchtower. Ports à ouvrir dans le
-pare-feu de l'hébergeur : 21115-21117/tcp et 21116/udp ; 21118 et 21119
-(client web) et 21114 (console de la version Pro) restent fermés. La clé
-publique s'affiche dans les logs de hbbs et de hbbr au démarrage : elle
-doit être la même des deux côtés.
+Sur le VPS, stack Portainer « rustdesk » d'après
+`deploy/rustdesk-server-stack.yml` (RustDesk Server OSS 1.1.16) : hbbs +
+hbbr, réseau de l'hôte, `-k _` des deux côtés (même clé, lue dans le
+volume `rustdesk_donnees`), aucun privilège, pas de Watchtower. Les
+clients le joignent par `ts.baws.fun`. Ouverts dans le pare-feu
+d'Infomaniak et dans ufw : 21115-21117/tcp et 21116/udp ; 21118, 21119 et
+21114 restent fermés. La clé se lit avec
+`docker logs rustdesk-hbbs | grep Key`.
+
+`python deploy/verifier-rustdesk.py ts.baws.fun <clé>` le vérifie depuis
+un PC, après chaque montée de version : ports, enregistrement UDP, clé
+fausse refusée par hbbs (`LICENSE_MISMATCH`) et par hbbr (connexion
+fermée), bonne clé acceptée, relais qui fait passer des octets. Tout
+était vert le 8 décembre.
+
+Reste : garder une copie de `id_ed25519` hors du VPS (le volume est
+l'identité du serveur), et l'essai avec deux vrais RustDesk configurés à
+la main (`ts.baws.fun` et la clé), une prise en main de bout en bout.
 
 ### Côté publication
 
@@ -244,9 +256,8 @@ doit être la même des deux côtés.
 
 ### Étapes
 
-1. **Le serveur RustDesk** : verser la stack dans `deploy/`, la déployer,
-   tester à la main deux RustDesk avec notre clé, vérifier qu'un client
-   sans la clé est refusé.
+1. ~~Le serveur RustDesk~~ : fait le 8 décembre (voir plus haut ce qui
+   reste à essayer).
 2. **Le catalogue et le gestionnaire**, sous Windows, avec RustDesk seul :
    signer, vérifier, installer, mettre à jour, revenir en arrière,
    désinstaller.
@@ -267,7 +278,6 @@ doit être la même des deux côtés.
   `le_manifeste_lie_plateforme_version_et_empreinte` : un catalogue signé
   est refusé par l'updater de ki-chat, et un manifeste `ki-chat-maj 1`
   est refusé par le gestionnaire de modules.
-- hbbr refuse un client qui n'a pas la clé.
 
 ### Ce qui reste ouvert
 
