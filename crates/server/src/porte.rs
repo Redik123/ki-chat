@@ -80,7 +80,7 @@ use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::Router;
+use axum::{Extension, Router};
 use bytes::Bytes;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -1840,7 +1840,7 @@ pub async fn boucle(state: Arc<AppState>) {
 /// `/admin`, `/musique`, `/upload`…) : le routeur donne la priorité aux
 /// chemins statiques, et un slug ne contient de toute façon ni point ni
 /// majuscule.
-pub fn routes() -> Router<Arc<AppState>> {
+pub fn routes(mandataire: Option<IpAddr>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/s/porte.css", get(feuille))
         .route("/s/porte.js", get(script))
@@ -1848,6 +1848,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/s/{slug}/ws", get(ws))
         .route("/{slug}", get(page))
         .route("/{slug}/ws", get(ws))
+        .layer(Extension(mandataire))
 }
 
 /// `GET /s/{slug}` et `GET /{slug}` : la page, si la porte est ouverte.
@@ -1906,6 +1907,7 @@ async fn ws(
     State(state): State<Arc<AppState>>,
     Path(slug): Path<String>,
     ConnectInfo(adresse): ConnectInfo<SocketAddr>,
+    Extension(mandataire): Extension<Option<IpAddr>>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
@@ -1921,7 +1923,7 @@ async fn ws(
     // L'hôte tel que l'invité l'a tapé, sans le port : c'est l'adresse
     // qu'il saura resaisir dans ki-chat si on la lui offre.
     let hote_public = hote_sans_port(hote.unwrap_or("")).to_string();
-    let ip = adresse.ip();
+    let ip = ip_invite(adresse.ip(), mandataire, &headers);
     let Some(jeton) = state.sas.entrer(ip) else {
         tracing::warn!("sas plein pour {ip} : WebSocket refusée");
         return (StatusCode::TOO_MANY_REQUESTS, "trop de connexions depuis cette adresse").into_response();
@@ -1930,6 +1932,23 @@ async fn ws(
         .max_message_size(TRAME_MAX)
         .max_frame_size(TRAME_MAX)
         .on_upgrade(move |socket| session(state, socket, slug, ip, hote_public, jeton))
+}
+
+/// Caddy place l'adresse de son pair à droite. Les valeurs précédentes
+/// peuvent avoir été fournies par le visiteur ; elles ne font pas foi.
+fn ip_invite(pair: IpAddr, mandataire: Option<IpAddr>, headers: &HeaderMap) -> IpAddr {
+    let pair = pair.to_canonical();
+    if mandataire.map(|ip| ip.to_canonical()) != Some(pair) {
+        return pair;
+    }
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back()
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.rsplit(',').next())
+        .and_then(|v| v.trim().parse::<IpAddr>().ok())
+        .map_or(pair, |ip| ip.to_canonical())
 }
 
 /// L'origine d'une ouverture de WebSocket est-elle la nôtre ? Un
@@ -2322,6 +2341,24 @@ mod tests {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     use tokio_tungstenite::tungstenite::Message as Trame;
 
+    #[test]
+    fn seule_l_adresse_ajoutee_par_le_mandataire_compte() {
+        let pair: IpAddr = "192.0.2.10".parse().unwrap();
+        let autre_mandataire = "192.0.2.11".parse().unwrap();
+        let invite: IpAddr = "2001:db8::1".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        assert_eq!(ip_invite(pair, Some(pair), &headers), pair);
+
+        headers.append("x-forwarded-for", HeaderValue::from_static("198.51.100.1"));
+        headers.append("x-forwarded-for", HeaderValue::from_static("198.51.100.2, 2001:db8::1"));
+        assert_eq!(ip_invite(pair, None, &headers), pair);
+        assert_eq!(ip_invite(pair, Some(autre_mandataire), &headers), pair);
+        assert_eq!(ip_invite(pair, Some(pair), &headers), invite);
+
+        headers.append("x-forwarded-for", HeaderValue::from_static("inconnue"));
+        assert_eq!(ip_invite(pair, Some(pair), &headers), pair);
+    }
+
     /// Les messages partent à la page mis en forme — un spoiler caché, rien
     /// de ce qu'on a écrit qui devienne une balise — et le reste passe tel
     /// quel.
@@ -2387,7 +2424,11 @@ mod tests {
 
     /// Le routeur des portes, seul, sur un port libre de la boucle locale.
     async fn servir(state: Arc<AppState>) -> SocketAddr {
-        let app = routes().with_state(state);
+        servir_avec_mandataire(state, None).await
+    }
+
+    async fn servir_avec_mandataire(state: Arc<AppState>, mandataire: Option<IpAddr>) -> SocketAddr {
+        let app = routes(mandataire).with_state(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -2622,6 +2663,27 @@ mod tests {
         }
         let csp = csp_de(PAGE, state.meta.base_publique().as_deref());
         assert!(csp.contains("connect-src 'self' wss://ts.baws.fun:8080;"), "{csp}");
+    }
+
+    #[tokio::test]
+    async fn deux_invites_du_meme_mandataire_peuvent_frapper_en_meme_temps() {
+        let state = etat("mandataire");
+        let addr = servir_avec_mandataire(state.clone(), Some("127.0.0.1".parse().unwrap())).await;
+        ouvrir(&state, HOTE, HOTE_NOM, "salon1", "Soirée", 3600).unwrap();
+
+        let mut connexions = Vec::new();
+        for (nom, ip) in [("Kevin", "192.0.2.1"), ("Nono", "192.0.2.2")] {
+            let mut req = format!("ws://{addr}/s/salon1/ws").into_client_request().unwrap();
+            req.headers_mut().insert("x-forwarded-for", HeaderValue::from_static(ip));
+            let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+            envoyer(&mut ws, &serde_json::json!({ "type": "hello", "nom": nom })).await;
+            assert_eq!(suivant(&mut ws).await["type"], "info");
+
+            let audit = &state.audit.recent(1)[0];
+            assert_eq!(audit.action, "porte.request");
+            assert_eq!(audit.detail, format!("depuis {ip}"));
+            connexions.push(ws);
+        }
     }
 
     #[tokio::test]

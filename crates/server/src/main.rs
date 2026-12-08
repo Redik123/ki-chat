@@ -44,6 +44,8 @@
 //!   KI_PUBLIC_QUIC      l'adresse à saisir dans ki-chat (« hote:9988 »), telle
 //!                       qu'une invitation offerte par une porte web la donne ;
 //!                       sinon l'hôte de KI_PUBLIC_URL et KI_UDP_PORT
+//!   KI_WEB_PROXY_IP     adresse IP du mandataire des portes web, telle
+//!                       que vue par ki-chat ; vide : ignorer X-Forwarded-For
 //!   KI_TLS_CERT, KI_TLS_KEY  un certificat public et sa clé (PEM, Let's
 //!                       Encrypt en pratique) : le serveur ouvre alors une
 //!                       seconde écoute HTTPS, pour les navigateurs, sur
@@ -85,7 +87,7 @@ mod throttle;
 mod valorant;
 mod ytdlp;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use axum::extract::DefaultBodyLimit;
@@ -497,7 +499,7 @@ async fn main() -> anyhow::Result<()> {
         // Les portes web : la page d'un salon temporaire, sous `/s/{slug}`
         // et sous sa forme courte `/{slug}` — après toutes les routes
         // statiques, qui gardent la priorité.
-        .merge(porte::routes())
+        .merge(porte::routes(mandataire_web()))
         .with_state(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], http_port));
@@ -527,6 +529,20 @@ async fn main() -> anyhow::Result<()> {
 
 /// Ce que peut peser le corps d'une route qui ne porte qu'un petit JSON.
 const CORPS_JSON_MAX: usize = 64 * 1024;
+
+fn mandataire_web() -> Option<IpAddr> {
+    let valeur = std::env::var("KI_WEB_PROXY_IP").unwrap_or_default();
+    if valeur.trim().is_empty() {
+        return None;
+    }
+    match valeur.trim().parse() {
+        Ok(ip) => Some(ip),
+        Err(_) => {
+            tracing::warn!("KI_WEB_PROXY_IP doit être une adresse IP ; X-Forwarded-For ignoré");
+            None
+        }
+    }
+}
 
 /// Relecture du certificat public : toutes les heures. Let's Encrypt
 /// renouvelle à trente jours de l'échéance, une heure de retard ne se voit

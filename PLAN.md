@@ -15,7 +15,8 @@ et dans les commentaires du code.
 1. **Les urgences**, avant toute fonction neuve :
    - les durcissements de sécurité encore ouverts, suivis hors du dépôt
      (voir « Sécurité ») ;
-   - l'adresse réelle des invités web derrière Caddy (voir « Porte web ») ;
+   - vérifier l'adresse réelle des invités web derrière Caddy (voir
+     « Porte web ») ;
    - un filet de tests avant que l'image du serveur parte en production
      (voir « Robustesse »).
 2. **Le prochain chantier : les modules et le dépannage à distance**
@@ -269,13 +270,11 @@ le commit qui le corrige dit ce qu'il corrige.
 
 ## Porte web
 
-- **Lire l'adresse réelle des invités derrière Caddy.** Depuis le
-  déménagement sur le VPS, le 443 passe par Caddy, et le serveur ne voit
-  que l'adresse de Caddy (`ConnectInfo`, `porte.rs`) : un second invité
-  attend que la demande du premier soit traitée, un refus retarde tout le
-  monde, et l'audit enregistre la mauvaise adresse. Lire
-  `X-Forwarded-For` **seulement** quand la connexion vient de l'adresse du
-  mandataire (adresse à régler, vide = pas de mandataire).
+- **Vérifier l'adresse réelle des invités derrière Caddy.** Publiée le
+  8 décembre, `KI_WEB_PROXY_IP` posée par drion dans la stack de
+  production (voir `deploy/DEPLOY-DOCKER.md`). Reste à essayer avec deux
+  invités d'adresses différentes : leurs demandes arrivent ensemble, et
+  l'audit indique les bonnes adresses.
 - **Les portes au tableau de bord** : le serveur envoie déjà
   `TableauAdmin.portes` (`tableau.rs`), `peindre_tableau`
   (`admin_ui.rs`) n'a pas de section Portes.

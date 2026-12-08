@@ -64,6 +64,8 @@ services:
       # lien est relatif et l'invitation donne l'hôte de la première.
       KI_PUBLIC_URL: ${KI_PUBLIC_URL:-}
       KI_PUBLIC_QUIC: ${KI_PUBLIC_QUIC:-}
+      # IP du mandataire telle que vue par ki-chat. Vide : ignorer X-Forwarded-For.
+      KI_WEB_PROXY_IP: ${KI_WEB_PROXY_IP:-}
       # Certificat public (PEM) pour les navigateurs — voir « Porte web et
       # certificat public » dans le guide. Posés, le serveur ouvre une
       # seconde écoute HTTPS sur KI_TLS_PORT, relit les fichiers chaque

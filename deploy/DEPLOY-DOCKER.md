@@ -63,6 +63,15 @@ facultatives donc :
 | `KI_PUBLIC_URL` | `https://ts.baws.fun` | l'adresse dont le lien est fait (sans barre finale ; avec `:8080` tant que le 443 n'est pas en place) — à défaut de celle réglée dans Admin → Serveur |
 | `KI_PUBLIC_QUIC` | `ts.baws.fun:9988` | l'adresse à saisir dans ki-chat, telle qu'une invitation offerte à un invité la donne |
 
+**Derrière Caddy**, règle `KI_WEB_PROXY_IP` sur l'adresse IP source de
+Caddy telle que la voit ki-chat, sans port. Elle doit être stable et
+réservée à Caddy sur le chemin vers le serveur : ne choisis pas une
+passerelle Docker si les connexions directes arrivent elles aussi avec
+cette adresse. Les portes web utilisent alors la dernière adresse de
+`X-Forwarded-For`, que `reverse_proxy` renseigne par défaut, pour le sas
+par adresse, les demandes et l'audit. Si le réglage est vide ou si la
+connexion vient d'une autre adresse, cet en-tête est ignoré.
+
 **Sans certificat public, ça marche déjà** : la porte est servie sur
 l'écoute 8080, donc `https://ts.baws.fun:8080/s/salon1`. Mais le
 certificat de cette écoute est celui du QUIC, auto-signé et au nom de
