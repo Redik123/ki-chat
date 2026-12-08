@@ -817,11 +817,12 @@ fn rappel_de_mise_a_jour(versions: &[Value], appli: &Appli) -> Option<String> {
         .max()?;
     let ecrire = |[a, b, c]: [u32; 3]| format!("{a}.{b}.{c}");
     let (installee, comment) = if appli.version.is_empty() {
-        // Une appli d'avant la 0.2.1 cherchait ses mises à jour sur GitHub,
-        // fermé depuis : elle ne trouvera plus rien d'elle-même.
+        // Une appli d'avant la 0.2.1 cherche ses mises à jour sur GitHub
+        // seulement : fermé du 16 novembre au 8 décembre 2026, il répond de
+        // nouveau et porte les mêmes releases que la forge.
         (
             "une version d'avant la 0.2.1".to_string(),
-            "sa mise à jour automatique cherche sur l'ancien dépôt, fermé : il faut télécharger et installer la nouvelle à la main",
+            "au prochain démarrage, son appli devrait la lui proposer ; sinon, elle s'installe à la main depuis ce lien",
         )
     } else {
         let installee = numeros_de_version(&appli.version)?;
@@ -2262,10 +2263,9 @@ mod tests {
         let rappel = rappel_de_mise_a_jour(&versions, &pc("0.2.0")).expect("la 0.2.0 est en retard");
         assert!(rappel.contains("elle a la 0.2.0, et la 0.2.1 est publiée"), "{rappel}");
         assert!(rappel.contains(ki_protocol::PORTE_TELECHARGEMENT), "{rappel}");
-        // Une appli d'avant la 0.2.1 ne dit pas sa version : en retard, et
-        // à mettre à jour à la main.
+        // Une appli d'avant la 0.2.1 ne dit pas sa version : en retard.
         let ancienne = rappel_de_mise_a_jour(&versions, &pc("")).expect("une appli muette est d'avant la 0.2.1");
-        assert!(ancienne.contains("d'avant la 0.2.1") && ancienne.contains("à la main"), "{ancienne}");
+        assert!(ancienne.contains("d'avant la 0.2.1") && ancienne.contains("au prochain démarrage"), "{ancienne}");
         // À jour, ou plus récente (un build d'essai) : rien.
         assert_eq!(rappel_de_mise_a_jour(&versions, &pc("0.2.1")), None);
         assert_eq!(rappel_de_mise_a_jour(&versions, &pc("0.3.0")), None);
