@@ -780,6 +780,8 @@ pub struct AppState {
     pub avis_valorant: Mutex<AvisValorant>,
     /// Claude : la clé d'API, les conversations, ce que chacun a consommé.
     pub claude: crate::claude::Claude,
+    /// Le catalogue des modules que ce serveur sert à ses membres.
+    pub modules: crate::modules::Modules,
     /// Le bot musique.
     pub musique: crate::musique::Musique,
     /// Les vidéos partagées : téléversement par morceaux et conversion.
@@ -860,6 +862,7 @@ impl AppState {
             valorant: crate::valorant::Valorant::open(data_dir),
             avis_valorant: Mutex::new(AvisValorant::new()),
             claude: crate::claude::Claude::open(data_dir),
+            modules: crate::modules::Modules::charger(data_dir),
             musique: crate::musique::Musique::new(data_dir),
             medias: crate::medias::Fabrique::new(fichier_max_mb),
             jetons_telephone: Default::default(),
@@ -2093,9 +2096,19 @@ mod tests {
             suivi_valorant: true,
             matchs_groupe: true,
             claude: true,
+            modules: true,
             protocole: ki_protocol::PROTOCOLE,
         };
         assert!(encode(&welcome).is_some(), "le Welcome dépasse MAX_LINE");
+        // Le catalogue voyage à part, et le pire tient lui aussi : chaque
+        // caractère doublé par l'échappement du JSON.
+        let catalogue = ki_protocol::ServerMsg::CatalogueModules {
+            catalogue: Some(ki_protocol::CatalogueSigne {
+                texte: "\"".repeat(ki_protocol::MAX_CATALOGUE),
+                signature: "f".repeat(128),
+            }),
+        };
+        assert!(encode(&catalogue).is_some(), "le catalogue dépasse MAX_LINE");
     }
 
     fn voix(id: UserId, channel: Option<ChannelId>, muet: bool, sourd: bool) -> Voix<u8> {

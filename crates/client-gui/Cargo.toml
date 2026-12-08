@@ -44,6 +44,8 @@ getrandom = "0.4"
 ki-client-quic = { path = "../client-quic" }
 # La connexion et la voix, partagées avec l'appli mobile.
 ki-core = { path = "../core" }
+# Le catalogue des modules : le lire et le vérifier (PLAN.md).
+ki-modules = { path = "../modules" }
 # Les datagrammes voix voyagent en `Bytes` du transport jusqu'au moteur,
 # sans jamais être recopiés.
 bytes = "1"

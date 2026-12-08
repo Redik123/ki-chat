@@ -96,11 +96,12 @@ pub(crate) enum AdminTab {
     Invites,
     Audit,
     Claude,
+    Modules,
     Diagnostics,
 }
 
 impl AdminTab {
-    const ALL: [AdminTab; 10] = [
+    const ALL: [AdminTab; 11] = [
         AdminTab::Tableau,
         AdminTab::Server,
         AdminTab::Channels,
@@ -110,6 +111,7 @@ impl AdminTab {
         AdminTab::Invites,
         AdminTab::Audit,
         AdminTab::Claude,
+        AdminTab::Modules,
         AdminTab::Diagnostics,
     ];
 
@@ -124,6 +126,7 @@ impl AdminTab {
             AdminTab::Invites => "Invitations",
             AdminTab::Audit => "Journal",
             AdminTab::Claude => "Claude",
+            AdminTab::Modules => "Modules",
             AdminTab::Diagnostics => "Diagnostics",
         }
     }
@@ -152,6 +155,8 @@ impl AdminTab {
             // Au propriétaire seul, et seulement si le serveur a un
             // Claude : `onglet_ouvert` le vérifie en plus.
             AdminTab::Claude => &[ADMINISTRATOR],
+            // Au propriétaire seul : `onglet_ouvert` le vérifie en plus.
+            AdminTab::Modules => &[ADMINISTRATOR],
             // Les journaux techniques des joueurs : réservé au super-admin,
             // pas à quiconque sait expulser quelqu'un.
             AdminTab::Diagnostics => &[ADMINISTRATOR],
@@ -296,6 +301,7 @@ const LIBELLES_AUDIT: &[(&str, &str)] = &[
     ("diag.purge", "purge des diagnostics"),
     ("claude.acces", "accès à Claude"),
     ("claude.reglages", "réglages de Claude"),
+    ("modules.publier", "catalogue des modules publié"),
     ("valorant.unlink", "compte Riot délié"),
     ("porte.open", "porte ouverte"),
     ("porte.request", "invité à la porte"),
@@ -1155,6 +1161,7 @@ impl KiApp {
                             AdminTab::Invites => self.admin_invites_tab(ui, ctx, &mut to_send),
                             AdminTab::Audit => self.admin_audit_tab(ui),
                             AdminTab::Claude => self.admin_claude_tab(ui, &mut to_send),
+                            AdminTab::Modules => self.admin_modules_tab(ui, &mut to_send),
                             AdminTab::Diagnostics => self.admin_diag_tab(ui, ctx),
                         }
                         if let Some(info) = self.info.clone() {

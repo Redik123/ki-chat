@@ -138,6 +138,10 @@ impl KiApp {
             | ServerMsg::ClaudeEtape { .. }
             | ServerMsg::ClaudeErreur { .. }
             | ServerMsg::ClaudeMembres { .. } => self.recu_claude(msg),
+            ServerMsg::CatalogueModules { catalogue } => self.recu_catalogue_modules(catalogue),
+            ServerMsg::CatalogueRefuse { raison } => {
+                self.modules.publication_refusee(ki_protocol::safe_display(&raison, 300));
+            }
             ServerMsg::PorteOuverte { .. }
             | ServerMsg::PorteDemande { .. }
             | ServerMsg::PorteEtat { .. }
@@ -170,6 +174,7 @@ impl KiApp {
                 suivi_valorant,
                 matchs_groupe,
                 claude,
+                modules,
                 protocole,
                 ..
             } => {
@@ -223,6 +228,11 @@ impl KiApp {
                 // Resté ouvert d'avant une coupure, il se recharge.
                 if self.claude.sur_bienvenue(claude) {
                     self.send(ClientMsg::ClaudeHistorique { de: None });
+                }
+                // Et pour les modules : un serveur qui en sert donne son
+                // catalogue à qui le demande.
+                if self.modules.sur_bienvenue(modules) {
+                    self.send(ClientMsg::DemanderCatalogue);
                 }
                 // Et pour nos comptes Riot, qu'il envoie juste après.
                 self.donnees_valo.serveur_comptes_joues = comptes_joues;

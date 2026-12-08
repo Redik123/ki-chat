@@ -29,6 +29,8 @@ pub(crate) enum Onglet {
     Jeu,
     Clips,
     Sons,
+    /// Les programmes du catalogue du serveur (RustDesk…).
+    Modules,
     /// Les fonctions encore en essai, coupées d'origine.
     Beta,
     Aide,
@@ -39,10 +41,10 @@ impl Onglet {
     const FAMILLES: [(&'static str, &'static [Onglet]); 3] = [
         ("La voix", &[Onglet::Audio, Onglet::Casque, Onglet::Reseau]),
         ("Partager", &[Onglet::Diffusion, Onglet::Clips]),
-        ("ki-chat", &[Onglet::Jeu, Onglet::Sons, Onglet::Beta, Onglet::Aide]),
+        ("ki-chat", &[Onglet::Jeu, Onglet::Sons, Onglet::Modules, Onglet::Beta, Onglet::Aide]),
     ];
 
-    const TOUS: [Onglet; 9] = [
+    const TOUS: [Onglet; 10] = [
         Onglet::Audio,
         Onglet::Casque,
         Onglet::Reseau,
@@ -50,6 +52,7 @@ impl Onglet {
         Onglet::Jeu,
         Onglet::Clips,
         Onglet::Sons,
+        Onglet::Modules,
         Onglet::Beta,
         Onglet::Aide,
     ];
@@ -64,6 +67,7 @@ impl Onglet {
             Onglet::Jeu => Icon::Target,
             Onglet::Clips => Icon::Film,
             Onglet::Sons => Icon::Volume,
+            Onglet::Modules => Icon::Download,
             Onglet::Beta => Icon::Star,
             Onglet::Aide => Icon::Info,
         }
@@ -78,6 +82,7 @@ impl Onglet {
             Onglet::Jeu => "Jeu",
             Onglet::Clips => "Clips",
             Onglet::Sons => "Sons & notifications",
+            Onglet::Modules => "Modules",
             Onglet::Beta => "Bêta",
             Onglet::Aide => "Aide & diagnostics",
         }
@@ -94,6 +99,7 @@ impl Onglet {
             Onglet::Jeu => "jeu",
             Onglet::Clips => "clips",
             Onglet::Sons => "sons",
+            Onglet::Modules => "modules",
             Onglet::Beta => "beta",
             Onglet::Aide => "aide",
         }
@@ -163,6 +169,10 @@ impl KiApp {
         // Claude : ses conversations et ses dépenses ne regardent que le
         // propriétaire — et il n'y a rien à montrer sans Claude.
         if tab == AdminTab::Claude && !(self.claude.servi && self.suis_proprietaire()) {
+            return false;
+        }
+        // Le catalogue des modules : publier est réservé au propriétaire.
+        if tab == AdminTab::Modules && !self.suis_proprietaire() {
             return false;
         }
         tab.needs().iter().any(|p| self.can(*p))
@@ -320,6 +330,9 @@ impl KiApp {
         }
         if onglet == Onglet::Casque {
             self.onglet_casque(ui, voice, &mut apply, &mut restart);
+        }
+        if onglet == Onglet::Modules {
+            self.onglet_modules(ui);
         }
         if onglet == Onglet::Beta {
             self.onglet_beta(ui);

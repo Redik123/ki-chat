@@ -636,8 +636,40 @@ pub enum ClientMsg {
     /// `ClaudeMembres.modeles`) et le nombre de questions par membre et par
     /// jour. Retenu par le serveur d'un démarrage à l'autre.
     ClaudeRegler { modele: String, par_jour: u32 },
+    /// Le catalogue des modules de ce serveur, s'il en a un : la réponse
+    /// est `ServerMsg::CatalogueModules`. À n'envoyer qu'à un serveur qui
+    /// l'annonce (`Welcome::modules`).
+    DemanderCatalogue,
+    /// Propriétaire : publier le catalogue des modules de ce serveur, signé
+    /// par la clé des releases (`crates/modules`). Le serveur le vérifie, et
+    /// le refuse si sa série ne dépasse pas celle qu'il a déjà. La réponse :
+    /// `ServerMsg::CatalogueModules` s'il est publié,
+    /// `ServerMsg::CatalogueRefuse` sinon. À n'envoyer qu'à un serveur qui
+    /// l'annonce (`Welcome::modules`).
+    PublierCatalogue { catalogue: CatalogueSigne },
     /// Keepalive.
     Ping,
+}
+
+/// Le catalogue des modules tel qu'il voyage : son texte, à l'octet près
+/// (c'est lui qui est signé), et sa signature en hexadécimal. Le format et
+/// la vérification vivent dans `crates/modules`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogueSigne {
+    pub texte: String,
+    pub signature: String,
+}
+
+/// Borne du texte d'un catalogue, la même que `ki_modules::MAX_OCTETS` :
+/// il voyage dans l'accueil, qui doit tenir sous [`MAX_LINE`].
+pub const MAX_CATALOGUE: usize = 16 * 1024;
+
+impl CatalogueSigne {
+    /// Dans les bornes : le texte, et une signature de 64 octets en
+    /// hexadécimal (128 caractères).
+    pub fn dans_les_bornes(&self) -> bool {
+        self.texte.len() <= MAX_CATALOGUE && self.signature.len() <= 128
+    }
 }
 
 /// La mise en forme que ce client sait afficher, pour Claude : 0 = la
@@ -815,6 +847,13 @@ pub enum ServerMsg {
         /// antérieur, ou sans clé, ne pose pas le champ et rien ne lui part.
         #[serde(default)]
         claude: bool,
+        /// Ce serveur tient un catalogue de modules et comprend
+        /// `ClientMsg::DemanderCatalogue` et `ClientMsg::PublierCatalogue`
+        /// (depuis 0.2.3) ; un serveur antérieur les prendrait pour des
+        /// messages invalides. Le catalogue lui-même ne voyage pas ici :
+        /// l'accueil est déjà près de sa borne.
+        #[serde(default)]
+        modules: bool,
         /// La version du protocole que parle le serveur ([`PROTOCOLE`]) ; 0
         /// pour un serveur antérieur. Plus haute que celle du client : le
         /// client est en retard, et le dit.
@@ -1288,6 +1327,20 @@ pub enum ServerMsg {
         #[serde(default)]
         modeles: Vec<ModeleClaude>,
     },
+    /// Le catalogue des modules de ce serveur (`None` : il n'en a pas). La
+    /// réponse à `ClientMsg::DemanderCatalogue`, et à
+    /// `ClientMsg::PublierCatalogue` pour le propriétaire qui l'a publié ;
+    /// les autres l'apprennent à leur prochaine connexion. Le client le
+    /// vérifie lui-même : le serveur le transmet, il ne le garantit pas.
+    CatalogueModules {
+        #[serde(default)]
+        catalogue: Option<CatalogueSigne>,
+    },
+    /// Le catalogue que le propriétaire voulait publier n'est pas publié :
+    /// `raison` dit pourquoi, en toutes lettres et en français (série déjà
+    /// dépassée, signature fausse…). Un `Error` aurait fait l'affaire pour
+    /// l'affichage, pas pour rattacher le refus à la publication en cours.
+    CatalogueRefuse { raison: String },
     /// Réponse au Ping.
     Pong,
 }
@@ -6732,6 +6785,19 @@ mod tests {
             panic!("pas un PokeRefuse")
         };
         assert_eq!((user_id, message.as_str()), (12, "Nono est en vocal"));
+    }
+
+    /// Le refus d'un catalogue se rattache à la publication : un message à
+    /// lui, pas un `Error`.
+    #[test]
+    fn le_refus_d_un_catalogue_a_son_message() {
+        let refus = ServerMsg::CatalogueRefuse { raison: "série 1 déjà publiée".into() };
+        let json = serde_json::to_string(&refus).unwrap();
+        assert_eq!(json, r#"{"type":"catalogue_refuse","raison":"série 1 déjà publiée"}"#);
+        let ServerMsg::CatalogueRefuse { raison } = serde_json::from_str(&json).unwrap() else {
+            panic!("pas un CatalogueRefuse")
+        };
+        assert_eq!(raison, "série 1 déjà publiée");
     }
 
     /// Et dans l'autre sens : un serveur antérieur ne connaît ni le motif

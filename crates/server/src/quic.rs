@@ -496,6 +496,8 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
         matchs_groupe: true,
         // Et Claude, s'il a sa clé.
         claude: state.claude.actif(),
+        // Et le catalogue des modules, à qui le demande.
+        modules: true,
         // Sa version du protocole : un client en retard le dira.
         protocole: ki_protocol::PROTOCOLE,
     });
@@ -3845,6 +3847,36 @@ fn handle_msg(
                     },
                 );
                 let _ = tx.send(crate::claude::membres(&state));
+            });
+        }
+        ClientMsg::DemanderCatalogue => {
+            // Tout membre connecté : le catalogue n'a rien de secret, et
+            // chaque client le revérifie avec la clé de son binaire.
+            let _ = tx.send(ServerMsg::CatalogueModules { catalogue: state.modules.courant() });
+        }
+        ClientMsg::PublierCatalogue { catalogue } => {
+            // Le second verrou des modules (`modules.rs`) : la signature ne
+            // suffit pas, il faut encore que le propriétaire veuille servir
+            // ce catalogue-là.
+            if !state.est_proprietaire(user_id) {
+                let _ = tx.send(ServerMsg::CatalogueRefuse { raison: "réservé au propriétaire du serveur".into() });
+                return;
+            }
+            if !catalogue.dans_les_bornes() {
+                let _ = tx.send(ServerMsg::CatalogueRefuse { raison: "catalogue trop gros".into() });
+                return;
+            }
+            let (state, tx) = (state.clone(), tx.clone());
+            let acteur = username.to_string();
+            tokio::task::spawn_blocking(move || match state.modules.publier(catalogue.clone()) {
+                Ok(lu) => {
+                    state.audit.record("modules.publier", &acteur, "", &lu.resume());
+                    let _ = tx.send(ServerMsg::CatalogueModules { catalogue: Some(catalogue) });
+                }
+                Err(e) => {
+                    tracing::warn!("catalogue des modules refusé ({acteur}) : {e}");
+                    let _ = tx.send(ServerMsg::CatalogueRefuse { raison: e });
+                }
             });
         }
         ClientMsg::ClaudeRegler { modele, par_jour } => {

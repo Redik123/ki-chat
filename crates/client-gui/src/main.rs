@@ -29,6 +29,8 @@ mod loupedeck;
 // Le serveur de test pour Claude : jamais dans une version publiée.
 #[cfg(all(debug_assertions, windows))]
 mod mcp;
+mod modules;
+mod modules_ui;
 mod loupedeck_config;
 mod loupedeck_page;
 mod loupedeck_ui;
@@ -764,6 +766,9 @@ struct KiApp {
     lecteur: lecteur::Lecteur,
     /// Le salon privé de Claude, et l'onglet du propriétaire.
     claude: claude_ui::Claude,
+    /// Les modules (RustDesk…) : le catalogue du serveur, ce qui est
+    /// installé, le travail en cours.
+    modules: modules::Gestionnaire,
     /// Ce que le registre dit du démarrage avec Windows, relu à l'ouverture
     /// des réglages et après chaque changement.
     demarrage_windows: Option<demarrage::Etat>,
@@ -1122,6 +1127,7 @@ impl KiApp {
             reprise: None,
             link: net::VoiceLink::default(),
             claude: claude_ui::Claude::default(),
+            modules: modules::Gestionnaire::charger(&get("modules_series", ""), &get("modules_refus", "")),
             demarrage_windows: None,
             echelle_posee: 1.0,
             fenetre_a_verifier: 0,
@@ -2717,6 +2723,7 @@ impl KiApp {
         self.session.connecting = false;
         self.session.connect_started = None;
         self.session.welcomed = false;
+        self.modules.sur_deconnexion();
 
         // --- Identité et droits ---
         self.session.my_id = None;
@@ -4477,6 +4484,10 @@ impl KiApp {
             self.nouveautes_window(ctx);
         }
         self.update_window(ctx);
+        // Une mise à jour de module, jamais par-dessus celle de ki-chat.
+        if self.session.welcomed && matches!(self.updater.status(), update::Status::Idle) {
+            self.fenetre_proposition_module(ctx);
+        }
         self.zone_dialogue_window(ctx);
 
         // Ce que l'appli a à dire sans qu'on l'ait demandé — « connexion
@@ -4569,6 +4580,9 @@ impl KiApp {
         self.audio.save(storage);
         self.clips.reglages.save(storage);
         storage.set_string("update_skipped", self.updater.skipped().to_string());
+        let (series, refus) = self.modules.a_sauver();
+        storage.set_string("modules_series", series);
+        storage.set_string("modules_refus", refus);
         storage.set_string("url", self.url.clone());
         storage.set_string("username", self.username.clone());
         storage.set_string("reglages_onglet", self.reglages_onglet.cle().into());

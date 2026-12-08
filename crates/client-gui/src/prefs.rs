@@ -61,6 +61,8 @@ const NON_TRANSPORTES: &[&str] = &[
     // refusée, rapport de plantage déjà envoyé, avertissement déjà vu.
     "session_auto",
     "update_skipped",
+    "modules_series",
+    "modules_refus",
     "diag_crash_envoye",
     "zone_avertie",
     "nouveautes_vues",

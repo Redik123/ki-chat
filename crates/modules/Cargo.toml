@@ -1,0 +1,17 @@
+[package]
+name = "ki-modules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Le catalogue des modules : le lire, le vérifier. Partagé par le signeur,
+# le serveur et le client, sans rien d'autre que la cryptographie : le
+# travail de la CI qui signe le compile à côté de la clé privée, et n'y
+# ajoute ainsi aucun crate que le signeur n'avait pas déjà.
+
+[dependencies]
+# Les mêmes fonctionnalités que le signeur et le client : une divergence
+# entre qui signe et qui vérifie ne se verrait qu'en production.
+ed25519-dalek = { version = "3", default-features = false }
+sha2 = "0.11"

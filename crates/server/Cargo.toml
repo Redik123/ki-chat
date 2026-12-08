@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 ki-protocol = { path = "../protocol" }
+# Le catalogue des modules : le vérifier avant de le garder et de le servir.
+ki-modules = { path = "../modules" }
 axum = { version = "0.8", features = ["ws"] }
 tokio.workspace = true
 serde.workspace = true

@@ -6,7 +6,16 @@
 //!   cargo run -p ki-signer -- <fichier> <fichier.sig> \
 //!   [--manifeste <plateforme> <version> <fichier.manifeste>] \
 //!   [--cle-attendue <clé publique en hexadécimal>]
+//!
+//! SIGNING_KEY=… cargo run -p ki-signer -- <catalogue.txt> <catalogue.txt.sig> \
+//!   --catalogue [--cle-attendue <clé publique en hexadécimal>]
 //! ```
+//!
+//! `--catalogue` signe le catalogue des modules (`crates/modules`), et
+//! seulement s'il se lit sans la moindre faute : un catalogue signé avec une
+//! faute de frappe ne se corrige plus. Hors de ce mode, le signeur refuse
+//! tout fichier qui commence comme un catalogue ou un manifeste — la
+//! signature d'un fichier brut ne doit valoir que pour un fichier brut.
 //!
 //! # Pourquoi ici, et pas un script dans le workflow
 //!
@@ -47,13 +56,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(_) => usage(),
         None => None,
     };
+    let catalogue = match args.iter().position(|a| a == "--catalogue") {
+        Some(i) => {
+            args.remove(i);
+            true
+        }
+        None => false,
+    };
     let (entree, sortie, manifeste) = match args.as_slice() {
         [entree, sortie] => (entree, sortie, None),
-        [entree, sortie, drapeau, plateforme, version, dest] if drapeau == "--manifeste" => {
+        [entree, sortie, drapeau, plateforme, version, dest] if drapeau == "--manifeste" && !catalogue => {
             (entree, sortie, Some((plateforme, version, dest)))
         }
         _ => usage(),
     };
+
+    // Le fichier d'abord, la clé ensuite : ce qui ne doit pas être signé
+    // est refusé avant que la clé privée ne soit seulement lue.
+    let data = std::fs::read(entree)?;
+    if let Some(resume) = controler(&data, catalogue)? {
+        println!("catalogue lu sans faute — {resume}");
+    }
 
     let hex = std::env::var("SIGNING_KEY")
         .map_err(|_| "SIGNING_KEY absent de l'environnement")?;
@@ -76,7 +99,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // d'avoir à la dériver à la main.
     println!("clé publique : {publique}");
 
-    let data = std::fs::read(entree)?;
     let signature = cle.sign(&data);
     // En hexadécimal plutôt qu'en binaire : un fichier de signature finit par
     // passer entre des mains humaines — collé dans un ticket, recopié — et un
@@ -107,6 +129,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Ce que le signeur accepte de signer. En mode catalogue, un catalogue qui
+/// se lit en lecture stricte, et rien d'autre ; hors de ce mode, jamais un
+/// texte qui commence comme un catalogue (`ki-chat-modules 1`) ou un
+/// manifeste (`ki-chat-maj 1`). Rend le résumé du catalogue, à imprimer.
+fn controler(data: &[u8], catalogue: bool) -> Result<Option<String>, String> {
+    if catalogue {
+        let texte = std::str::from_utf8(data).map_err(|_| "le catalogue n'est pas en UTF-8".to_string())?;
+        let lu = ki_modules::lire(texte, ki_modules::Lecture::Stricte).map_err(|e| format!("catalogue refusé : {e}"))?;
+        return Ok(Some(lu.resume()));
+    }
+    if data.starts_with(b"ki-chat-") {
+        return Err("ce fichier commence comme un catalogue ou un manifeste : il ne se signe pas comme un \
+                    fichier brut (--catalogue pour un catalogue)"
+            .into());
+    }
+    Ok(None)
+}
+
 /// Le texte du manifeste, tel que `crates/client-gui/src/update.rs` le lit
 /// ligne à ligne : la première sépare les domaines (une signature de
 /// manifeste ne vaut jamais pour un binaire, ni l'inverse).
@@ -117,7 +157,7 @@ fn texte_du_manifeste(plateforme: &str, version: &str, empreinte: &str) -> Strin
 fn usage() -> ! {
     eprintln!(
         "usage : SIGNING_KEY=<hex 64> ki-signer <fichier> <fichier.sig> \
-         [--manifeste <plateforme> <version> <fichier.manifeste>] \
+         [--manifeste <plateforme> <version> <fichier.manifeste> | --catalogue] \
          [--cle-attendue <hex 64>]\n\
          la clé privée passe par l'environnement, jamais par la ligne de commande"
     );
@@ -155,6 +195,29 @@ mod tests {
             texte_du_manifeste("windows", "0.1.52", "ab12"),
             "ki-chat-maj 1\nplateforme windows\nversion 0.1.52\nsha256 ab12\n"
         );
+    }
+
+    /// Le mode catalogue ne signe qu'un catalogue sans faute ; le mode brut
+    /// ne signe jamais un texte qui se ferait passer pour l'un des formats
+    /// signés.
+    #[test]
+    fn un_catalogue_ne_se_signe_que_sans_faute_et_en_mode_catalogue() {
+        let bon = format!(
+            "{}\nserie 1\n\nmodule rustdesk\nplateforme windows\nversion 1.5.3\n\
+             url https://exemple.org/rustdesk.exe\ntaille 12\nsha256 {}\n",
+            ki_modules::ENTETE,
+            "ab".repeat(32)
+        );
+        assert_eq!(controler(bon.as_bytes(), true).unwrap().unwrap(), "série 1 : rustdesk 1.5.3 (windows)");
+        // Une faute de frappe, qu'une lecture souple aurait laissée passer.
+        let faute = bon.replace("taille 12", "taille 12\nversoin 1.5.4");
+        assert!(controler(faute.as_bytes(), true).is_err());
+        // Un exécutable n'est pas un catalogue.
+        assert!(controler(b"MZ\x90\x00", true).is_err());
+        // Et hors du mode catalogue : un exécutable oui, les formats signés non.
+        assert_eq!(controler(b"MZ\x90\x00", false).unwrap(), None);
+        assert!(controler(bon.as_bytes(), false).is_err());
+        assert!(controler(texte_du_manifeste("windows", "0.2.2", "ab").as_bytes(), false).is_err());
     }
 
     #[test]

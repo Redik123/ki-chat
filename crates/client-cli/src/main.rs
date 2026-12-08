@@ -182,7 +182,9 @@ async fn main() -> anyhow::Result<()> {
                 | ServerMsg::ClaudeMessage { .. }
                 | ServerMsg::ClaudeEtape { .. }
                 | ServerMsg::ClaudeErreur { .. }
-                | ServerMsg::ClaudeMembres { .. } => {}
+                | ServerMsg::ClaudeMembres { .. }
+                | ServerMsg::CatalogueModules { .. }
+                | ServerMsg::CatalogueRefuse { .. } => {}
                 ServerMsg::History { messages } => {
                     for m in messages {
                         println!("  [ancien] <{}> {}", m.username, m.text);

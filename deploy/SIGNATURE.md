@@ -133,3 +133,59 @@ problème.
   supprimerait au passage l'avertissement SmartScreen.
 - **Le serveur.** L'image Docker se vérifie par son étiquette et son empreinte
   de registre, ce qui est un autre sujet.
+
+## Le catalogue des modules
+
+Les modules sont les programmes que les membres d'un serveur ki-chat
+installent en un clic, dans **Réglages → Modules** : RustDesk d'abord. Le
+catalogue dit lesquels, dans quelle version, où les télécharger, et quelle
+empreinte ils doivent avoir. Le format est décrit dans
+[`crates/modules/src/lib.rs`](../crates/modules/src/lib.rs).
+
+### Deux verrous
+
+1. **La signature** : le workflow « catalogue » (`.github/workflows/catalogue.yml`)
+   signe `catalogue.txt` avec la clé des releases, après ton accord dans
+   l'environnement `release`.
+2. **La publication** : c'est toi, propriétaire du serveur, qui donnes le
+   catalogue signé à ton serveur, depuis ki-chat. Le serveur ne sert que ça.
+
+Un GitHub piraté peut faire signer un catalogue, il ne peut pas le publier
+sur ton serveur. Un serveur piraté peut servir ce qu'il veut, aucun ki-chat
+ne l'acceptera sans la signature. Et chaque serveur a son propre catalogue :
+un autre serveur, pour un autre projet, peut proposer d'autres modules.
+
+Chaque ki-chat vérifie encore, lui-même : la signature du catalogue avec la
+clé gravée dans son binaire, une série jamais plus basse que la dernière vue
+sur ce serveur, puis la taille et l'empreinte de chaque fichier téléchargé.
+
+### Publier une nouvelle version d'un module
+
+1. Dans `catalogue.txt`, monter la `serie` d'un cran, changer `version` et
+   `url`.
+2. Remplir la taille et l'empreinte depuis le fichier publié :
+   `python deploy/modules/verifier-catalogue.py --remplir`, puis **relire**
+   (pour RustDesk, comparer avec l'empreinte que GitHub affiche à côté de
+   l'actif). Laisser passer quelques jours après une sortie : les antivirus
+   signalent souvent à tort ce genre d'outil juste après.
+3. Commiter, puis poser et pousser le tag `modules-<série>` :
+   `git tag modules-2` puis `git push origin modules-2`.
+4. Sur GitHub, approuver le travail « signer » du workflow « catalogue ».
+5. Télécharger `catalogue.txt` et `catalogue.txt.sig` depuis la pré-version
+   « Catalogue des modules, série N », dans le même dossier.
+6. Dans ki-chat : **Administration → Modules → Choisir un catalogue signé**,
+   relire la liste (chaque adresse est affichée), **Publier sur ce serveur**.
+
+Les membres reçoivent le catalogue à leur connexion suivante. Ceux qui ont
+le module installé se voient proposer la nouvelle version ; un refus vaut
+pour cette version.
+
+Pour retirer un module, ou revenir à une version d'avant pour tout le
+monde : publier une série plus haute qui l'enlève, ou qui donne l'ancienne
+version. Pour tout retirer : une série plus haute sans aucun bloc `module`.
+
+### À régler une fois sur GitHub
+
+Dans *Settings* → *Environments* → `release` → *Deployment branches and
+tags* : ajouter la règle `modules-*` sur les tags, à côté de `v*`. Sans
+elle, le travail de signature est refusé.

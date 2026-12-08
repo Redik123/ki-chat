@@ -1,0 +1,101 @@
+# Signe le catalogue des modules (deploy/modules/catalogue.txt) et le dépose
+# dans une pré-version GitHub, d'où le propriétaire d'un serveur le publie
+# depuis ki-chat (Administration → Modules).
+#
+# Deux verrous, tenus par deux mains (deploy/SIGNATURE.md, « Le catalogue
+# des modules ») : ce workflow signe, mais ne publie nulle part où un client irait le chercher ;
+# le serveur ne sert que ce que son propriétaire lui donne, et chaque client
+# revérifie la signature. Un dépôt compromis peut signer, pas publier ; un
+# serveur compromis peut publier, pas signer.
+#
+# Lancé par un tag `modules-<série>`, la série étant celle du catalogue. La
+# signature tourne dans l'environnement `release` : elle attend ton accord,
+# comme celle d'une release, et la clé ne sert que sur un tag `modules-*`
+# (règle à ajouter aux tags permis de l'environnement, deploy/SIGNATURE.md).
+#
+# Les actions sont épinglées par empreinte de commit, comme dans
+# release.yml : elles tournent à côté de la clé de signature.
+
+name: catalogue
+
+on:
+  push:
+    tags: ["modules-*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # La même chaîne que release.yml et ci.yml.
+  RUST_TOOLCHAIN: "1.100.0"
+
+jobs:
+  signer:
+    runs-on: ubuntu-latest
+    environment: release
+    # Écrire la pré-version, et rien d'autre.
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Le tag est celui de la série
+        run: |
+          serie=$(grep -m1 -oP '^serie \K[0-9]+$' deploy/modules/catalogue.txt || true)
+          if [[ -z "$serie" ]]; then
+            echo "::error::deploy/modules/catalogue.txt sans ligne « serie N »"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_NAME" != "modules-$serie" ]]; then
+            echo "::error::le tag $GITHUB_REF_NAME ne correspond pas à la série $serie du catalogue (attendu : modules-$serie)"
+            exit 1
+          fi
+          echo "SERIE=$serie" >> "$GITHUB_ENV"
+
+      # Chaque fichier annoncé est téléchargé : sa taille et son empreinte
+      # doivent être celles du catalogue. Une adresse qui sert autre chose
+      # que ce que tu as relu ne se signe pas.
+      - name: Les fichiers annoncés sont bien ceux du catalogue
+        run: python3 deploy/modules/verifier-catalogue.py
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      # Compilé AVANT que la clé n'entre dans l'environnement : les scripts
+      # de build de ses dépendances ne la voient pas.
+      - name: Compiler le signeur
+        run: cargo build --release --locked -p ki-signer
+
+      - name: Signer
+        env:
+          SIGNING_KEY: ${{ startsWith(github.ref, 'refs/tags/modules-') && secrets.RELEASE_SIGNING_KEY || '' }}
+        run: |
+          if [[ -z "$SIGNING_KEY" ]]; then
+            echo "::error::RELEASE_SIGNING_KEY absent : rien n'est signé (deploy/SIGNATURE.md)"
+            exit 1
+          fi
+          # La clé publique que portent les clients : signer avec une autre
+          # privée publierait un catalogue que tout le monde refuserait.
+          attendue=$(grep -A1 'const RELEASE_PUBKEY_HEX' crates/client-gui/src/update.rs | grep -o '[0-9a-f]\{64\}')
+          mkdir -p sortie
+          cp deploy/modules/catalogue.txt sortie/catalogue.txt
+          # Le signeur relit le catalogue en lecture stricte : une faute de
+          # frappe, et rien n'est signé.
+          target/release/ki-signer sortie/catalogue.txt sortie/catalogue.txt.sig \
+            --catalogue --cle-attendue "$attendue"
+
+      - name: Déposer dans la pré-version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          resume=$(grep -E '^(module|plateforme|version) ' deploy/modules/catalogue.txt | paste -sd' ' -)
+          notes="Catalogue des modules, série $SERIE, signé. À publier depuis ki-chat : Administration → Modules → Choisir un catalogue signé (catalogue.txt, avec catalogue.txt.sig à côté). Contenu : $resume"
+          # Une pré-version : la « dernière release » que lisent les
+          # mises à jour de ki-chat n'en voit jamais.
+          gh release create "$GITHUB_REF_NAME" sortie/catalogue.txt sortie/catalogue.txt.sig \
+            --prerelease --title "Catalogue des modules, série $SERIE" --notes "$notes"

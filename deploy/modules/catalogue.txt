@@ -1,0 +1,17 @@
+ki-chat-modules 1
+# Le catalogue des modules : ce que les membres d'un serveur ki-chat peuvent
+# installer en un clic. Format et règles : crates/modules/src/lib.rs ;
+# comment le publier : deploy/SIGNATURE.md.
+#
+# La série ne fait que monter : chaque publication en prend une nouvelle, et
+# le tag qui la signe s'appelle modules-<série>.
+serie 1
+
+# RustDesk 1.5.3, sorti le 9 novembre 2026. L'exécutable officiel, tel que
+# publié par RustDesk : c'est l'empreinte qui fait foi, pas l'adresse.
+module rustdesk
+plateforme windows
+version 1.5.3
+url https://github.com/rustdesk/rustdesk/releases/download/1.5.3/rustdesk-1.5.3-x86_64.exe
+taille 26233712
+sha256 523ba0efbf62a21739961b62c7daaffb44d3da86139c546b364fd4e1333ed249

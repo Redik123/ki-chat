@@ -106,6 +106,13 @@ vu dans le code est marqué **vérifié** (sur `main` au 8 décembre).
    simple. Rien sur iOS (RustDesk n'y sert qu'à contrôler un autre
    appareil, et iOS ne lance pas d'exécutable téléchargé), rien sur
    Android pour l'instant.
+6. **Le catalogue est servi par le serveur ki-chat, derrière deux
+   verrous** (8 décembre) : le workflow GitHub le signe après l'accord de
+   drion, puis le propriétaire du serveur le publie lui-même depuis
+   Administration → Modules ; chaque client revérifie la signature. Un
+   GitHub piraté peut signer des liens douteux, pas les publier ; un
+   serveur piraté peut publier, pas signer. Et un autre serveur, pour un
+   autre projet, pourra servir d'autres modules.
 
 ### Lignes rouges
 
@@ -146,60 +153,39 @@ vu dans le code est marqué **vérifié** (sur `main` au 8 décembre).
 Une demande restée sans réponse expire au bout de quelques minutes et
 arrête RustDesk de la même façon.
 
-### Le gestionnaire de modules (client)
+### Le gestionnaire de modules — livré le 8 décembre
 
-**Le catalogue** — un fichier texte signé, dans l'esprit du manifeste
-actuel, avec un bloc par module et par plateforme :
+Le catalogue (format et règles dans `crates/modules`), sa signature
+(`ki-signer --catalogue`, workflow `catalogue.yml` lancé par un tag
+`modules-<série>`, mode d'emploi dans `deploy/SIGNATURE.md`), sa
+publication par le propriétaire (Administration → Modules, gardé dans
+`data/modules/catalogue.json`) et le gestionnaire du client (Réglages →
+Modules : installer, passer à une autre version, revenir à la précédente,
+désinstaller ; mises à jour proposées comme celles de ki-chat, refus
+mémorisé par version). Essayé de bout en bout le 8 décembre avec les
+vrais RustDesk 1.5.3 et 1.5.4, sur le serveur d'essai, avec une clé
+jetable (`KI_CLE_MODULES_ESSAI`, lue en debug seulement).
 
-```text
-ki-chat-modules 1
-serie 7
+Ce qui en reste pour la suite :
 
-module rustdesk
-plateforme windows
-version 1.4.x
-url https://github.com/rustdesk/rustdesk/releases/download/…
-sha256 …
-```
-
-- `serie` ne fait que monter. Le client garde la dernière vue (à côté
-  d'`update_skipped`) et refuse un catalogue plus ancien : personne ne
-  peut resservir une vieille version vulnérable. À l'inverse, drion peut
-  ramener volontairement RustDesk à la version d'avant en publiant une
-  série plus haute.
-- Signé avec la clé des releases, vérifié avec la clé déjà gravée.
-- L'URL peut pointer directement sur la release officielle de RustDesk :
-  c'est le SHA-256 signé qui fait foi, pas l'hébergeur. On ne réhéberge
-  pas RustDesk.
-- Le catalogue est récupéré à une adresse fixe, sans passer par l'API
-  GitHub (pas de quota) : release dédiée (sur la forge, comme les
-  releases de ki-chat), ou servi par le serveur ki-chat. À trancher.
-
-**Installer, mettre à jour, désinstaller**
-
-- Dans le profil, sans droits admin : un dossier par module et par
-  version.
-- Télécharger → vérifier le SHA-256 → extraire → appliquer l'intégration
-  → basculer d'un coup, en gardant la version précédente pour revenir en
-  arrière.
-- Mises à jour proposées comme celles de ki-chat (accord, refus mémorisé
-  par version), **jamais pendant une session en cours**.
-- Une entrée « Modules » dans l'interface : liste, installer, mettre à
-  jour, désinstaller. Sobre.
-
-**Par système**
-
-- **Windows** : RustDesk tient dans un seul `.exe` (contrôle `MZ`). La
-  logique de remplacement par renommage de l'updater se réutilise.
-- **macOS** : RustDesk est livré en `.dmg`, pas en archive : monter,
-  copier `RustDesk.app`, démonter. Au premier lancement, macOS demande
-  Enregistrement de l'écran et Accessibilité : prévoir un écran qui guide
-  le pote.
-
-**L'intégration RustDesk** — ce que ki-chat règle à la place du pote :
-serveur d'ID et clé publique, validation par clic, mot de passe à usage
-unique seulement (jamais de permanent). Les valeurs viennent du serveur
-ki-chat (voir ci-dessous).
+- **Jamais de proposition pendant une session d'aide** (étape 3) : ni
+  fenêtre de mise à jour, ni changement de version pendant que RustDesk
+  tourne. La désinstallation refuse déjà un exécutable ouvert.
+- **L'intégration RustDesk** (étape 3) — ce que ki-chat règle à la place
+  du pote : serveur d'ID et clé publique, validation par clic, mot de
+  passe à usage unique seulement (jamais de permanent). Les valeurs
+  viennent du serveur ki-chat (voir ci-dessous).
+- **macOS** (étape 4) : RustDesk est livré en `.dmg`, pas en archive :
+  monter, copier `RustDesk.app`, démonter. Au premier lancement, macOS
+  demande Enregistrement de l'écran et Accessibilité : prévoir un écran
+  qui guide le pote.
+- **Quelques jours de recul** avant de publier une nouvelle version de
+  RustDesk : les antivirus signalent souvent à tort ce genre d'outil
+  juste après une sortie (RustDesk 1.4.1 pour Android l'a été par
+  Sophos).
+- **À régler une fois par drion sur GitHub**, avant le premier
+  catalogue : ajouter la règle de tag `modules-*` aux tags permis de
+  l'environnement `release` (`deploy/SIGNATURE.md`).
 
 ### Côté serveur ki-chat
 
@@ -245,23 +231,10 @@ Essayé en vrai le 8 décembre : deux RustDesk configurés à la main
 (`id_ed25519`, l'identité du serveur) est gardée hors du VPS, chez
 drion.
 
-### Côté publication
-
-- **`ki-signer` gagne un mode catalogue**, qui refuse de signer un
-  fichier dont la première ligne n'est pas `ki-chat-modules 1`.
-- **Un workflow dédié** (par exemple `catalogue.yml`) dans
-  l'environnement `release`, avec drion en *required reviewer* : la
-  signature d'un catalogue attend son accord, comme celle d'une release.
-- **Quelques jours de recul** avant de publier une nouvelle version de
-  RustDesk : les antivirus signalent souvent à tort ce genre d'outil juste
-  après une sortie (RustDesk 1.4.1 pour Android l'a été par Sophos).
-
 ### Étapes
 
 1. ~~Le serveur RustDesk~~ : fait et essayé le 8 décembre.
-2. **Le catalogue et le gestionnaire**, sous Windows, avec RustDesk seul :
-   signer, vérifier, installer, mettre à jour, revenir en arrière,
-   désinstaller.
+2. ~~Le catalogue et le gestionnaire~~ : fait et essayé le 8 décembre.
 3. **Le flux « Demander de l'aide »**, sous Windows : protocole,
    permission, interface, audit.
 4. **macOS** : `.dmg`, autorisations guidées.
@@ -273,12 +246,6 @@ drion.
   de l'aide, et drion prend la main après son acceptation.
 - **En dehors d'une session, RustDesk ne tourne pas chez le pote**, et
   connaître son ID ne suffit pas pour se connecter.
-- Catalogue mal signé, plus ancien que le dernier vu, ou fichier au
-  mauvais SHA-256 : refus explicite, rien n'est remplacé.
-- Des tests unitaires, comme
-  `le_manifeste_lie_plateforme_version_et_empreinte` : un catalogue signé
-  est refusé par l'updater de ki-chat, et un manifeste `ki-chat-maj 1`
-  est refusé par le gestionnaire de modules.
 
 ### Ce qui reste ouvert
 
@@ -295,8 +262,6 @@ drion.
   fenêtres lancées en admin. Élever au lancement (nom de fichier contenant
   `-qs-`, depuis la 1.4.6) ou à la demande pendant la session : à
   choisir. L'UAC validé par le pote est un consentement de plus.
-- **Où vit le catalogue** : release dédiée sur la forge, ou servi par le
-  serveur ki-chat.
 - **Le nom de la permission** et ceux des verbes d'audit.
 
 ---

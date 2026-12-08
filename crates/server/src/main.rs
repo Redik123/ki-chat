@@ -63,6 +63,7 @@ mod lus;
 mod pokes;
 mod medias;
 mod meta;
+mod modules;
 mod musique;
 mod porte;
 mod processus;

@@ -2772,6 +2772,7 @@ dependencies = [
  "ki-core",
  "ki-loupedeck",
  "ki-media",
+ "ki-modules",
  "ki-protocol",
  "ki-ui",
  "ki-video",
@@ -2899,6 +2900,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ki-modules"
+version = "0.2.2"
+dependencies = [
+ "ed25519-dalek",
+ "sha2",
+]
+
+[[package]]
 name = "ki-opus"
 version = "0.2.2"
 dependencies = [
@@ -2932,6 +2941,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "hyper-util",
+ "ki-modules",
  "ki-opus",
  "ki-protocol",
  "libc",
@@ -2957,6 +2967,7 @@ name = "ki-signer"
 version = "0.2.2"
 dependencies = [
  "ed25519-dalek",
+ "ki-modules",
  "sha2",
 ]
 

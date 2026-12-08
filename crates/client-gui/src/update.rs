@@ -747,6 +747,31 @@ mod tests {
         assert!(verifier_manifeste(&publique, &bon, &sig_binaire, "0.1.60", &actif).is_err());
     }
 
+    /// Un catalogue de modules bien signé n'est pas une mise à jour : sans
+    /// cela, l'exécutable RustDesk qu'il annonce — qui commence lui aussi
+    /// par `MZ` — pourrait remplacer ki-chat.exe.
+    #[test]
+    fn un_catalogue_de_modules_signe_n_est_pas_une_mise_a_jour() {
+        let cle = cle();
+        let actif = actif();
+        let catalogue = format!(
+            "{}\nserie 1\n\nmodule rustdesk\nplateforme {PLATEFORME}\nversion 0.1.60\n\
+             url https://exemple.org/rustdesk.exe\ntaille {}\nsha256 {}\n",
+            ki_modules::ENTETE,
+            actif.len(),
+            ki_modules::empreinte(&actif)
+        );
+        let sig = cle.sign(catalogue.as_bytes());
+        assert!(verifier_manifeste(&cle.verifying_key(), catalogue.as_bytes(), &sig, "0.1.60", &actif).is_err());
+    }
+
+    /// La clé qui vérifie les catalogues est celle des mises à jour.
+    #[test]
+    fn la_cle_des_catalogues_est_celle_des_releases() {
+        assert_eq!(ki_modules::CLE_RELEASES_HEX, super::RELEASE_PUBKEY_HEX);
+        assert_eq!(ki_modules::CLE_RELEASES_HEX, ki_core::maj::CLE_RELEASES_HEX);
+    }
+
     /// Une clé de test, fixe : un test qui tire au sort n'échoue qu'une fois
     /// sur mille et personne ne sait pourquoi.
     fn cle() -> SigningKey {

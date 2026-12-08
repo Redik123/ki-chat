@@ -15,6 +15,7 @@ members = [
     "crates/client-gui",
     "crates/load",
     "crates/signer",
+    "crates/modules",
     "crates/loupedeck",
     "crates/ui",
     "crates/ui-base",
