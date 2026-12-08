@@ -13,7 +13,7 @@
 # (.forgejo/workflows/serveur.yml) ; rust-toolchain.toml reste hors du
 # contexte de build (.dockerignore), sinon rustup y installerait les cibles
 # Windows et Android.
-FROM --platform=$BUILDPLATFORM rust:1.100.0-slim-bookworm AS build
+FROM --platform=$BUILDPLATFORM rust:1.100.0-slim-bookworm AS base
 ARG TARGETPLATFORM
 WORKDIR /src
 
@@ -43,6 +43,9 @@ ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
     CMAKE=cmake
 
 COPY . .
+
+FROM base AS build
+ARG TARGETPLATFORM
 
 # `--locked` : l'image se construit avec le Cargo.lock du dépôt, sinon deux
 # builds du même tag pourraient embarquer deux jeux de dépendances.
@@ -98,6 +101,18 @@ RUN set -eux; \
     unzip -q deno.zip deno; \
     chmod 0755 yt-dlp ffmpeg ffprobe deno; \
     rm -f ffmpeg.tar.xz deno.zip SHA2-256SUMS checksums.sha256 deno.zip.sha256sum
+
+# Cible du filet Forgejo : les tests tournent sur l'architecture du runner,
+# avec le même Rust et les mêmes outils vidéo que l'image du serveur.
+FROM base AS tests
+ARG TARGETPLATFORM
+COPY --from=outils /outils/ffmpeg /outils/ffprobe /usr/local/bin/
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends fonts-dejavu-core && \
+    rm -rf /var/lib/apt/lists/*
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=ki-cargo-registry-$TARGETPLATFORM,sharing=locked \
+    --mount=type=cache,target=/src/target,id=ki-cargo-tests-$TARGETPLATFORM,sharing=locked \
+    cargo test --locked -p ki-server -p ki-protocol
 
 FROM debian:bookworm-slim
 LABEL org.opencontainers.image.source=https://git.baws.fun/Drion/ki-chat \

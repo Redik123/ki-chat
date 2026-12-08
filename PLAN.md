@@ -17,7 +17,7 @@ et dans les commentaires du code.
      (voir « Sécurité ») ;
    - vérifier l'adresse réelle des invités web derrière Caddy (voir
      « Porte web ») ;
-   - un filet de tests avant que l'image du serveur parte en production
+   - vérifier le premier passage du filet de tests sur la forge
      (voir « Robustesse »).
 2. **Le prochain chantier : les modules et le dépannage à distance**
    (RustDesk piloté par ki-chat), ci-dessous en entier.
@@ -555,13 +555,10 @@ Le travail existe sur des branches locales, ni versées ni poussées :
 
 ## Robustesse et dette
 
-- **Un filet avant la production.** Chaque poussée sur `main` de la forge
-  qui touche au serveur reconstruit l'image et Watchtower la déploie en
-  cinq minutes, sans clippy, sans tests, sans l'essai de charge
-  (`.forgejo/workflows/serveur.yml` ne fait que construire et pousser ;
-  la CI GitHub ne conditionne plus l'image). Au minimum : les tests du
-  serveur et du protocole dans `serveur.yml` avant l'image. Voir aussi la
-  décision « déployer sur tag ».
+- **Le filet avant la production** : vérifier le premier passage des tests
+  du serveur et du protocole dans `.forgejo/workflows/serveur.yml`. Clippy
+  et l'essai de charge restent dans la CI GitHub, qui ne conditionne pas
+  l'image de la forge. Voir aussi la décision « déployer sur tag ».
 - **Contre les paniques** : `clippy::string_slice`, un profil `unwind`
   pour le serveur (tout est en `panic = "abort"`), le lint
   `undocumented_unsafe_blocks` (384 blocs `unsafe`, 49 commentaires de
