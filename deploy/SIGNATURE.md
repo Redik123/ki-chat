@@ -190,12 +190,21 @@ Le module `horizon-ki` n'est pas un programme : c'est `pack-ki.txt`, la
 liste des mods du serveur Minecraft, chacun avec sa taille et son
 empreinte. Le catalogue signe le pack, le pack signe ainsi chaque mod.
 
-1. Publier les `.hmod` compilés pour la version du jeu du serveur.
+Le pack vit dans son dépôt, `git.baws.fun/Drion/ki-pack-horizon` : tous
+les `.hmod` de `mods/` sont installés chez tous, et `jeu.txt` donne la
+version du jeu, l'instance et le serveur.
+
+1. Poser dans `mods/` les `.hmod` compilés pour la version du jeu du
+   serveur (ajouter un mod = y déposer son fichier) ; ajuster `jeu.txt`.
 2. Fabriquer le pack, puis le **relire** :
-   `python deploy/modules/pack-horizon.py --horizon <version du jeu>
-   --base <adresse des mods> mod1.hmod mod2.hmod … > pack-ki.txt`.
-3. Le publier, puis faire comme pour un autre module : `version` (celle du
-   pack, qui monte à chaque changement), `url`, `--remplir`.
+   `python deploy/modules/pack-horizon.py <dépôt> <version>
+   --catalogue deploy/modules/catalogue.txt`. La version (en date, par
+   exemple `2026.12.6`) monte à chaque changement ; le script écrit
+   `pack-ki.txt` et remplit le bloc `horizon-ki` du catalogue.
+3. Commiter et pousser le dépôt du pack, puis poser et pousser le tag
+   `<version>` : les adresses du pack et des mods pointent sur ce tag.
+4. Faire comme pour un autre module : `verifier-catalogue.py`, puis le tag
+   `modules-<série>`.
 
 `verifier-catalogue.py` télécharge aussi chaque mod du pack : un mod qui ne
 correspond pas empêche la signature.

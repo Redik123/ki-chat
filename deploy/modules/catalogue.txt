@@ -34,3 +34,12 @@ version 0.2.109-mirror.5
 url https://dl.playhorizon.dev/launcher%400.2.109-mirror.5/horizon-launcher-setup.exe
 taille 82430976
 sha256 e3c9f54973c51862ca34244ea419f7b80d552a5187601cd304640310a40be82b
+
+# Le pack KI pour Horizon : les mods du serveur Minecraft du groupe
+# (git.baws.fun/Drion/ki-pack-horizon), fabriqué par pack-horizon.py.
+module horizon-ki
+plateforme windows
+version 2026.12.6
+url https://git.baws.fun/Drion/ki-pack-horizon/raw/tag/2026.12.6/pack-ki.txt
+taille 997
+sha256 06a993cacd99150a0fd9edb19554a89202d84a2600f99c15bb5eb7026add95f0

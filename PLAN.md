@@ -270,18 +270,20 @@ des mods et du serveur.
   « Jouer » la première fois. Le retirer enlève les mods et rend
   l'instance aux mises à jour ; l'instance et ses mondes restent.
   `verifier-catalogue.py` vérifie aussi les mods du pack avant de signer.
+  Le pack a son dépôt public, `git.baws.fun/Drion/ki-pack-horizon` (choix
+  de drion) : **tous les `.hmod` de `mods/` vont chez tous**, `jeu.txt`
+  donne la version, l'instance et le serveur. Le 8 décembre : les cinq
+  mods du 6 décembre (`ki_admin_client`, `ki_map_client`, `ki_recettes`,
+  `ki_regard`, `ki_vitrine`), pack `2026.12.6` dans le catalogue série 2.
 
 Avant de publier :
 
 - une version de ki-chat qui connaisse ces modules : les clients
   d'aujourd'hui ne montrent pas un module qu'ils ne connaissent pas ;
-- héberger `pack-ki.txt` et les `.hmod`, puis l'ajouter au catalogue
-  avant de poser le tag `modules-2` (ou dans une série 3) : avec
-  l'accord de drion ;
-- quels mods pour tous (`ki_regard`, `ki_recettes`, `ki_map_client`
-  proposés ; `ki_admin_client` pour les admins seulement) : à drion ;
 - les mods du 6 décembre vérifiés en jeu, et mc.baws.fun passé sur
-  cette nightly (session Horizon) ;
+  cette nightly (session Horizon) ; puis poser et pousser le tag
+  `2026.12.6` du dépôt du pack : les adresses du pack pointent sur ce
+  tag, et sans lui `verifier-catalogue.py` refuse le catalogue ;
 - un essai réel sur un PC sans Horizon : installation, préparation par
   le lanceur, connexion à mc.baws.fun.
 
