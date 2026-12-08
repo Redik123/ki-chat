@@ -239,9 +239,10 @@ fausse refusée par hbbs (`LICENSE_MISMATCH`) et par hbbr (connexion
 fermée), bonne clé acceptée, relais qui fait passer des octets. Tout
 était vert le 8 décembre.
 
-Reste : garder une copie de `id_ed25519` hors du VPS (le volume est
-l'identité du serveur), et l'essai avec deux vrais RustDesk configurés à
-la main (`ts.baws.fun` et la clé), une prise en main de bout en bout.
+Essayé en vrai le 8 décembre : deux RustDesk configurés à la main
+(`ts.baws.fun` et la clé), prise en main réussie, passée par le relais
+(les deux PC derrière la même box). Reste : garder une copie de
+`id_ed25519` hors du VPS — le volume est l'identité du serveur.
 
 ### Côté publication
 
@@ -256,8 +257,8 @@ la main (`ts.baws.fun` et la clé), une prise en main de bout en bout.
 
 ### Étapes
 
-1. ~~Le serveur RustDesk~~ : fait le 8 décembre (voir plus haut ce qui
-   reste à essayer).
+1. ~~Le serveur RustDesk~~ : fait et essayé le 8 décembre (reste la
+   copie de la clé, voir plus haut).
 2. **Le catalogue et le gestionnaire**, sous Windows, avec RustDesk seul :
    signer, vérifier, installer, mettre à jour, revenir en arrière,
    désinstaller.
