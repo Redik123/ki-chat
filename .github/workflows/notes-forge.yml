@@ -1,0 +1,50 @@
+# Les notes d'une release, recopiées de GitHub vers la forge du groupe.
+#
+# release.yml crée la release sur la forge avec les notes du moment — les
+# notes automatiques de GitHub. Les notes en français s'écrivent ensuite sur
+# GitHub (`gh release edit vX --notes-file …`) : ce workflow les recopie sur
+# la forge, d'où les applis les montrent dans leur fenêtre de mise à jour.
+# Il part tout seul quand les notes d'une release sont modifiées (pour les
+# tags qui le contiennent), ou à la main pour un tag donné.
+
+name: notes sur la forge
+
+on:
+  release:
+    types: [edited]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Le tag dont recopier les notes (v0.2.2)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Recopier les notes sur la forge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FORGE_JETON: ${{ secrets.FORGE_JETON }}
+          FORGE_API: https://git.baws.fun/api/v1/repos/Drion/ki-chat
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          if [[ -z "$FORGE_JETON" ]]; then
+            echo "::warning::FORGE_JETON absent : notes non recopiées"
+            exit 0
+          fi
+          notes=$(gh release view "$TAG" --json body -q .body)
+          id=$(curl -fsS -H "Authorization: token $FORGE_JETON" "$FORGE_API/releases/tags/$TAG" | jq -r .id || true)
+          if [[ -z "$id" || "$id" == "null" ]]; then
+            echo "::warning::pas de release $TAG sur la forge : c'est release.yml qui la crée"
+            exit 0
+          fi
+          jq -n --arg body "$notes" '{body: $body}' \
+            | curl -fsS -X PATCH -H "Authorization: token $FORGE_JETON" -H "Content-Type: application/json" -d @- \
+              "$FORGE_API/releases/$id" > /dev/null
+          echo "notes de $TAG recopiées sur la forge"
