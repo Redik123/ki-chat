@@ -83,6 +83,9 @@ pub fn composer(state: &AppState) -> TableauAdmin {
                     .pertes_voix
                     .filter(|(_, quand)| u.voice.is_some() && quand.elapsed() < PERTES_FRAICHES)
                     .map(|(pct, _)| pct),
+                // Celle du salon où il est : en changer change souvent le
+                // débit (un salon HD), et l'ancienne mesure ne dit plus rien.
+                voix: u.qualite_voix.as_ref().filter(|(_, salon)| u.voice == Some(*salon)).map(|(q, _)| q.clone()),
             });
         }
     }

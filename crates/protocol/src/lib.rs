@@ -4353,6 +4353,79 @@ pub struct TableauMembre {
     /// rien dit depuis un moment.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pertes_voix: Option<f32>,
+    /// Ce que pèse sa voix et comment Opus la code, mesuré au relais la
+    /// dernière fois qu'il a parlé dans le salon où il est. Absent hors
+    /// vocal, s'il n'y a encore rien dit, ou face à un serveur d'avant 0.2.3.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voix: Option<QualiteVoix>,
+}
+
+/// Le mode d'Opus d'une trame, lu dans son premier octet (RFC 6716, 3.1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModeOpus {
+    /// SILK seul : un codeur de parole, jusqu'à 8 kHz.
+    Silk,
+    /// SILK jusqu'à 8 kHz, CELT au-dessus.
+    Hybride,
+    /// CELT seul : toute la bande, comme de la musique.
+    Celt,
+    /// Rien de lu, ou un mode qu'un client d'avant ne connaît pas.
+    #[default]
+    #[serde(other)]
+    Inconnu,
+}
+
+impl ModeOpus {
+    /// Le mode et la bande passante (kHz) d'une trame, d'après son octet TOC.
+    pub fn depuis_toc(toc: u8) -> (Self, u8) {
+        match toc >> 3 {
+            0..=3 => (Self::Silk, 4),
+            4..=7 => (Self::Silk, 6),
+            8..=11 => (Self::Silk, 8),
+            12..=13 => (Self::Hybride, 12),
+            14..=15 => (Self::Hybride, 20),
+            16..=19 => (Self::Celt, 4),
+            20..=23 => (Self::Celt, 8),
+            24..=27 => (Self::Celt, 12),
+            _ => (Self::Celt, 20),
+        }
+    }
+
+    pub fn libelle(self) -> &'static str {
+        match self {
+            Self::Silk => "parole seule (SILK)",
+            Self::Hybride => "hybride",
+            Self::Celt => "pleine fidélité (CELT)",
+            Self::Inconnu => "mode inconnu",
+        }
+    }
+}
+
+/// La qualité de la voix d'un membre, mesurée au relais sur une fenêtre de
+/// cinq secondes où il a parlé.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QualiteVoix {
+    /// Le débit de sa voix pendant qu'il parle (kbit/s), Opus seul : sans
+    /// en-têtes ni chiffrement.
+    pub kbps: u32,
+    /// Le mode d'Opus le plus vu sur la fenêtre.
+    pub mode: ModeOpus,
+    /// La bande passante la plus vue (kHz) : 20 en pleine bande. Plus bas,
+    /// c'est le débit qui la rogne, ou un micro qui ne capte pas plus haut.
+    pub bande_khz: u8,
+}
+
+impl QualiteVoix {
+    /// « 128 kbit/s · pleine fidélité (CELT) · 20 kHz ».
+    pub fn libelle(&self) -> String {
+        let mut l = format!("{} kbit/s · {}", self.kbps, self.mode.libelle());
+        if self.bande_khz > 0 {
+            l.push_str(&format!(" · {} kHz", self.bande_khz));
+        }
+        l
+    }
 }
 
 /// Une appli connectée d'un membre, telle que le tableau la montre.
@@ -5849,6 +5922,35 @@ mod tests {
             ClientMsg::ClaudeDemander { texte, mise_en_forme } => assert_eq!((texte.as_str(), mise_en_forme), ("salut", 0)),
             autre => panic!("{autre:?}"),
         }
+    }
+
+    /// La qualité de la voix au tableau : le mode se lit dans l'octet TOC,
+    /// un mode inconnu (serveur plus récent) ne casse pas la lecture, et un
+    /// serveur d'avant n'en dit rien.
+    #[test]
+    fn la_qualite_de_la_voix_se_lit_au_tableau() {
+        // Configs 1, 9, 13, 15, 21, 31 : SILK étroite et large, hybride
+        // super-large et pleine, CELT large et pleine.
+        assert_eq!(ModeOpus::depuis_toc(1 << 3), (ModeOpus::Silk, 4));
+        assert_eq!(ModeOpus::depuis_toc(9 << 3), (ModeOpus::Silk, 8));
+        assert_eq!(ModeOpus::depuis_toc(13 << 3), (ModeOpus::Hybride, 12));
+        assert_eq!(ModeOpus::depuis_toc((15 << 3) | 0b100), (ModeOpus::Hybride, 20), "le bit stéréo et le code ne comptent pas");
+        assert_eq!(ModeOpus::depuis_toc(21 << 3), (ModeOpus::Celt, 8));
+        assert_eq!(ModeOpus::depuis_toc(31 << 3), (ModeOpus::Celt, 20));
+        let m = TableauMembre {
+            pseudo: "drion".into(),
+            voix: Some(QualiteVoix { kbps: 128, mode: ModeOpus::Celt, bande_khz: 20 }),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&m).unwrap();
+        assert!(json.contains(r#""mode":"celt""#), "{json}");
+        assert_eq!(serde_json::from_str::<TableauMembre>(&json).unwrap(), m);
+        assert_eq!(m.voix.unwrap().libelle(), "128 kbit/s · pleine fidélité (CELT) · 20 kHz");
+        let futur: QualiteVoix = serde_json::from_str(r#"{"kbps":64,"mode":"opus2","bande_khz":20}"#).unwrap();
+        assert_eq!((futur.kbps, futur.mode), (64, ModeOpus::Inconnu));
+        let avant: TableauMembre = serde_json::from_str(r#"{"pseudo":"kevin"}"#).unwrap();
+        assert_eq!(avant.voix, None);
+        assert!(!serde_json::to_string(&avant).unwrap().contains("voix"), "absente : pas écrite");
     }
 
     #[test]

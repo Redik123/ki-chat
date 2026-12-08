@@ -356,6 +356,10 @@ pub struct ConnectedUser {
     /// Les pertes de sa voix en montant, sur la dernière fenêtre de cinq
     /// secondes où il a parlé (%), et quand : pour le tableau.
     pub pertes_voix: Option<(f32, Instant)>,
+    /// La qualité de sa voix (débit, mode d'Opus), mesurée au relais la
+    /// dernière fois qu'il a parlé, et dans quel salon : pour le tableau,
+    /// qui ne la montre que tant qu'il y est.
+    pub qualite_voix: Option<(ki_protocol::QualiteVoix, ChannelId)>,
     /// Il veut l'historique de ses parties (`ClientMsg::ChoixJournal`) :
     /// dit par son client à chaque connexion, faux tant qu'il n'a rien dit.
     pub journal_oui: bool,

@@ -67,6 +67,7 @@ mod limites_http;
 mod lus;
 mod pokes;
 mod medias;
+mod mesure_voix;
 mod meta;
 mod modules;
 mod aide;

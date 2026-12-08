@@ -978,8 +978,14 @@ impl KiApp {
                     let liens: Vec<String> = m.liens.iter().map(|l| l.libelle()).collect();
                     mots.push(ki_protocol::safe_display(&liens.join(", "), 120));
                 }
-                if let Some(p) = m.pertes_voix.filter(|p| *p >= 1.0) {
-                    mots.push(format!("voix : {p:.0} % de pertes"));
+                // Sa voix telle qu'elle arrive au serveur : débit, mode
+                // d'Opus, bande — et ce qui s'en perd en route.
+                let pertes = m.pertes_voix.filter(|p| *p >= 1.0).map(|p| format!("{p:.0} % de pertes"));
+                match (&m.voix, pertes) {
+                    (Some(q), Some(p)) => mots.push(format!("voix : {} · {p}", q.libelle())),
+                    (Some(q), None) => mots.push(format!("voix : {}", q.libelle())),
+                    (None, Some(p)) => mots.push(format!("voix : {p}")),
+                    (None, None) => {}
                 }
                 ui.label(dim(ui, mots.join(" · ")));
             }

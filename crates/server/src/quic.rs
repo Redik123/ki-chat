@@ -401,6 +401,7 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
                 en_jeu_depuis: None,
                 compte_joue: None,
                 pertes_voix: None,
+                qualite_voix: None,
                 journal_oui: false,
                 force_muted,
                 force_deafened,
@@ -779,6 +780,9 @@ async fn voice_task(
     let mut expected = 0u64;
     let mut received = 0u64;
     let mut last_report = Instant::now();
+    // Débit et mode d'Opus de cette voix, sur la même fenêtre : pour le
+    // tableau de l'admin.
+    let mut mesure = crate::mesure_voix::MesureVoix::new(&state.voice_key);
 
     // Le relais amplifie : un paquet reçu repart vers chaque autre occupant du
     // salon. Sans borne, un seul émetteur saturait la liaison montante du
@@ -856,6 +860,7 @@ async fn voice_task(
         }
         received += 1;
         last_counter = pkt.counter;
+        mesure.trame(pkt.id, pkt.counter, pkt.payload);
 
         // Relais : une lecture partagée de la table précalculée. Un autre
         // appareil du compte que celui qui porte sa voix n'a pas de salon.
@@ -885,15 +890,25 @@ async fn voice_task(
         }
 
         if last_report.elapsed() >= Duration::from_secs(5) {
+            let qualite = mesure.bilan();
             if expected >= 50 {
                 let loss_pct =
                     (100.0 * (1.0 - received as f64 / expected as f64)).clamp(0.0, 100.0);
                 let _ = tx.send(ServerMsg::NetQuality {
                     loss_pct: loss_pct as f32,
                 });
-                // Pour le tableau de l'admin : qui perd, en ce moment.
+                // Pour le tableau de l'admin : qui perd, et ce que pèse sa
+                // voix, en ce moment. Un changement de mode se note au
+                // journal : l'historique de qui parle comment.
                 if let Some(u) = state.users.lock().unwrap().get_mut(&user_id) {
                     u.pertes_voix = Some((loss_pct as f32, Instant::now()));
+                    if let (Some(q), Some(salon)) = (qualite, channel) {
+                        let avant = u.qualite_voix.as_ref().map(|(q, s)| (q.mode, *s));
+                        if avant != Some((q.mode, salon)) {
+                            tracing::info!("voix de {} : {}", u.username, q.libelle());
+                        }
+                        u.qualite_voix = Some((q, salon));
+                    }
                 }
                 if loss_pct >= 5.0 {
                     tracing::info!("pertes montantes de l'utilisateur {user_id} : {loss_pct:.1} %");

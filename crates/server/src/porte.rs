@@ -1099,7 +1099,7 @@ fn deposer(tx: &mpsc::Sender<Line>, msg: &ServerMsg) {
 /// compteur, en petit-boutiste, le reste à zéro — **le même** que celui du
 /// client (`ki_voice::nonce_for`) et du bot musique, sans quoi rien ne se
 /// déchiffrerait d'un bord à l'autre.
-fn nonce_voix(id: UserId, compteur: u64) -> XNonce {
+pub(crate) fn nonce_voix(id: UserId, compteur: u64) -> XNonce {
     let mut n = [0u8; 24];
     n[..8].copy_from_slice(&id.to_le_bytes());
     n[8..16].copy_from_slice(&compteur.to_le_bytes());
