@@ -496,6 +496,13 @@ pub enum ClientMsg {
         #[serde(default)]
         ttl_secs: u32,
     },
+    /// Fait d'un salon vocal un salon HD à ce débit (l'un de
+    /// [`DEBITS_HD`]), ou le rend ordinaire (`debit: None`).
+    AdminSetChannelHd {
+        channel: ChannelId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        debit: Option<u32>,
+    },
     /// Redéfinit l'identité du serveur (nom, logo). Admin uniquement.
     ///
     /// C'est le serveur qui possède ces données : un membre ordinaire ne
@@ -1789,6 +1796,15 @@ mod portes_tests {
         let json = serde_json::to_string(&temporaire).unwrap();
         assert!(json.contains("\"expire_le\":1800000000000"), "{json}");
         assert_eq!(serde_json::from_str::<ChannelInfo>(&json).unwrap().expire_le, Some(1_800_000_000_000));
+        // Ni `debit_hd` : un salon ordinaire, et rien d'écrit tant qu'il
+        // l'est.
+        assert_eq!(salon.debit_hd, None);
+        assert!(!json.contains("debit_hd"), "{json}");
+        let hd = ChannelInfo { debit_hd: Some(128_000), kind: ChannelKind::Voice, ..temporaire };
+        let json = serde_json::to_string(&hd).unwrap();
+        assert_eq!(serde_json::from_str::<ChannelInfo>(&json).unwrap().debit_hd, Some(128_000));
+        let msg: ClientMsg = serde_json::from_str(r#"{"type":"admin_set_channel_hd","channel":7}"#).unwrap();
+        assert!(matches!(msg, ClientMsg::AdminSetChannelHd { channel: 7, debit: None }));
 
         // Un membre d'un serveur antérieur, sans `invite`.
         let ancien = r#"{"user_id":1,"username":"alice","speaking":false}"#;
@@ -2359,7 +2375,20 @@ pub struct ChannelInfo {
     /// un salon textuel comme les autres.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expire_le: Option<u64>,
+    /// Salon vocal **HD** : chacun y émet à ce débit Opus (bit/s, l'un de
+    /// [`DEBITS_HD`]) au lieu du sien, en pleine fidélité. `None` = salon
+    /// ordinaire, et c'est ce que lit un client antérieur : il y parle à son
+    /// propre débit. Ne se pose que par [`ClientMsg::AdminSetChannelHd`] —
+    /// `AdminEditChannel` le laisse tel quel, sans quoi renommer un salon
+    /// depuis un client d'avant l'aurait éteint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub debit_hd: Option<u32>,
 }
+
+/// Les débits d'un salon vocal HD, en bit/s. Dès 96 kbit/s la voix part en
+/// pleine fidélité ; 128 kbit/s n'y ajoute presque rien qu'un tiers de bande
+/// de plus.
+pub const DEBITS_HD: [u32; 2] = [96_000, 128_000];
 
 /// Un rôle : une couleur de pseudo, un rang, un jeu de permissions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

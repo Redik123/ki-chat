@@ -384,6 +384,7 @@ mod tests {
             locked: false,
             allowed_roles: None,
             expire_le: None,
+            debit_hd: None,
         }
     }
 

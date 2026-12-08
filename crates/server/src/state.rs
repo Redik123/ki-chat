@@ -2087,6 +2087,7 @@ mod tests {
                 locked: true,
                 allowed_roles: Some((0..10).map(|r| u32::MAX - r).collect()),
                 expire_le: Some(u64::MAX),
+                debit_hd: Some(u32::MAX),
             })
             .collect();
         let welcome = ServerMsg::Welcome {

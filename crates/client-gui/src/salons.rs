@@ -32,26 +32,37 @@ pub(crate) struct VoicePrompt {
 /// `strong()`), et une pastille à droite dit combien — à l'accent quand on
 /// y est nommé, discrète sinon. Le style est celui de `pastille_bot`, pour
 /// que les deux se ressemblent.
-/// `temporaire` : le salon d'une porte web — icône d'invité, badge
-/// « temporaire » — plutôt qu'un « # » comme les autres.
+/// `marque` : le badge à droite du nom (voir [`Marque`]).
 pub(crate) fn channel_row(
     ui: &mut egui::Ui,
     name: &str,
     selected: bool,
     kind: ChannelKind,
     non_lu: Option<NonLu>,
-    temporaire: bool,
+    marque: Marque,
 ) -> egui::Response {
     // Le pictogramme dit la nature du salon : on lit un « # », on parle
     // dans un haut-parleur.
     let symbole = match kind {
-        _ if temporaire => Icon::User,
+        _ if marque == Marque::Temporaire => Icon::User,
         // Un salon d'une nature inconnue n'est pas listé ; s'il l'était,
         // un « # » ne promettrait rien de faux.
         ChannelKind::Text | ChannelKind::Inconnu => Icon::Hash,
         ChannelKind::Voice => Icon::Volume,
     };
-    ligne_de_salon(ui, name, selected, symbole, non_lu, temporaire)
+    ligne_de_salon(ui, name, selected, symbole, non_lu, marque)
+}
+
+/// Ce qu'une ligne de salon porte en badge, à droite de son nom.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Marque {
+    Aucune,
+    /// Le salon d'une porte web — icône d'invité, badge « temporaire » —
+    /// plutôt qu'un « # » comme les autres.
+    Temporaire,
+    /// Un salon vocal HD : on y parle à un débit plus haut, et il consomme
+    /// plus de bande.
+    Hd,
 }
 
 /// La ligne elle-même, avec le pictogramme qu'on lui donne : un salon, ou
@@ -62,8 +73,9 @@ pub(crate) fn ligne_de_salon(
     selected: bool,
     symbol: Icon,
     non_lu: Option<NonLu>,
-    temporaire: bool,
+    marque: Marque,
 ) -> egui::Response {
+    let temporaire = marque == Marque::Temporaire;
     let height = 34.0;
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
@@ -101,11 +113,17 @@ pub(crate) fn ligne_de_salon(
         // La pastille d'abord : le nom se tronque à sa gauche, jamais
         // par-dessus.
         let mut droite = rect.right() - 10.0;
-        if temporaire {
-            // Le badge « temporaire », à la couleur des invités : ce salon
-            // s'effacera, et ce qui s'y dit avec.
+        // Le badge « temporaire », à la couleur des invités : ce salon
+        // s'effacera, et ce qui s'y dit avec. « HD », à l'accent : on y
+        // parle en pleine fidélité.
+        let badge = match marque {
+            Marque::Aucune => None,
+            Marque::Temporaire => Some(("temporaire", theme::INVITE)),
+            Marque::Hd => Some(("HD", ACCENT)),
+        };
+        if let Some((etiquette, couleur)) = badge {
             let galley = ui.fonts_mut(|f| {
-                f.layout_no_wrap("temporaire".into(), egui::FontId::proportional(texte::MINUSCULE), theme::INVITE)
+                f.layout_no_wrap(etiquette.into(), egui::FontId::proportional(texte::MINUSCULE), couleur)
             });
             let taille = Vec2::new(galley.size().x + 8.0, 14.0);
             let badge = egui::Rect::from_min_size(
@@ -115,13 +133,13 @@ pub(crate) fn ligne_de_salon(
             painter.rect_stroke(
                 badge,
                 egui::CornerRadius::same(rayon::S),
-                egui::Stroke::new(1.0_f32, theme::alpha(theme::INVITE, 140)),
+                egui::Stroke::new(1.0_f32, theme::alpha(couleur, 140)),
                 egui::StrokeKind::Inside,
             );
             painter.galley(
                 egui::pos2(badge.left() + 4.0, badge.center().y - galley.size().y / 2.0),
                 galley,
-                theme::INVITE,
+                couleur,
             );
             droite = badge.left() - 6.0;
         }
@@ -344,7 +362,7 @@ impl KiApp {
                             // n'est alors « celui qu'on lit ».
                             let selected = self.session.current == Some(id) && !ailleurs;
                             let pastille = self.session.non_lus.get(&id).filter(|n| n.nb > 0).copied();
-                            let row = channel_row(ui, &ch.name, selected, ChannelKind::Text, pastille, false);
+                            let row = channel_row(ui, &ch.name, selected, ChannelKind::Text, pastille, Marque::Aucune);
                             if row.clicked() {
                                 // Un salon choisi dans le tiroir : on va le lire.
                                 self.reglages.colonnes.fermer_le_tiroir();
@@ -358,7 +376,7 @@ impl KiApp {
                         // autres. Absent si le serveur n'en a pas.
                         if self.claude.servi {
                             let pastille = self.claude.non_lu.then_some(NonLu { nb: 1, mention: true, depuis: 0 });
-                            let row = ligne_de_salon(ui, "Claude", self.claude.ouvert, Icon::Star, pastille, false)
+                            let row = ligne_de_salon(ui, "Claude", self.claude.ouvert, Icon::Star, pastille, Marque::Aucune)
                                 .on_hover_text("ton salon privé avec Claude : toi et le propriétaire du serveur le voyez");
                             if row.clicked() && !self.claude.ouvert {
                                 self.reglages.colonnes.fermer_le_tiroir();
@@ -391,7 +409,7 @@ impl KiApp {
                                     Some(slug) => format!("salon temporaire de la porte « {slug} » · {reste}"),
                                     None => format!("salon temporaire d'une porte web · {reste}"),
                                 };
-                                let row = channel_row(ui, &ch.name, selected, ChannelKind::Text, pastille, true)
+                                let row = channel_row(ui, &ch.name, selected, ChannelKind::Text, pastille, Marque::Temporaire)
                                     .on_hover_text(bulle);
                                 if row.clicked() {
                                     clique = true;
@@ -438,7 +456,15 @@ impl KiApp {
                             }
                             let id = ch.id;
                             let here = self.session.voice_channel == Some(id);
-                            let row = channel_row(ui, &ch.name, here, ChannelKind::Voice, None, false);
+                            let row = match ch.debit_hd {
+                                Some(debit) => channel_row(ui, &ch.name, here, ChannelKind::Voice, None, Marque::Hd)
+                                    .on_hover_text(format!(
+                                        "salon HD : on y parle à {} kbit/s, en pleine fidélité — \
+                                         il consomme plus de bande",
+                                        debit / 1000
+                                    )),
+                                None => channel_row(ui, &ch.name, here, ChannelKind::Voice, None, Marque::Aucune),
+                            };
                             if row.clicked() {
                                 if here {
                                     self.leave_voice();

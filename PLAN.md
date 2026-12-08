@@ -296,7 +296,7 @@ ki-chat moins bonne que celle de Discord. drion soupçonne la qualité
 variable.
 
 Ce que fait la voix aujourd'hui (vérifié le 8 décembre dans
-`voice/src/lib.rs` et `client-gui/src/audio.rs`) :
+`voice/src/lib.rs` et `core/src/debit.rs`) :
 
 - Opus **mono**, en mode `Voip`, trames de 20 ms, FEC intra-bande, DRED
   quand le serveur mesure des pertes.
@@ -304,41 +304,39 @@ Ce que fait la voix aujourd'hui (vérifié le 8 décembre dans
   au-dessus ; descend d'un cran au-dessus de 5 % de pertes (jusqu'à
   24 kbit/s), remonte d'un cran par 15 s sans pertes, donc 45 s pour
   revenir de 32 à 64. À la main : 24 à 128 kbit/s, mais c'est l'émetteur
-  qui choisit ce que les autres entendent, et personne ne le sait.
+  qui choisit ce que les autres entendent, et personne ne le sait. Les
+  salons vocaux HD imposent le leur.
 - Chaîne du micro par défaut : réduction de bruit RNNoise, AGC,
   annulation d'écho, compression douce, « adoucir les cris ».
 
-**D'abord mesurer** — le débit n'est peut-être pas le coupable :
+**Ce que le banc a montré** (`cargo run --release -p ki-voice --example
+banc-opus -- essai-brut.wav`, sur un essai de drion) : le mode d'Opus ne
+se joue pas entre `Voip` et `Audio` mais sur la perte annoncée à
+l'encodeur. L'émetteur annonce 10 % en permanence pour faire vivre la FEC
+intra-bande, qui n'existe que dans SILK : Opus garde alors la voix en
+**hybride** (SILK, un codeur de parole, jusqu'à 8 kHz) à tous les débits,
+dans les deux modes. Écart de spectre avec l'original, trame par trame, à
+64 kbit/s : 0,9 dB sous 4 kHz et 2,1 au-dessus en hybride, 0,5 et 0,5 en
+CELT (mode `Audio`, sans FEC). Le banc écrit les voix décodées en WAV,
+pour les écouter.
+
+**Reste à mesurer** :
 
 - **Écouter ce qui part** : enregistrer la sortie de la chaîne (l'essai
   « Enregistrer 5 s » de la page Casque le fait déjà pour son propre
   micro) et comparer, à débit égal, avec la chaîne coupée. Si RNNoise,
   la porte ou l'AGC abîment la voix, monter le débit n'y changera rien.
-- **Le mode `Voip` contre le mode `Audio`** d'Opus : le premier façonne
-  le son pour la parole, le second garde plus d'aigus et de grain. À
-  écouter à 64 kbit/s dans les deux modes.
 - **Le temps passé sous 64 kbit/s** : les journaux disent chaque
   changement (`débit Opus : … kbps`), et les diagnostics partagés
   peuvent le remonter.
 - **La réception** : gigue et masquage des pertes (`jitter.rs`) font
   aussi « moins bien », quel que soit le débit.
-
-**Les salons vocaux HD** (idée de drion) : un réglage par salon, posé
-par qui a « Gérer les salons ». Dans un salon HD, chacun émet au débit
-du salon (par exemple 128 kbit/s, peut-être en mode `Audio`) au lieu du
-sien, et une pastille **HD** à côté du nom dit que le salon consomme plus
-de bande. Ce qu'il faut :
-
-- un champ facultatif sur `ChannelInfo` (`protocol/src/lib.rs`, à côté de
-  `locked`), lu à `false` par les clients d'avant, gardé et transmis par
-  le serveur, réglable dans la gestion des salons ;
-- côté client, le débit du salon remplace le réglage de chacun le temps
-  de la présence dans le salon. Le pilotage par les pertes reste : en
-  cas de pertes, il redescend depuis le débit du salon et y remonte ;
-- la pastille dans la barre des salons, sur PC et sur Android ;
-- le coût, léger mais réel côté serveur, qui relaie sans décoder : six
-  personnes qui parlent en même temps dans un salon HD de six, c'est
-  6 × 5 × 128 kbit/s ≈ 3,8 Mbit/s sortants.
+- **Les salons HD en vrai** : le coût côté serveur, qui relaie sans
+  décoder (six personnes qui parlent en même temps dans un salon HD à
+  128 kbit/s, c'est 6 × 5 × 128 kbit/s ≈ 3,8 Mbit/s sortants), et la
+  tenue de CELT sans FEC intra-bande sur un Wi-Fi qui perd un peu, sous
+  le seuil où DRED s'engage (2 %).
+- Les invités web d'un salon HD parlent à leur propre débit (WebCodecs).
 
 ## Partage d'écran
 
@@ -570,9 +568,11 @@ Le travail existe sur des branches locales, ni versées ni poussées :
 
 ## Décisions attendues de drion
 
-- **La qualité de la voix** (voir « Voix ») : mesurer d'abord la chaîne du
-  micro et le mode d'Opus, ou faire tout de suite les salons HD ; et quel
-  débit pour un salon HD.
+- **La voix des salons ordinaires en CELT** (voir « Voix ») : à
+  64 kbit/s, le mode `Audio` sans FEC intra-bande la rend nettement plus
+  fidèle, au prix de cette FEC tant que le réseau ne perd rien (DRED
+  prend le relais quand il perd). À écouter d'abord : `voip-fec-64k.wav`
+  contre `audio-64k.wav`, que le banc `banc-opus` écrit.
 - **Déployer sur tag** plutôt qu'à chaque poussée sur `main` — ou garder
   la poussée, avec le filet de tests.
 - **Une `LICENSE`** à la racine (MIT n'est déclaré que dans `Cargo.toml`)

@@ -10,6 +10,7 @@ use std::collections::HashMap;
 
 use crate::{changeur_ui, egaliseur_ui, net, reglages_casque, studio_ui, voisine_ui, KiApp};
 use crate::ptt::PttKey;
+use ki_core::debit::PiloteDebit;
 
 /// Les réglages audio, tels qu'ils se sauvent : micro, casque, traitements,
 /// raccourcis, volumes par personne.
@@ -264,14 +265,9 @@ pub(crate) struct Vocal {
     pub(crate) armed: bool,
     /// Émission réellement en cours (lue depuis le moteur, après VAD).
     pub(crate) transmitting: bool,
-    /// Débit courant en mode Auto.
-    pub(crate) auto_bitrate: i32,
-    /// Rapports "propres" consécutifs (pour remonter le débit).
-    pub(crate) good_reports: u8,
-    /// Dernières pertes montantes signalées par le serveur (%).
-    pub(crate) upstream_loss: Option<f32>,
-    /// DRED actuellement engagé (mode auto).
-    pub(crate) dred_active: bool,
+    /// Le débit et la protection que les pertes et le salon HD ont fait
+    /// choisir (le même pilote que sur téléphone).
+    pub(crate) debit: PiloteDebit,
     /// Dernière saturation du micro vue par l'onglet Audio : l'alerte reste
     /// affichée un moment après, au lieu de clignoter entre deux phrases.
     pub(crate) alerte_saturation: Option<std::time::Instant>,
@@ -328,10 +324,7 @@ impl Vocal {
             hotkey_vues: (0, 0),
             armed: false,
             transmitting: false,
-            auto_bitrate: DEBIT_AUTO_MAX,
-            good_reports: 0,
-            upstream_loss: None,
-            dred_active: false,
+            debit: PiloteDebit::new(),
             alerte_saturation: None,
             egaliseur_vue: reglages_casque::VUE_TA_VOIX,
             eq_editeur: egaliseur_ui::EditeurEq::new(),
@@ -359,71 +352,21 @@ impl Vocal {
         }
     }
 
-    /// Le débit envoyé au moteur : celui qu'on a choisi, ou celui que le
-    /// réseau a fait choisir (réglage sur Auto, `bitrate == 0`).
+    /// Le débit envoyé au moteur (voir [`PiloteDebit::debit_effectif`]).
     pub(crate) fn debit_effectif(&self, reglages: &ReglagesAudio) -> i32 {
-        if reglages.bitrate == 0 {
-            self.auto_bitrate
-        } else {
-            reglages.bitrate
-        }
+        self.debit.debit_effectif(reglages.bitrate)
     }
 
-    /// La protection contre les pertes (DRED) envoyée au moteur : coupée,
-    /// toujours là, ou — en automatique — engagée tant que le réseau perd.
+    /// La protection contre les pertes (DRED) envoyée au moteur.
     pub(crate) fn dred_effectif(&self, reglages: &ReglagesAudio) -> i32 {
-        match reglages.dred_mode {
-            0 => 0,
-            2 => ki_voice::DRED_DEFAULT,
-            _ if self.dred_active => ki_voice::DRED_DEFAULT,
-            _ => 0,
-        }
+        self.debit.dred_effectif(reglages.dred_mode)
     }
 
-    /// Le serveur rapporte les pertes montantes (en %), toutes les cinq
-    /// secondes. Rend vrai quand le débit ou la protection a changé : les
-    /// réglages sont alors à repousser au moteur.
-    ///
-    /// Un rapport est propre sous 1 % de pertes ; tout autre remet le compte
-    /// des rapports propres à zéro. La protection automatique s'engage dès
-    /// 2 % de pertes et se relâche sous 0,5 % après deux rapports propres,
-    /// que le débit soit automatique ou choisi à la main. Le débit
-    /// automatique baisse d'un cran au-dessus de 5 % de pertes et remonte
-    /// d'un cran après trois rapports propres de suite (15 s), sans dépasser
-    /// 64 kbit/s. Un débit choisi à la main n'est jamais piloté.
+    /// Le serveur rapporte les pertes montantes (voir
+    /// [`PiloteDebit::sur_rapport_reseau`]). Rend vrai quand les réglages
+    /// sont à repousser au moteur.
     pub(crate) fn sur_rapport_reseau(&mut self, reglages: &ReglagesAudio, pertes: f32) -> bool {
-        self.upstream_loss = Some(pertes);
-        let mut change = false;
-        if reglages.dred_mode == 1 {
-            let avant = self.dred_active;
-            if pertes > 2.0 {
-                self.dred_active = true;
-            } else if pertes < 0.5 && self.good_reports >= 2 {
-                self.dred_active = false;
-            }
-            change |= avant != self.dred_active;
-        }
-        // Les rapports propres se comptent quel que soit le débit : la
-        // protection en a besoin pour se relâcher. Ils ne l'étaient qu'en
-        // débit automatique, et avec un débit choisi à la main elle restait
-        // engagée jusqu'à la fin de la session.
-        let propre = pertes < 1.0;
-        self.good_reports = if propre { self.good_reports.saturating_add(1) } else { 0 };
-        if reglages.bitrate != 0 {
-            return change;
-        }
-        let cran = BITRATES.iter().position(|&b| b == self.auto_bitrate).unwrap_or(3);
-        if pertes > 5.0 {
-            if cran > 0 {
-                self.auto_bitrate = BITRATES[cran - 1];
-                change = true;
-            }
-        } else if propre && self.good_reports >= 3 && self.auto_bitrate < DEBIT_AUTO_MAX {
-            self.auto_bitrate = BITRATES[cran + 1].min(DEBIT_AUTO_MAX);
-            self.good_reports = 0;
-            change = true;
-        }
-        change
+        self.debit.sur_rapport_reseau(reglages.bitrate, reglages.dred_mode, pertes)
     }
 }
 
@@ -462,18 +405,34 @@ impl MicMode {
     }
 }
 
-/// Débits Opus proposés (bits/s).
-pub(crate) const BITRATES: [i32; 6] = [24_000, 32_000, 48_000, 64_000, 96_000, 128_000];
-
-/// Le débit d'où part le réglage Auto, et qu'il ne dépasse pas : au-delà,
-/// la voix n'y gagne rien d'audible.
-const DEBIT_AUTO_MAX: i32 = 64_000;
+pub(crate) use ki_core::debit::BITRATES;
 
 impl KiApp {
     /// Le serveur rapporte les pertes montantes : l'état du vocal s'y adapte
     /// ([`Vocal::sur_rapport_reseau`]), et ce qui a changé repart au moteur.
     pub(crate) fn on_net_quality(&mut self, loss_pct: f32) {
         if self.vocal.sur_rapport_reseau(&self.audio, loss_pct) {
+            self.apply_audio_settings();
+        }
+    }
+
+    /// Le débit qu'impose le salon vocal où l'on est, s'il est HD.
+    pub(crate) fn debit_du_salon(&self) -> Option<i32> {
+        let salon = self.session.voice_channel?;
+        let debit = self.session.channels.iter().find(|c| c.id == salon)?.debit_hd?;
+        Some(i32::try_from(debit).unwrap_or(i32::MAX))
+    }
+
+    /// Le débit suit le salon vocal où l'on est ([`PiloteDebit::suivre_salon`]).
+    /// Appelé à chaque image — on entre et sort d'un vocal par bien des
+    /// chemins, et un salon peut passer en HD pendant qu'on y est — mais ne
+    /// repousse les réglages au moteur qu'au changement.
+    pub(crate) fn suivre_debit_du_salon(&mut self) {
+        if self.vocal.debit.suivre_salon(self.debit_du_salon()) {
+            match self.vocal.debit.salon_hd {
+                Some(d) => tracing::info!("salon HD : on y parle à {} kbps", d / 1000),
+                None => tracing::info!("salon ordinaire : débit de ses réglages"),
+            }
             self.apply_audio_settings();
         }
     }
@@ -703,7 +662,7 @@ mod tests {
             assert_eq!(vocal.debit_effectif(&reglages), attendu);
         }
         assert!(!vocal.sur_rapport_reseau(&reglages, 8.0), "au plancher, plus rien à baisser");
-        assert_eq!(vocal.upstream_loss, Some(8.0));
+        assert_eq!(vocal.debit.upstream_loss, Some(8.0));
         // Trois rapports propres de suite pour remonter d'un cran ; un
         // rapport moyen (entre 1 et 5 %) remet le compte à zéro.
         assert!(!vocal.sur_rapport_reseau(&reglages, 0.0));
@@ -730,9 +689,9 @@ mod tests {
             assert!(!vocal.sur_rapport_reseau(&reglages, 20.0));
         }
         assert_eq!(vocal.debit_effectif(&reglages), 96_000);
-        assert_eq!(vocal.auto_bitrate, 64_000);
+        assert_eq!(vocal.debit.auto_bitrate, 64_000);
         // Les pertes restent affichées.
-        assert_eq!(vocal.upstream_loss, Some(20.0));
+        assert_eq!(vocal.debit.upstream_loss, Some(20.0));
     }
 
     #[test]
@@ -782,7 +741,7 @@ mod tests {
         assert_eq!(vocal.dred_effectif(&reglages), 0);
         // Le débit, lui, n'a pas bougé.
         assert_eq!(vocal.debit_effectif(&reglages), 96_000);
-        assert_eq!(vocal.auto_bitrate, 64_000);
+        assert_eq!(vocal.debit.auto_bitrate, 64_000);
     }
 
     /// Au plancher du débit, un rapport de pertes n'est pas un rapport
@@ -792,7 +751,7 @@ mod tests {
         let mut reglages = lire(&EnMemoire::default());
         reglages.dred_mode = 0;
         let mut vocal = Vocal::new();
-        vocal.auto_bitrate = 24_000;
+        vocal.debit.auto_bitrate = 24_000;
         assert!(!vocal.sur_rapport_reseau(&reglages, 0.0));
         assert!(!vocal.sur_rapport_reseau(&reglages, 0.0));
         assert!(!vocal.sur_rapport_reseau(&reglages, 9.0));

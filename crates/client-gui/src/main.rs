@@ -952,6 +952,7 @@ impl KiApp {
                 salon: None,
                 salon_edite: None,
                 verrou: None,
+                hd: None,
                 roles_cible: None,
                 roles_coches: None,
                 roles_choisis: Vec::new(),
@@ -3485,6 +3486,8 @@ impl KiApp {
     // -----------------------------------------------------------------
 
     fn update_voice(&mut self) {
+        // Avant de prendre le moteur : il repousse les réglages au besoin.
+        self.suivre_debit_du_salon();
         let engine_guard = self.link.engine.lock().unwrap();
         let Some(engine) = engine_guard.as_ref() else { return };
 

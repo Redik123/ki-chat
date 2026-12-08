@@ -54,6 +54,8 @@ pub(crate) struct Admin {
     /// liste, on ne sait plus lequel on remplit.
     pub(crate) salon_edite: Option<ChannelEdit>,
     pub(crate) verrou: Option<VerrouDraft>,
+    /// Salon vocal qu'on passe en HD, et le débit choisi.
+    pub(crate) hd: Option<(ki_protocol::ChannelId, u32)>,
     /// Compte dont on modifie les rôles, et la sélection en cours.
     pub(crate) roles_cible: Option<String>,
     pub(crate) roles_choisis: Vec<ki_protocol::RoleId>,
@@ -287,6 +289,7 @@ const LIBELLES_AUDIT: &[(&str, &str)] = &[
     ("channel.reorder", "salons réordonnés"),
     ("channel.purge", "vieux salons effacés"),
     ("channel.voice_password", "mot de passe d'un vocal"),
+    ("channel.hd", "salon HD"),
     ("voice.move", "déplacé en vocal"),
     ("message.delete", "message supprimé"),
     ("server.info", "identité du serveur"),
@@ -1239,6 +1242,9 @@ impl KiApp {
                 if ch.locked {
                     ui.label(Texte::Aide.riche_ton(ui, Ton::Alerte, "verrouillé"));
                 }
+                if let Some(debit) = ch.debit_hd {
+                    ui.label(Texte::Aide.riche_ton(ui, Ton::Accent, format!("HD {} kbit/s", debit / 1000)));
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui::Bouton::icone_seule(Icon::Trash).cote(24.0).bulle("Supprimer").show(ui).clicked() {
                         to_send.push(ClientMsg::AdminDeleteChannel { channel: ch.id });
@@ -1275,6 +1281,14 @@ impl KiApp {
                                     mot_de_passe: String::new(),
                                     ttl_secs: VOICE_LOCK_DURATIONS[1].1,
                                 }),
+                            };
+                        }
+                        let quoi = if ch.debit_hd.is_some() { "Changer le salon HD" } else { "Passer en HD" };
+                        let teinte = ch.debit_hd.is_some().then_some(ACCENT);
+                        if ui::Bouton::icone_seule(Icon::Headphones).cote(24.0).couleur_si(teinte).bulle(quoi).show(ui).clicked() {
+                            self.admin.hd = match self.admin.hd.take() {
+                                Some((salon, _)) if salon == ch.id => None,
+                                _ => Some((ch.id, ch.debit_hd.unwrap_or(ki_protocol::DEBITS_HD[0]))),
                             };
                         }
                     }
@@ -1348,6 +1362,9 @@ impl KiApp {
                             // Un salon temporaire ne s'édite pas d'ici ;
                             // le serveur garde sa propre date.
                             expire_le: None,
+                            // Le débit HD a son propre message ; le
+                            // serveur garde celui en place.
+                            debit_hd: ch.debit_hd,
                         },
                     });
                 } else if annuler {
@@ -1394,6 +1411,34 @@ impl KiApp {
                         password: poser.then_some(v.mot_de_passe),
                         ttl_secs: v.ttl_secs,
                     });
+                }
+            }
+
+            if let Some((_, debit)) = self.admin.hd.as_mut().filter(|(salon, _)| *salon == ch.id) {
+                let mut poser = false;
+                let mut retirer = false;
+                ui.indent(("hd", ch.id), |ui| {
+                    let choix: Vec<(u32, String)> =
+                        ki_protocol::DEBITS_HD.iter().map(|&d| (d, format!("{} kbit/s", d / 1000))).collect();
+                    let choix: Vec<(u32, &str)> = choix.iter().map(|(d, l)| (*d, l.as_str())).collect();
+                    ui::pastilles(ui, debit, &choix);
+                    ui.horizontal(|ui| {
+                        let libelle = if ch.debit_hd.is_some() { "Enregistrer" } else { "Passer en HD" };
+                        poser = ui::Bouton::new(libelle).icone(Icon::Headphones).show(ui).clicked();
+                        retirer = ch.debit_hd.is_some()
+                            && ui::Bouton::new("Rendre ordinaire").icone(Icon::Close).show(ui).clicked();
+                    });
+                    ui::hint(
+                        ui,
+                        "dans un salon HD, chacun parle à ce débit au lieu du sien, en pleine fidélité ; \
+                         s'il perd des paquets, son débit redescend tout seul le temps qu'il faut. \
+                         96 kbit/s suffit déjà, 128 coûte un tiers de bande en plus au serveur, \
+                         pour presque rien d'audible",
+                    );
+                });
+                if poser || retirer {
+                    let (salon, debit) = self.admin.hd.take().expect("vérifié à l'instant");
+                    to_send.push(ClientMsg::AdminSetChannelHd { channel: salon, debit: poser.then_some(debit) });
                 }
             }
         }

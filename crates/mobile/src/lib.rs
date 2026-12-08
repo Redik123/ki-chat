@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ki_core::apparence;
+use ki_core::debit::{PiloteDebit, DRED_AUTO};
 use ki_core::etat::{Effet, Etat};
 use ki_core::net::{self, Credentials, Event, NetHandle, VoiceLink, VoicePrefs};
 use ki_protocol::{Appareil, ChannelId, ChannelKind, ClientMsg, MsgRef, ServerMsg, UserId};
@@ -134,6 +135,9 @@ mod tele;
 #[derive(Default)]
 struct Appli {
     reglages: Reglages,
+    /// Le débit de la voix et sa protection, selon les pertes que mesure le
+    /// serveur et le salon HD où l'on est — le pilote du PC, réglé sur Auto.
+    debit: PiloteDebit,
     /// Le bouton « appuyer pour parler » est tenu.
     ptt: bool,
     /// La page des réglages essaie le micro : le moteur tourne hors vocal.
@@ -235,6 +239,29 @@ impl Appli {
         e.courant = courant;
         e
     }
+
+    /// Les réglages du moteur, débit et protection compris.
+    fn prefs(&self) -> VoicePrefs {
+        let mut p = self.reglages.prefs();
+        p.bitrate = self.debit.debit_effectif(0);
+        p.dred = self.debit.dred_effectif(DRED_AUTO);
+        p
+    }
+
+    /// Le débit qu'impose le salon vocal où l'on est, s'il est HD.
+    fn debit_du_salon(&self) -> Option<i32> {
+        let salon = self.etat.vocal?;
+        let debit = self.etat.salons.iter().find(|s| s.id == salon)?.debit_hd?;
+        Some(i32::try_from(debit).unwrap_or(i32::MAX))
+    }
+
+    /// Repousse le débit et la protection au moteur, s'il tourne.
+    fn regler_debit(&self) {
+        if let Some(m) = self.lien.engine.lock().unwrap().as_ref() {
+            m.set_bitrate(self.debit.debit_effectif(0));
+            m.set_dred(self.debit.dred_effectif(DRED_AUTO));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -295,6 +322,8 @@ struct VueSalon {
     id: ChannelId,
     nom: String,
     vocal: bool,
+    /// Salon vocal HD : son débit, en kbit/s, pour la pastille.
+    hd: Option<u32>,
     non_lus: u32,
     mention: bool,
     occupants: Vec<VueOccupant>,
@@ -436,6 +465,7 @@ fn vue(a: &Appli) -> Vue {
                 id: s.id,
                 nom: s.name.clone(),
                 vocal,
+                hd: s.debit_hd.filter(|_| vocal).map(|d| d / 1000),
                 non_lus: n.nb,
                 mention: n.mention,
                 occupants: if vocal {
@@ -610,7 +640,7 @@ fn lancer(app: &AppHandle, partage: &Partage) {
             appareil: Appareil::Mobile,
             version: env!("CARGO_PKG_VERSION").to_string(),
         },
-        a.reglages.prefs(),
+        a.prefs(),
         a.lien.clone(),
         reveil,
     );
@@ -658,6 +688,13 @@ fn lancer(app: &AppHandle, partage: &Partage) {
                     }
                     a.vue_sale = true;
                     messages_de_stream(&mut a, &app, &msg);
+                    // Les pertes que le serveur mesure sur notre voix : le
+                    // débit et la protection s'y adaptent, comme sur PC.
+                    if let ServerMsg::NetQuality { loss_pct } = &msg {
+                        if a.debit.sur_rapport_reseau(0, DRED_AUTO, *loss_pct) {
+                            a.regler_debit();
+                        }
+                    }
                     let vocal_avant = a.etat.vocal;
                     let effets = a.etat.appliquer(msg);
                     // Le vocal voulu suit le serveur : un modérateur qui nous
@@ -1020,6 +1057,12 @@ fn horloge(app: AppHandle, partage: Partage) {
             // l'essai des réglages : hors de là, Android n'a pas à montrer
             // son témoin de micro.
             let veut = a.vocal_voulu.is_some() || a.etat.vocal.is_some() || a.test_micro;
+            // Le débit suit le salon vocal où l'on est : un salon HD impose
+            // le sien.
+            let salon_hd = a.debit_du_salon();
+            if a.debit.suivre_salon(salon_hd) {
+                a.regler_debit();
+            }
             let tourne = a.lien.engine.lock().unwrap().is_some();
             if tourne {
                 a.demarrage = None;
@@ -1028,7 +1071,7 @@ fn horloge(app: AppHandle, partage: Partage) {
                 && a.demarrage.is_none_or(|t| t.elapsed() > Duration::from_secs(3))
             {
                 a.demarrage = Some(std::time::Instant::now());
-                let mut prefs = a.reglages.prefs();
+                let mut prefs = a.prefs();
                 prefs.volumes = a.volumes.clone();
                 if a.sourd {
                     prefs.output_gain = 0.0;

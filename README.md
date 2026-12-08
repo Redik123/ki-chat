@@ -175,6 +175,7 @@ curl -k -H "x-ki-admin: $(cat data/diag.token)" https://ton-serveur:8080/diag
 - **Opus 1.6.1 de pointe** : Compilé avec les extensions de pointe issues des sources officielles via [`crates/ki-opus`](crates/ki-opus) :
   - **DRED (Deep Redundancy)** : En cas de perte de paquets, jusqu'à 1 seconde de voix passée est resynthétisée par réseau neuronal.
   - **Deep PLC** : Masquage neuronal des trames perdues lorsqu'aucune redondance n'est disponible.
+- **Salons vocaux HD** : Qui gère les salons fait d'un salon vocal un salon HD à 96 ou 128 kbit/s (pastille « HD » sur PC et sur Android). Chacun y parle à ce débit au lieu du sien, en pleine fidélité : sans perte annoncée à l'encodeur, Opus code toute la bande en CELT au lieu de l'hybride SILK + CELT. Si le réseau perd, le débit redescend et la protection DRED s'engage, puis tout remonte au calme.
 - **Réduction de bruit DeepFilterNet3** : Réseau de neurones de qualité studio exécuté en local via le moteur d'inférence Tract (~1 ms de calcul CPU par trame de 20 ms), éliminant bruits de fond, climatiseurs et frappes de touches sans dénaturer le timbre de la voix.
 - **Interpolation cubique de Hermite** : Le rééchantillonnage de 44,1 kHz à 48 kHz réduit l'erreur harmonique d'un facteur 53 par rapport à une interpolation linéaire classique, prévenant tout micro-craquement.
 - **Réseau résilient & DSCP EF** : Paquets vocaux marqués `Expedited Forwarding` pour être priorisés par les routeurs DiffServ, couplés à un tampon de gigue adaptatif oscillant entre 40 et 160 ms.

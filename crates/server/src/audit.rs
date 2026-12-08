@@ -218,6 +218,10 @@ pub fn ecart_salon(
     if avant.position != apres.position {
         morceaux.push(format!("place {} → {}", avant.position + 1, apres.position + 1));
     }
+    if avant.debit_hd != apres.debit_hd {
+        let voix = |d: Option<u32>| d.map_or("ordinaire".to_string(), |d| format!("HD {} kbit/s", d / 1000));
+        morceaux.push(format!("voix {} → {}", voix(avant.debit_hd), voix(apres.debit_hd)));
+    }
     joindre(morceaux)
 }
 
@@ -430,6 +434,7 @@ mod tests {
             locked: false,
             allowed_roles,
             expire_le: None,
+            debit_hd: None,
         };
         let avant = salon("jeux", None, 3);
         assert_eq!(ecart_salon(&avant, &avant, nom), "rien de changé");
@@ -437,6 +442,8 @@ mod tests {
             ecart_salon(&avant, &salon("gaming", Some(vec![3, 2]), 0), nom),
             "nom « jeux » → « gaming » · ouvert à tout le monde → Modo, VIP · place 4 → 1"
         );
+        let hd = ki_protocol::ChannelInfo { debit_hd: Some(128_000), ..avant.clone() };
+        assert_eq!(ecart_salon(&avant, &hd, nom), "voix ordinaire → HD 128 kbit/s");
 
         assert_eq!(ecart_roles_membre(&[1, 2], &[1, 3], nom), "+ Modo · − VIP");
         assert_eq!(ecart_roles_membre(&[1], &[1], nom), "rien de changé");

@@ -9,9 +9,12 @@
 //! - [`markup`] : la mise en forme des messages et la détection des
 //!   mentions ;
 //! - [`apparence`] : les couleurs des pseudos et des rangs, celles du PC ;
+//! - [`debit`] : le débit de la voix et sa protection, selon les pertes et
+//!   le salon HD ;
 //! - [`maj`] : la vérification des mises à jour signées.
 
 pub mod apparence;
+pub mod debit;
 pub mod etat;
 pub mod flux;
 pub mod fmp4;

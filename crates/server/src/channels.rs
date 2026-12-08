@@ -61,6 +61,10 @@ struct StoredChannel {
     /// ne survit pas à un redémarrage : sa porte, elle, vit en mémoire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expire_le: Option<u64>,
+    /// Salon vocal HD : le débit Opus imposé (bit/s), l'un de
+    /// `ki_protocol::DEBITS_HD`. `None` = salon ordinaire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    debit_hd: Option<u32>,
 }
 
 impl StoredChannel {
@@ -75,6 +79,7 @@ impl StoredChannel {
             locked: false,
             allowed_roles: self.allowed_roles.clone(),
             expire_le: self.expire_le,
+            debit_hd: self.debit_hd,
         }
     }
 }
@@ -218,6 +223,7 @@ impl Channels {
             position,
             allowed_roles,
             expire_le,
+            debit_hd: None,
         });
         compact_positions(&mut inner.channels);
         let created = inner
@@ -265,6 +271,29 @@ impl Channels {
 
         self.save(&inner)?;
         Ok(())
+    }
+
+    /// Fait d'un salon vocal un salon HD à ce débit, ou le rend ordinaire
+    /// (`None`). Rend le salon tel qu'il était avant, pour le journal.
+    ///
+    /// Seulement un vocal — on ne parle pas dans un salon textuel — et à
+    /// l'un des débits de `DEBITS_HD` : un débit quelconque se retrouverait
+    /// imposé à tout le salon, jusqu'aux téléphones.
+    pub fn set_hd(&self, id: ChannelId, debit: Option<u32>) -> Result<ChannelInfo, String> {
+        if debit.is_some_and(|d| !ki_protocol::DEBITS_HD.contains(&d)) {
+            return Err("débit HD inconnu".into());
+        }
+        let mut inner = self.inner.lock().unwrap();
+        let Some(salon) = inner.channels.iter_mut().find(|c| c.id == id) else {
+            return Err("salon inconnu".into());
+        };
+        if salon.kind != ChannelKind::Voice {
+            return Err("seul un salon vocal peut être HD".into());
+        }
+        let avant = salon.info();
+        salon.debit_hd = debit;
+        self.save(&inner)?;
+        Ok(avant)
     }
 
     /// Retire le salon de la liste et **archive** son journal.
@@ -420,6 +449,7 @@ fn default_channels() -> ChannelsFile {
                 position: position as u32,
                 allowed_roles: None,
                 expire_le: None,
+                debit_hd: None,
             })
             .collect(),
     }
@@ -805,6 +835,31 @@ mod tests {
     }
 
     /// Une liste tronquée ferait disparaître les salons qu'elle ne cite pas.
+    /// Le débit HD se pose sur un vocal seulement, à un débit connu ; il
+    /// survit au redémarrage, et un renommage — qui remplace tout le salon,
+    /// peut-être depuis un client qui ignore le champ — ne l'éteint pas.
+    #[test]
+    fn un_salon_hd_garde_son_debit() {
+        let dir = scratch("hd");
+        let channels = Channels::open(&dir).unwrap();
+        assert!(channels.set_hd(1, Some(128_000)).is_err(), "un salon textuel n'est pas HD");
+        assert!(channels.set_hd(101, Some(100_000)).is_err(), "débit hors de la liste");
+        assert!(channels.set_hd(999, Some(128_000)).is_err());
+        let avant = channels.set_hd(101, Some(128_000)).unwrap();
+        assert_eq!(avant.debit_hd, None);
+        assert_eq!(channels.get(101).unwrap().debit_hd, Some(128_000));
+
+        let mut renomme = channels.get(101).unwrap();
+        renomme.name = "Général HD".into();
+        renomme.debit_hd = None;
+        channels.edit(renomme).unwrap();
+        let apres = Channels::open(&dir).unwrap().get(101).unwrap();
+        assert_eq!((apres.name.as_str(), apres.debit_hd), ("Général HD", Some(128_000)));
+
+        assert_eq!(channels.set_hd(101, None).unwrap().debit_hd, Some(128_000));
+        assert_eq!(Channels::open(&dir).unwrap().get(101).unwrap().debit_hd, None);
+    }
+
     #[test]
     fn reorder_refuses_anything_but_an_exact_permutation() {
         let dir = scratch("ordre");

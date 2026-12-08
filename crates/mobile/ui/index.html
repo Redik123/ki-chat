@@ -75,6 +75,7 @@
   .pastille { min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; background: var(--actif); color: var(--texte); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
   .pastille.mention { background: var(--danger); color: #fff; }
   .vocal-ici { color: var(--accent); }
+  .pastille-hd { border: 1px solid var(--accent); color: var(--accent); font-size: 10px; font-weight: 800; padding: 0 5px; border-radius: 4px; }
   .occupants { padding: 0 16px 6px 50px; }
   .occupant { display: flex; align-items: center; padding: 5px 0; color: var(--doux); font-size: 14px; }
   .petit { width: 16px; height: 16px; color: var(--pale); }
@@ -753,6 +754,14 @@
       const n = document.createElement("span");
       n.className = "nom" + (vue.vocal === s.id ? " vocal-ici" : " calme"); n.textContent = s.nom;
       l.append(ic, n);
+      // Salon HD : on y parle à un débit plus haut, et il consomme plus de
+      // bande.
+      if (s.hd) {
+        const hd = document.createElement("span");
+        hd.className = "pastille-hd"; hd.textContent = "HD";
+        hd.title = "salon HD : on y parle à " + s.hd + " kbit/s, en pleine fidélité — il consomme plus de bande";
+        l.append(hd);
+      }
       l.onclick = () => (vue.vocal === s.id ? ouvrirFeuilleVocale() : rejoindre(s.id));
       racine.append(l);
       if (s.occupants.length) {

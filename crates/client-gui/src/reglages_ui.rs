@@ -775,7 +775,7 @@ impl KiApp {
             ui.horizontal(|ui| {
                 ui.label(Texte::Libelle.riche(ui, "débit voix"));
                 let selected = if self.audio.bitrate == 0 {
-                    format!("Auto ({} kbps)", self.vocal.auto_bitrate / 1000)
+                    format!("Auto ({} kbps)", self.vocal.debit.auto_bitrate / 1000)
                 } else {
                     format!("{} kbps", self.audio.bitrate / 1000)
                 };
@@ -802,6 +802,17 @@ impl KiApp {
                     });
             });
             ui::hint(ui, "Auto : s'adapte aux pertes mesurées par le serveur.");
+            if let Some(hd) = self.vocal.debit.salon_hd {
+                ui::hint(
+                    ui,
+                    format!(
+                        "dans ce salon HD, tu parles à {} kbit/s quel que soit ce réglage \
+                         (en ce moment : {} kbit/s, selon les pertes)",
+                        hd / 1000,
+                        self.vocal.debit.auto_bitrate / 1000
+                    ),
+                );
+            }
             ui.add_space(espace::S);
             ui.horizontal(|ui| {
                 ui.label(
@@ -837,7 +848,7 @@ impl KiApp {
                 match self.audio.dred_mode {
                     0 => "redondance neuronale coupée",
                     2 => "≈1 s de voix re-transmise en continu dans chaque paquet",
-                    _ if self.vocal.dred_active => {
+                    _ if self.vocal.debit.dred_active => {
                         "ENGAGÉE — pertes détectées, la voix est protégée"
                     }
                     _ => "en veille : s'engage automatiquement dès 2 % de pertes",
@@ -878,7 +889,7 @@ impl KiApp {
                     Some(p) => format!("{p} ms"),
                     None => "—".into(),
                 };
-                let upstream = match self.vocal.upstream_loss {
+                let upstream = match self.vocal.debit.upstream_loss {
                     Some(l) => format!(" · pertes montantes {l:.1} %"),
                     None => String::new(),
                 };

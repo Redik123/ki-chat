@@ -3672,6 +3672,26 @@ fn handle_msg(
                 }
             }
         }
+        // Le débit d'un salon HD : le serveur relaie la voix sans la décoder,
+        // il n'a rien d'autre à faire que le garder et le dire à tous — chaque
+        // client y règle son émission.
+        ClientMsg::AdminSetChannelHd { channel, debit } => {
+            if !require(state, user_id, tx, ki_protocol::perm::MANAGE_CHANNELS) {
+                return;
+            }
+            match state.channels.set_hd(channel, debit) {
+                Ok(avant) => {
+                    if let Some(apres) = state.channels.get(channel) {
+                        let detail = crate::audit::ecart_salon(&avant, &apres, |id| nom_de_role(state, id));
+                        state.audit.record("channel.hd", username, &apres.name, &detail);
+                    }
+                    state.push_channels();
+                }
+                Err(e) => {
+                    let _ = tx.send(ServerMsg::Error { message: e });
+                }
+            }
+        }
         ClientMsg::AdminSetVoicePassword {
             channel,
             password,

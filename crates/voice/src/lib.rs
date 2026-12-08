@@ -1855,9 +1855,44 @@ struct Sender {
     user_id: u64,
     bitrate: i32,
     dred: i32,
+    /// La perte annoncée à l'encodeur, en % (voir [`perte_annoncee`]).
+    perte: i32,
     send: DatagramSend,
     opus_buf: [u8; VOICE_MAX_PACKET],
     out: [u8; VOICE_MAX_PACKET],
+}
+
+/// Le débit à partir duquel la voix part en **pleine fidélité**.
+///
+/// La FEC intra-bande n'existe que dans SILK : tant que l'encodeur s'entend
+/// annoncer des pertes, Opus garde la voix en hybride — SILK, un codeur de
+/// parole, jusqu'à 8 kHz, et CELT seulement au-dessus — à **tous** les
+/// débits. Monter à 128 kbit/s n'y changeait presque rien. Sans perte
+/// annoncée, dès 96 kbit/s, il passe en CELT, qui code toute la bande comme
+/// de la musique. Mesuré sur une vraie voix (`examples/banc-opus.rs`) :
+/// l'écart de spectre trame par trame avec l'original tombe de 0,8 dB sous
+/// 4 kHz et 1,5 à 1,8 dB au-dessus (hybride à 96 et 128 kbit/s) à 0,2 -
+/// 0,3 dB partout (CELT).
+///
+/// Le prix : plus de FEC intra-bande tant que le réseau ne perd rien. Dès
+/// que le serveur mesure des pertes, la protection DRED s'engage (réglage
+/// Auto), la perte annoncée remonte, et la voix repasse en hybride protégé
+/// le temps qu'elles durent.
+pub const DEBIT_FIDELE: i32 = 96_000;
+
+/// La perte que l'émetteur annonce à l'encodeur, en %. Elle décide du mode
+/// d'Opus (voir [`DEBIT_FIDELE`]) et du budget de la redondance : DRED
+/// engagé, donc des pertes réellement mesurées, 30 % pour un budget
+/// généreux ; en pleine fidélité, aucune ; sinon 10 %, qui fait vivre la
+/// FEC intra-bande.
+fn perte_annoncee(bitrate: i32, dred: i32) -> i32 {
+    if dred > 0 {
+        30
+    } else if bitrate >= DEBIT_FIDELE {
+        0
+    } else {
+        10
+    }
 }
 
 impl Sender {
@@ -1868,6 +1903,7 @@ impl Sender {
         {
             tracing::info!("débit Opus : {} kbps", bitrate / 1000);
             self.bitrate = bitrate;
+            self.annoncer_perte();
         }
     }
 
@@ -1879,20 +1915,30 @@ impl Sender {
         if dred != self.dred {
             match self.encoder.set_dred_duration(dred) {
                 Ok(()) => {
-                    let _ = self
-                        .encoder
-                        .set_packet_loss_perc(if dred > 0 { 30 } else { 10 });
                     tracing::info!(
                         "DRED {}",
                         if dred > 0 { "activé (protection contre les pertes)" } else { "désactivé" }
                     );
-                    self.dred = dred;
                 }
-                Err(e) => {
-                    tracing::warn!("DRED indisponible : {e}");
-                    self.dred = dred; // ne pas réessayer à chaque trame
-                }
+                Err(e) => tracing::warn!("DRED indisponible : {e}"),
             }
+            // Même en erreur : ne pas réessayer à chaque trame.
+            self.dred = dred;
+            self.annoncer_perte();
+        }
+    }
+
+    /// La perte annoncée suit le débit et la protection.
+    fn annoncer_perte(&mut self) {
+        let perte = perte_annoncee(self.bitrate, self.dred);
+        if perte != self.perte && self.encoder.set_packet_loss_perc(perte).is_ok() {
+            if (perte == 0) != (self.perte == 0) {
+                tracing::info!(
+                    "voix {}",
+                    if perte == 0 { "en pleine fidélité (CELT)" } else { "protégée (hybride, FEC)" }
+                );
+            }
+            self.perte = perte;
         }
     }
 
@@ -1903,7 +1949,8 @@ impl Sender {
         // FEC intra-bande : le décodeur peut reconstruire une trame perdue
         // à partir de la suivante. Précieux en Wi-Fi.
         encoder.set_inband_fec(true)?;
-        encoder.set_packet_loss_perc(10)?;
+        let perte = perte_annoncee(bitrate, 0);
+        encoder.set_packet_loss_perc(perte)?;
         Ok(Self {
             encoder,
             // Départ **aléatoire**, et non 1.
@@ -1930,6 +1977,7 @@ impl Sender {
             user_id,
             bitrate,
             dred: 0,
+            perte,
             send,
             opus_buf: [0; VOICE_MAX_PACKET],
             out: [0; VOICE_MAX_PACKET],
@@ -3338,11 +3386,12 @@ impl Monitor {
             opus::Encoder::new(SAMPLE_RATE, opus::Channels::Mono, opus::Application::Voip)
                 .expect("encodeur moniteur");
         let _ = encoder.set_bitrate(opus::Bitrate::Bits(bitrate));
-        // Réglé comme l'émetteur (`Sender::new`) : la FEC intra-bande pousse
-        // Opus vers SILK et l'hybride, là où il aurait pris CELT — sans elle,
-        // on s'entendait avec un autre rendu que celui qui part.
+        // Réglé comme l'émetteur (`Sender::new`) : la FEC intra-bande et la
+        // perte annoncée poussent Opus vers SILK et l'hybride, là où il
+        // aurait pris CELT — sans elles, on s'entendait avec un autre rendu
+        // que celui qui part. Hors DRED, que le moniteur n'embarque pas.
         let _ = encoder.set_inband_fec(true);
-        let _ = encoder.set_packet_loss_perc(10);
+        let _ = encoder.set_packet_loss_perc(perte_annoncee(bitrate, 0));
         let decoder =
             opus::Decoder::new(SAMPLE_RATE, opus::Channels::Mono).expect("décodeur moniteur");
         Self { encoder, decoder, bitrate, buf: [0; VOICE_MAX_PACKET] }
@@ -3353,6 +3402,7 @@ impl Monitor {
             && self.encoder.set_bitrate(opus::Bitrate::Bits(bitrate)).is_ok()
         {
             self.bitrate = bitrate;
+            let _ = self.encoder.set_packet_loss_perc(perte_annoncee(bitrate, 0));
         }
         let ok = self
             .encoder
@@ -4761,6 +4811,46 @@ mod tests {
         // Le signal décodé doit exister et rester borné.
         let peak = out.iter().fold(0f32, |m, s| m.max(s.abs()));
         assert!(peak > 0.05 && peak <= 1.0, "aller-retour codec suspect : {peak}");
+    }
+
+    /// La part des trames qu'Opus code en CELT seul (configurations 16 à 31
+    /// du premier octet, RFC 6716), réglé comme l'émetteur à ce débit.
+    fn part_celt(bitrate: i32) -> f32 {
+        let mut enc =
+            opus::Encoder::new(SAMPLE_RATE, opus::Channels::Mono, opus::Application::Voip).unwrap();
+        enc.set_bitrate(opus::Bitrate::Bits(bitrate)).unwrap();
+        enc.set_inband_fec(true).unwrap();
+        enc.set_packet_loss_perc(perte_annoncee(bitrate, 0)).unwrap();
+        let mut buf = [0u8; VOICE_MAX_PACKET];
+        let mut frame = [0f32; FRAME_SAMPLES];
+        let (mut celt, mut t) = (0, 0usize);
+        for n in 0..50 {
+            // Une voix grossière : des harmoniques de 120 Hz, en syllabes.
+            let enveloppe = 0.3 * (0.5 + 0.5 * (n as f32 * 0.6).sin());
+            for (i, s) in frame.iter_mut().enumerate() {
+                let x = (t + i) as f32 * 2.0 * std::f32::consts::PI * 120.0 / SAMPLE_RATE as f32;
+                *s = enveloppe * (1..=12).map(|h| (x * h as f32).sin() / h as f32).sum::<f32>();
+            }
+            t += FRAME_SAMPLES;
+            let n = enc.encode_float(&frame, &mut buf).unwrap();
+            if n > 0 && buf[0] >> 3 >= 16 {
+                celt += 1;
+            }
+        }
+        celt as f32 / 50.0
+    }
+
+    /// Le débit des salons HD n'était qu'un chiffre : avec des pertes
+    /// annoncées d'office, Opus restait en hybride à 128 kbit/s. Dès
+    /// `DEBIT_FIDELE`, plus rien n'est annoncé, et la voix passe en CELT ;
+    /// en dessous, la protection d'avant reste.
+    #[test]
+    fn la_voix_passe_en_celt_des_le_debit_fidele() {
+        assert_eq!(perte_annoncee(64_000, 0), 10);
+        assert_eq!(perte_annoncee(DEBIT_FIDELE, 0), 0);
+        assert_eq!(perte_annoncee(128_000, DRED_DEFAULT), 30, "des pertes mesurées : protégée");
+        assert!(part_celt(64_000) < 0.1, "64 kbit/s reste protégé (hybride)");
+        assert!(part_celt(128_000) > 0.9, "128 kbit/s part en CELT");
     }
 
     /// « Quand je parle trop fort, ça part en couille » : une phrase douce
