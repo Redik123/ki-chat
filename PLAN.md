@@ -244,13 +244,16 @@ drion.
 
 ### KI Studio et Horizon — écrits le 8 décembre
 
-Choix de drion : KI Studio reste dans un dépôt privé, son code source est
-donné sur demande (GPLv3, dit dans la description du module) ; Horizon
-passe par son lanceur officiel, plus un pack KI ; le pack vise la nightly
-du 6 décembre, celle des mods et du serveur.
+Choix de drion : KI Studio a son dépôt public sur la forge
+(`git.baws.fun/Drion/ki-studio`, `main` poussé le 8 décembre), lien donné
+dans la description du module (GPLv3) ; Horizon passe par son lanceur
+officiel, plus un pack KI ; le pack vise la nightly du 6 décembre, celle
+des mods et du serveur.
 
 - **KI Studio** (`ki-studio.exe`) : un module comme RustDesk, avec un
   bouton « Ouvrir ». Ses données restent dans `%APPDATA%\KI Studio`.
+  Release `v2026.12.8` de son dépôt (commit 6a734841), dans le catalogue
+  série 2 avec le lanceur d'Horizon.
 - **Horizon** : le programme d'installation officiel
   (`horizon-launcher-setup.exe`), lancé sans fenêtre (`setup --quiet
   --desktop-shortcut`) puis effacé. Le lanceur se met à jour tout seul ;
@@ -270,9 +273,11 @@ du 6 décembre, celle des mods et du serveur.
 
 Avant de publier :
 
-- héberger `ki-studio.exe`, `pack-ki.txt` et les `.hmod` (une
-  pré-version GitHub dont le tag ne commence pas par `modules-`), puis
-  le catalogue série 2 et le tag `modules-2` : avec l'accord de drion ;
+- une version de ki-chat qui connaisse ces modules : les clients
+  d'aujourd'hui ne montrent pas un module qu'ils ne connaissent pas ;
+- héberger `pack-ki.txt` et les `.hmod`, puis l'ajouter au catalogue
+  avant de poser le tag `modules-2` (ou dans une série 3) : avec
+  l'accord de drion ;
 - quels mods pour tous (`ki_regard`, `ki_recettes`, `ki_map_client`
   proposés ; `ki_admin_client` pour les admins seulement) : à drion ;
 - les mods du 6 décembre vérifiés en jeu, et mc.baws.fun passé sur

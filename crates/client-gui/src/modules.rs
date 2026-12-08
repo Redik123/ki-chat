@@ -86,7 +86,7 @@ pub(crate) const CONNUS: &[ModuleConnu] = &[
         id: "ki-studio",
         nom: "KI Studio",
         description: "Le studio de musique du groupe : pistes, instruments, effets, et le montage \
-                      vidéo. Logiciel libre (GPLv3) : son code source est donné sur demande à drion.",
+                      vidéo. Logiciel libre (GPLv3), son code : git.baws.fun/Drion/ki-studio.",
         fichier: "ki-studio.exe",
         genre: Genre::Application,
     },

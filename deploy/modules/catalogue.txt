@@ -5,7 +5,7 @@ ki-chat-modules 1
 #
 # La série ne fait que monter : chaque publication en prend une nouvelle, et
 # le tag qui la signe s'appelle modules-<série>.
-serie 1
+serie 2
 
 # RustDesk 1.5.3, sorti le 9 novembre 2026. L'exécutable officiel, tel que
 # publié par RustDesk : c'est l'empreinte qui fait foi, pas l'adresse.
@@ -15,3 +15,22 @@ version 1.5.3
 url https://github.com/rustdesk/rustdesk/releases/download/1.5.3/rustdesk-1.5.3-x86_64.exe
 taille 26233712
 sha256 523ba0efbf62a21739961b62c7daaffb44d3da86139c546b364fd4e1333ed249
+
+# KI Studio 2026.12.8 : le studio de musique et de montage du groupe,
+# compilé depuis le commit 6a734841 de git.baws.fun/Drion/ki-studio (GPLv3).
+module ki-studio
+plateforme windows
+version 2026.12.8
+url https://git.baws.fun/Drion/ki-studio/releases/download/v2026.12.8/ki-studio.exe
+taille 21247488
+sha256 87455629447c0cc5cd5da18725c5237df1a93df95059e50ea5c8790c2166e9d1
+
+# Le programme d'installation officiel du lanceur d'Horizon 0.2.109-mirror.5
+# (playhorizon.dev) : ki-chat le lance une fois, le lanceur se met ensuite à
+# jour tout seul. Même fichier, octet pour octet, que ce lanceur installé.
+module horizon
+plateforme windows
+version 0.2.109-mirror.5
+url https://dl.playhorizon.dev/launcher%400.2.109-mirror.5/horizon-launcher-setup.exe
+taille 82430976
+sha256 e3c9f54973c51862ca34244ea419f7b80d552a5187601cd304640310a40be82b
