@@ -697,11 +697,12 @@ mod plateforme {
             // message, sur le fil de la boucle. Une fois posés, les canaux
             // de `tray-icon` ne reçoivent plus rien : tout passe par ici.
             let (tx_menu, ctx_menu) = (tx.clone(), ctx.clone());
-            MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+            // muda 0.22 (le menu de tray-icon 0.28) prend un `Arc<dyn Fn>`.
+            MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
                 let Some(ev) = IDS.get().and_then(|ids| ids.evenement(&e.id)) else { return };
                 let _ = tx_menu.send(ev);
                 ctx_menu.request_repaint();
-            }));
+            })));
             TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
                 let ouvrir = matches!(
                     e,

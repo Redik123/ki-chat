@@ -43,6 +43,19 @@ pub struct QuicClient {
     _endpoint: quinn::Endpoint,
 }
 
+/// Le fournisseur cryptographique de rustls, le même partout : *ring*.
+///
+/// rustls 0.23.48 le déclare obsolète parce qu'il ne fait pas l'échange de
+/// clés post-quantique (X25519MLKEM768) ; celui qui le fait, aws-lc,
+/// compile une bibliothèque C de plus pour Windows, Android et le serveur.
+/// *ring* reste sûr pour l'échange classique, et ki-chat le garde tant que
+/// ce passage n'est pas fait — ici seulement, pour que le jour venu il
+/// tienne en une ligne (avec celle du serveur, `quic.rs`).
+#[allow(deprecated)]
+pub fn fournisseur_tls() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 /// Configuration TLS cliente épinglée sur l'empreinte d'un serveur.
 ///
 /// Sert au **partage de fichiers**, qui passe par HTTPS et non par QUIC : le
@@ -50,7 +63,7 @@ pub struct QuicClient {
 /// aussi. Sans elle, le tunnel chiffrerait sans savoir à qui il parle — et
 /// c'est le jeton de session qui y voyage.
 pub fn pinned_tls_config(expected: Option<&str>) -> Arc<rustls::ClientConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = fournisseur_tls();
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
         .expect("versions TLS")
@@ -69,7 +82,7 @@ pub fn pinned_tls_config(expected: Option<&str>) -> Arc<rustls::ClientConfig> {
 /// (c'est la boucle locale, pas le réseau), et TLS 1.2 reste admis, ce que
 /// la configuration épinglée, taillée pour notre serveur, refuse.
 pub fn local_tls_config() -> Arc<rustls::ClientConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = fournisseur_tls();
     let config = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS12, &rustls::version::TLS13])
         .expect("versions TLS")
@@ -127,7 +140,7 @@ impl QuicClient {
             .context("résolution DNS")??;
         let seen = Arc::new(std::sync::Mutex::new(None));
 
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = fournisseur_tls();
         let mut crypto = rustls::ClientConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])
             .context("TLS 1.3")?
@@ -589,7 +602,7 @@ mod tests {
         let name = ServerName::try_from("ki-chat").unwrap();
         let now = UnixTime::now();
         let verifier = |expected: Option<String>| PinVerify {
-            provider: Arc::new(rustls::crypto::ring::default_provider()),
+            provider: fournisseur_tls(),
             expected,
             seen: Arc::new(std::sync::Mutex::new(None)),
         };
@@ -642,7 +655,7 @@ mod signature_tests {
     fn the_handshake_signature_is_actually_verified() {
         use rustls::client::danger::ServerCertVerifier as _;
 
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = fournisseur_tls();
         let verifier = PinVerify {
             provider: provider.clone(),
             expected: None,

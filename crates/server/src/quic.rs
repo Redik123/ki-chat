@@ -39,6 +39,11 @@ pub async fn run(
     cert: rustls::pki_types::CertificateDer<'static>,
     key: rustls::pki_types::PrivateKeyDer<'static>,
 ) -> anyhow::Result<()> {
+    // *ring*, comme le client (`ki_client_quic::fournisseur_tls`) : rustls
+    // 0.23.48 le dit obsolète faute d'échange de clés post-quantique, mais
+    // il reste sûr pour l'échange classique ; le passage à aws-lc se fera
+    // des deux côtés à la fois.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut crypto = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])

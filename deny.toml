@@ -27,7 +27,12 @@ db-urls = ["https://github.com/rustsec/advisory-db"]
 # Un crate plus maintenu n'est pas une faille : on le note, on ne bloque pas.
 unmaintained = "workspace"
 yanked = "deny"
-ignore = []
+ignore = [
+    # chrono n'est plus maintenu (décembre 2026) : pas une faille, aucune
+    # version corrigée à attendre. ki-chat s'en sert pour les dates du
+    # client et du serveur ; le passage à jiff est à faire, en un lot à part.
+    { id = "RUSTSEC-2026-0543", reason = "chrono sans mainteneur, pas une faille ; passage à jiff prévu" },
+]
 
 [licenses]
 version = 2
