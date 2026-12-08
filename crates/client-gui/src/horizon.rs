@@ -50,6 +50,7 @@ const MAX_MODS: usize = 32;
 const MAX_TAILLE_MOD: u64 = 64 * 1024 * 1024;
 /// Le jeu : rien ne bouge dans ses dossiers tant qu'il tourne.
 const JEU: &str = "horizon-client.exe";
+#[cfg(windows)]
 const LANCEUR: &str = "horizon-launcher.exe";
 /// Une commande ordinaire du lanceur, et le téléchargement d'une version
 /// du jeu (plusieurs centaines de Mo).

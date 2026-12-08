@@ -28,7 +28,9 @@
 //!   ki-chat ferme à la fin de la session — et que Windows ferme si
 //!   ki-chat s'arrête, même brutalement.
 
+#[cfg(any(windows, test))]
 use base64::Engine as _;
+#[cfg(any(windows, test))]
 use ki_protocol::ConfigDepannage;
 
 /// Le nom sous lequel lancer RustDesk pour qu'il se règle sur notre
@@ -40,6 +42,10 @@ use ki_protocol::ConfigDepannage;
 /// non plus contenir `-qs-` (le mode d'élévation se reconnaît n'importe où
 /// dans le nom). Le base64 ne se choisit pas : on fait varier les espaces
 /// du JSON jusqu'à tomber sur une forme qui convient.
+///
+/// Ces outils ne servent qu'à la partie Windows (et aux tests) : ailleurs,
+/// l'aide à distance n'existe pas encore.
+#[cfg(any(windows, test))]
 pub(crate) fn nom_de_lancement(config: &ConfigDepannage, admin: bool) -> Option<String> {
     let json = serde_json::json!({ "host": config.hote, "key": config.cle }).to_string();
     (0..32).find_map(|espaces| {
@@ -67,6 +73,7 @@ pub(crate) fn nom_de_lancement(config: &ConfigDepannage, admin: bool) -> Option<
 /// dépanneur tout ce que ce PC fait entendre — sa propre voix comprise,
 /// avec du retard. Tous deux se parlent déjà dans ki-chat. `access-mode`
 /// retiré : à `full`, il ouvrirait le son malgré `enable-audio`.
+#[cfg(any(windows, test))]
 pub(crate) fn options_de_session(config: &ConfigDepannage) -> Vec<(&'static str, Option<String>)> {
     vec![
         ("custom-rendezvous-server", Some(config.hote.clone())),
@@ -82,6 +89,7 @@ pub(crate) fn options_de_session(config: &ConfigDepannage) -> Vec<(&'static str,
 
 /// Pose des options dans le texte d'un `RustDesk2.toml`, ligne à ligne :
 /// le reste du fichier ne bouge pas.
+#[cfg(any(windows, test))]
 pub(crate) fn poser_options(texte: &str, options: &[(&str, Option<String>)]) -> String {
     let mut lignes: Vec<String> = texte.lines().map(str::to_string).collect();
     let debut = match lignes.iter().position(|l| l.trim() == "[options]") {
@@ -117,6 +125,7 @@ pub(crate) fn poser_options(texte: &str, options: &[(&str, Option<String>)]) -> 
 }
 
 /// La valeur d'une option de la section `[options]` d'un `RustDesk2.toml`.
+#[cfg(any(windows, test))]
 pub(crate) fn option_dans(texte: &str, cle: &str) -> Option<String> {
     let mut dans = false;
     for ligne in texte.lines().map(str::trim) {
@@ -137,6 +146,7 @@ pub(crate) fn hote(adresse: &str) -> &str {
 }
 
 /// L'identifiant dans ce qu'écrit `--get-id` : la dernière ligne non vide.
+#[cfg(any(windows, test))]
 pub(crate) fn id_dans_la_sortie(sortie: &str) -> Option<String> {
     let id = sortie.lines().map(str::trim).rfind(|l| !l.is_empty())?;
     ki_protocol::id_rustdesk_valide(id).then(|| id.to_string())
@@ -173,6 +183,11 @@ mod ailleurs {
     }
     pub(crate) fn restaurer_options(_: &Path) {}
     pub(crate) struct Lancement;
+    /// Sous Windows, lâcher un lancement arrête RustDesk ; ki-chat le lâche
+    /// explicitement, et ici il n'y a rien à arrêter.
+    impl Drop for Lancement {
+        fn drop(&mut self) {}
+    }
     impl Lancement {
         pub(crate) fn lancer(_: &Path, _: &ConfigDepannage, _: bool) -> anyhow::Result<Self> {
             anyhow::bail!(PAS_ICI)
