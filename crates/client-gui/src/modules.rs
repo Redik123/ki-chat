@@ -108,6 +108,23 @@ pub(crate) const CONNUS: &[ModuleConnu] = &[
     },
 ];
 
+/// Une page web du groupe, montrée avec les modules et ouverte dans le
+/// navigateur. Rien à télécharger ni à vérifier : elle n'a pas sa place
+/// dans le catalogue signé, et son adresse vit ici (en changer demande une
+/// version de ki-chat).
+pub(crate) struct PageWeb {
+    pub(crate) nom: &'static str,
+    pub(crate) description: &'static str,
+    pub(crate) adresse: &'static str,
+}
+
+pub(crate) const PAGES: &[PageWeb] = &[PageWeb {
+    nom: "PairDrop",
+    description: "Envoie des fichiers d'un appareil à l'autre, même les gros : PC, téléphone, iPhone. \
+                  Ils vont en direct, chiffrés, et ne sont gardés nulle part. Une page web, rien à installer.",
+    adresse: "https://paire.baws.fun/",
+}];
+
 pub(crate) fn connu(id: &str) -> Option<&'static ModuleConnu> {
     CONNUS.iter().find(|m| m.id == id)
 }
@@ -1284,5 +1301,17 @@ mod tests {
         // Une version d'avant qui n'est pas celle du catalogue reste possible.
         g.installes.insert("rustdesk", Installe { version: "1.5.4".into(), precedente: Some("1.5.3".into()) });
         assert_eq!(g.retour_possible("rustdesk").as_deref(), Some("1.5.3"));
+    }
+
+    /// Une page web s'ouvre telle quelle dans le navigateur : en HTTPS,
+    /// avec un hôte, et sous un nom qui n'est pas déjà celui d'un module.
+    #[test]
+    fn les_pages_web_sont_en_https() {
+        for page in PAGES {
+            let hote = page.adresse.strip_prefix("https://").unwrap_or_default();
+            assert!(!hote.is_empty() && !hote.starts_with('/'), "adresse : {}", page.adresse);
+            assert!(page.adresse.chars().all(|c| c.is_ascii_graphic()), "adresse : {}", page.adresse);
+            assert!(CONNUS.iter().all(|m| m.nom != page.nom), "nom pris : {}", page.nom);
+        }
     }
 }

@@ -33,7 +33,6 @@ impl KiApp {
     /// L'onglet « Modules » des réglages : ce que le serveur propose, ce qui
     /// est installé, et les gestes pour passer de l'un à l'autre.
     pub(crate) fn onglet_modules(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
         ui::hint(
             ui,
             "Des programmes à installer en un clic, choisis par le propriétaire du serveur et signés : \
@@ -41,7 +40,13 @@ impl KiApp {
              d'administrateur. Les mises à jour sont proposées, jamais imposées.",
         );
         ui.add_space(espace::L);
+        self.programmes_du_catalogue(ui);
+        pages_web(ui);
+    }
 
+    /// Les programmes du catalogue signé de ce serveur, et leurs gestes.
+    fn programmes_du_catalogue(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
         if !modules::PRIS_EN_CHARGE {
             ui::bandeau(ui, Ton::Discret, "Les modules arrivent d'abord sous Windows.");
             return;
@@ -356,6 +361,22 @@ impl KiApp {
             self.modules.publication.refus = None;
             to_send.push(ClientMsg::PublierCatalogue { catalogue });
         }
+    }
+}
+
+/// Les pages web du groupe ([`modules::PAGES`]), sous les programmes : un
+/// bouton les ouvre dans le navigateur, sur tous les systèmes.
+fn pages_web(ui: &mut egui::Ui) {
+    for page in modules::PAGES {
+        ui::section(ui, Icon::Send, page.nom, Some(page.description), |ui| {
+            let libelle = format!("Ouvrir {}", page.nom);
+            if ui::Bouton::new(&libelle).icone(Icon::Play).principal().bulle(page.adresse).show(ui).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(page.adresse));
+            }
+            ui.add_space(espace::S);
+            let adresse = page.adresse.trim_start_matches("https://").trim_end_matches('/');
+            ui::hint(ui, format!("Sur ton téléphone, ouvre {adresse} dans le navigateur."));
+        });
     }
 }
 
