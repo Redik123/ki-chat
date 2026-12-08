@@ -586,3 +586,49 @@ jobs:
           else
             gh release create "$tag" $files --title "$tag" --generate-notes
           fi
+          # Pour l'étape suivante, la même liste.
+          echo "$files" > liste-des-fichiers.txt
+
+      # La même release sur la forge du groupe (git.baws.fun) : c'est là que
+      # les applis cherchent leurs mises à jour d'abord — GitHub ne vient
+      # qu'en secours, depuis la suspension de novembre 2026. Les mêmes
+      # fichiers, signés ici même ; leurs notes, celles de GitHub. Sans le
+      # secret FORGE_JETON (un jeton Forgejo qui peut écrire dans le dépôt),
+      # l'étape le dit et s'arrête là : la release GitHub est faite.
+      - name: Copier la release sur la forge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FORGE_JETON: ${{ secrets.FORGE_JETON }}
+          FORGE_API: https://git.baws.fun/api/v1/repos/Drion/ki-chat
+          SHA: ${{ github.sha }}
+        run: |
+          tag="${{ github.ref_name }}"
+          if [[ -z "$FORGE_JETON" ]]; then
+            echo "::warning::FORGE_JETON absent : la release n'est pas copiée sur la forge, les applis ne la verront pas avant qu'elle y soit"
+            exit 0
+          fi
+          auth=(-H "Authorization: token $FORGE_JETON")
+          notes=$(gh release view "$tag" --json body -q .body)
+          # La release de ce tag sur la forge, ou une neuve. Le tag y est
+          # poussé avec celui de GitHub ; sinon la forge le crée sur ce
+          # commit-ci, jamais sur sa branche.
+          id=$(curl -fsS "${auth[@]}" "$FORGE_API/releases/tags/$tag" | jq -r .id || true)
+          if [[ -z "$id" || "$id" == "null" ]]; then
+            id=$(jq -n --arg tag "$tag" --arg notes "$notes" --arg sha "$SHA" \
+                '{tag_name: $tag, name: $tag, body: $notes, target_commitish: $sha, draft: false, prerelease: false}' \
+              | curl -fsS "${auth[@]}" -H "Content-Type: application/json" -d @- "$FORGE_API/releases" | jq -r .id)
+          fi
+          [[ -n "$id" && "$id" != "null" ]] || { echo "::error::la forge n'a pas rendu de release"; exit 1; }
+          # Les fichiers qu'elle n'a pas encore : relancer l'étape ne double rien.
+          deja=$(curl -fsS "${auth[@]}" "$FORGE_API/releases/$id/assets" | jq -r '.[].name')
+          while read -r fichier; do
+            [[ -n "$fichier" ]] || continue
+            nom=$(basename "$fichier")
+            if grep -qxF "$nom" <<< "$deja"; then
+              echo "$nom : déjà sur la forge"
+              continue
+            fi
+            curl -fsS "${auth[@]}" -F "attachment=@$fichier" "$FORGE_API/releases/$id/assets?name=$nom" > /dev/null
+            echo "$nom : copié"
+          done < liste-des-fichiers.txt
