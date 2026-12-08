@@ -19,7 +19,7 @@ use crate::ui::{self, Taille, Ton};
 use crate::KiApp;
 
 /// La version que ces nouveautés décrivent.
-pub(crate) const VERSION: &str = "0.2.0";
+pub(crate) const VERSION: &str = "0.2.2";
 
 /// La clé des réglages : la dernière version dont on a vu les nouveautés.
 pub(crate) const CLE: &str = "nouveautes_vues";
@@ -44,96 +44,39 @@ const fn a_essayer(titre: &'static str, texte: &'static str, action: Action) -> 
     Ligne { titre, texte, essayer: Some(action) }
 }
 
-/// Ce que la 0.2.0 apporte, par familles.
+/// Ce que la 0.2.2 apporte, par familles. (Celles de la 0.2.0 — mise en
+/// forme des messages, clavier, réglages en page, fenêtres détachables —
+/// sont dans l'historique du dépôt.)
 const NOUVEAUTES: &[(&str, &[Ligne])] = &[
     (
-        "Les messages",
-        &[
-            ligne(
-                "Spoilers, tableaux, citations, listes, titres",
-                "||comme ça|| se cache jusqu'au clic. Des lignes à barres verticales font un tableau qui se trie ; \
-                 > cite, - fait une liste, # un titre, ~~barre~~ et __souligne__. Collé depuis un tableur, un tableau \
-                 se met en forme tout seul.",
-            ),
-            ligne(
-                "Des graphiques, et Claude qui s'en sert",
-                "Un bloc de code « graphique » se dessine en barres ou en courbe, les valeurs au survol. Claude en \
-                 trace quand un écart ou une tendance se lit mieux dessiné, et il répond en tableaux, listes et titres.",
-            ),
-            ligne(
-                "Sous la souris, les gestes d'un message",
-                "Réagir — avec n'importe quel emoji —, répondre, modifier le sien, et le reste du menu. L'heure dit la \
-                 date en entier, et un bouton te ramène en bas quand tu as remonté le fil.",
-            ),
-            ligne(
-                "Lire un fichier sans quitter ki-chat",
-                "Un PDF, un texte ou un journal partagé s'ouvre d'un clic sur « Ouvrir », et une archive ZIP montre \
-                 ce qu'elle contient — programmes signalés — sans être téléchargée. Rien ne s'ouvre tout seul.",
-            ),
-            ligne(
-                "Le code",
-                "Un bloc de code dit son langage et se copie d'un clic.",
-            ),
-        ],
-    ),
-    (
-        "Le clavier",
-        &[
-            a_essayer(
-                "Aller à un salon ou à un membre",
-                "Quelques lettres, Entrée : un salon s'ouvre, un vocal se rejoint, une fiche VALORANT s'affiche.",
-                Action::AllerA,
-            ),
-            a_essayer(
-                "Toutes les commandes",
-                "Réglages, micro, sourd, quitter le vocal, page VALORANT… sans chercher où elles sont.",
-                Action::Palette,
-            ),
-            a_essayer(
-                "Les raccourcis, qui se changent",
-                "Tout ce que le clavier sait faire, sur une page ; on clique une combinaison, on appuie sur la nouvelle.",
-                Action::Raccourcis,
-            ),
-        ],
-    ),
-    (
-        "Les réglages",
-        &[a_essayer(
-            "Ils s'ouvrent en page",
-            "À la place du chat, rangés par familles dans une colonne, comme la page VALORANT. Tu préfères la \
-             fenêtre d'avant ? Réglages → Sons & notifications.",
-            Action::Reglages,
-        )],
-    ),
-    (
-        "Deux écrans",
-        &[a_essayer(
-            "La page VALORANT, la carte tactique et les cartes se détachent",
-            "Un bouton dans chacune la met dans sa propre fenêtre, à poser à côté du jeu ; elle reste vivante quand \
-             ki-chat est réduit, et se rouvre où tu l'avais laissée.",
-            Action::Valorant,
+        "Une fenêtre plus étroite",
+        &[ligne(
+            "ki-chat tient sur une moitié d'écran",
+            "Jusqu'à 480 points de large : sous 900, les membres passent dans un tiroir ; sous 640, les salons \
+             aussi. Un bouton en haut de la conversation les ouvre par-dessus, Échap ou un clic à côté les \
+             referme. La barre du bas, les réglages et la page VALORANT se resserrent avec.",
         )],
     ),
     (
         "VALORANT",
-        &[ligne(
-            "La page se tient à jour toute seule",
-            "Plus besoin d'« Actualiser » après une partie. L'onglet Matchs lit toutes les parties du groupe, et le \
-             profil passe d'un membre à l'autre.",
+        &[a_essayer(
+            "La maîtrise des agents et l'équipe Premier",
+            "Sur le profil, les niveaux de maîtrise de tes agents, d'après Riot, et ton équipe Premier : son \
+             bilan de la saison, ses points, sa division, et qui du groupe y joue.",
+            Action::Valorant,
         )],
     ),
     (
         "Et aussi",
         &[
             ligne(
-                "La fenêtre se souvient",
-                "Elle se rouvre où tu l'as laissée, à sa taille. La taille de l'interface se règle, \
-                 ki-chat peut démarrer avec Windows, et il se relance tout seul s'il plante.",
+                "Les mises à jour arrivent de la forge du groupe",
+                "Elles ne dépendent plus de GitHub. Claude te prévient quand une version plus récente t'attend, \
+                 avec le lien pour l'installer.",
             ),
             ligne(
-                "Sur le téléphone",
-                "Les messages s'y lisent comme sur PC : mise en forme, spoilers, tableaux. En écrivant, @, / et : \
-                 proposent comme ici, et une barre au-dessus du clavier met en forme — avec une aide pour la syntaxe.",
+                "Des invités qui trouvent ki-chat",
+                "« Lui offrir ki-chat », sur la porte d'un invité, donne le bon lien de téléchargement.",
             ),
         ],
     ),
@@ -259,20 +202,21 @@ mod tests {
 
     #[test]
     fn les_nouveautes_se_montrent_une_fois_a_qui_met_a_jour() {
-        // Une 0.1.x qui passe en 0.2.0 : oui.
-        assert!(a_montrer("0.2.0", "", true));
-        assert!(a_montrer("0.2.3", "0.1.71", true), "même en sautant des versions");
+        // Une 0.2.0 ou 0.2.1 qui passe en 0.2.2 : oui.
+        assert!(a_montrer("0.2.2", "0.2.0", true));
+        assert!(a_montrer("0.2.2", "", true));
+        assert!(a_montrer("0.2.5", "0.1.71", true), "même en sautant des versions");
         // Déjà vues, ou une version d'avant : non.
-        assert!(!a_montrer("0.2.0", "0.2.0", true));
-        assert!(!a_montrer("0.2.1", "0.2.0", true));
-        assert!(!a_montrer("0.1.71", "", true), "ces nouveautés ne sont pas encore là");
+        assert!(!a_montrer("0.2.2", "0.2.2", true));
+        assert!(!a_montrer("0.2.3", "0.2.2", true));
+        assert!(!a_montrer("0.2.1", "0.2.0", true), "ces nouveautés ne sont pas encore là");
         // Une première installation : non.
-        assert!(!a_montrer("0.2.0", "", false));
+        assert!(!a_montrer("0.2.2", "", false));
     }
 
     #[test]
     fn refermer_les_tient_pour_vues() {
-        let mut n = Nouveautes::au_demarrage("0.2.0", String::new(), true);
+        let mut n = Nouveautes::au_demarrage("0.2.2", String::new(), true);
         assert!(n.ouverte);
         n.fermer();
         assert!(!n.ouverte);
@@ -285,7 +229,7 @@ mod tests {
 
     #[test]
     fn une_premiere_installation_n_a_rien_a_rattraper() {
-        let n = Nouveautes::au_demarrage("0.2.0", String::new(), false);
+        let n = Nouveautes::au_demarrage("0.2.2", String::new(), false);
         assert!(!n.ouverte);
         assert_eq!(n.vues, VERSION, "les suivantes se compareront à celle-ci");
     }
