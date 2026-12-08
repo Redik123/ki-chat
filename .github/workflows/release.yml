@@ -47,8 +47,12 @@ jobs:
   # Le filet, avant tout le reste. `needs: ci` en dessous fait que rien n'est
   # compilé, empaqueté ni publié tant que clippy et les tests ne sont pas
   # au vert : jusqu'ici, une release ne prouvait que la compilation.
+  # Sans son travail macOS : le `macos` d'ici le compile sans bloquer, alors
+  # qu'au filet, un Mac qu'aucune machine ne prend fait tout échouer.
   ci:
     uses: ./.github/workflows/ci.yml
+    with:
+      sans_macos: true
 
   windows:
     needs: ci

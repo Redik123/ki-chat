@@ -30,6 +30,15 @@ on:
           graphique Windows dont elle ne dépend pas serait absurde.
         type: boolean
         default: false
+      sans_macos:
+        description: >-
+          Ne pas lancer le travail macOS. `release.yml` s'en sert : il
+          compile macOS lui-même, sans bloquer. Ici, `continue-on-error` ne
+          couvre pas un travail qu'aucune machine Mac n'a pris (GitHub en
+          manque parfois) : annulé, il faisait échouer tout le filet, et la
+          release v0.2.3 a d'abord sauté Windows pour ça.
+        type: boolean
+        default: false
 
 # Lecture seule : ce workflow compile un millier de crates et exécute leurs
 # scripts de build ; aucun n'a à pouvoir écrire dans le dépôt. Un appelant ne
@@ -130,7 +139,7 @@ jobs:
   # ---------------------------------------------------------------------
   macos:
     name: client (macos)
-    if: ${{ !inputs.only_server }}
+    if: ${{ !inputs.only_server && !inputs.sans_macos }}
     runs-on: macos-latest
     timeout-minutes: 60
     # macOS ne bloque pas : seul drion s'en sert, de temps en temps. On
