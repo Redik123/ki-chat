@@ -727,7 +727,8 @@ fn outils() -> Value {
             "Les stats VALORANT des membres qui ont lié leur compte Riot : rang, RR et meilleur rang atteint, série en \
              cours et forme des dix dernières parties, puis le bilan des parties classées sur 7 et 30 jours — victoires \
              et défaites, K/D, KDA, ACS, ADR, tirs à la tête, KAST, premiers kills — et leurs agents, cartes et duos \
-             du mois. Pour comparer des joueurs ou faire un classement.",
+             du mois, leur maîtrise des agents (niveaux d'après Riot) et leur équipe Premier. Pour comparer des \
+             joueurs ou faire un classement.",
             json!({
                 "pseudo": {"type": "string", "description": "Le pseudo ki-chat d'un membre, ou une chaîne vide pour tout le groupe."},
             }),
@@ -1351,6 +1352,28 @@ fn stats_en_texte(
             if !duos.is_empty() {
                 lignes.push(format!("  joue le plus avec : {}", duos.join(", ")));
             }
+            if let Some(m) = &fiche.maitrise {
+                let agents: Vec<String> = m
+                    .agents
+                    .iter()
+                    .take(5)
+                    .map(|a| format!("{} niveau {}", if a.agent.is_empty() { "?" } else { a.agent.as_str() }, a.niveau()))
+                    .collect();
+                if !agents.is_empty() {
+                    lignes.push(format!("  maîtrise des agents (les plus hauts niveaux) : {}", agents.join(", ")));
+                }
+            }
+            if let Some(e) = fiche.premier.as_ref().and_then(|p| p.equipe.as_ref()) {
+                let saison = e.saison.as_ref().map_or_else(
+                    || "pas inscrite à la saison en cours".to_string(),
+                    |s| {
+                        let division = if s.division > 0 { format!(", division {} ({})", s.division, s.conference) } else { String::new() };
+                        let montee = if s.promotion { ", montée gagnée pour la saison suivante" } else { "" };
+                        format!("{} V – {} D, {} points{division}{montee}", s.victoires, s.defaites, s.points)
+                    },
+                );
+                lignes.push(format!("  équipe Premier : {} #{} ({} joueurs) — {saison}", e.nom, e.tag, e.effectif));
+            }
             lignes.join("\n")
         })
         .collect::<Vec<_>>()
@@ -1507,8 +1530,17 @@ fn executer(state: &AppState, user_id: UserId, nom: &str, entree: &Value) -> Res
                 .valorant
                 .resumes(0, 0)
                 .into_iter()
-                .filter_map(|(id, fiche, bilan)| Some((noms(id)?, fiche, bilan)))
-                .filter(|(pseudo, _, _)| voulu.is_empty() || pseudo.to_lowercase() == voulu)
+                .filter_map(|(id, fiche, bilan)| Some((id, noms(id)?, fiche, bilan)))
+                .filter(|(_, pseudo, _, _)| voulu.is_empty() || pseudo.to_lowercase() == voulu)
+                .map(|(id, pseudo, mut fiche, bilan)| {
+                    // Le résumé n'a ni la maîtrise ni l'équipe Premier : la
+                    // fiche entière les a.
+                    if let Some(entiere) = state.valorant.fiche(id) {
+                        fiche.maitrise = entiere.maitrise;
+                        fiche.premier = entiere.premier;
+                    }
+                    (pseudo, fiche, bilan)
+                })
                 .collect();
             if membres.is_empty() {
                 return Ok(if voulu.is_empty() { "aucun membre n'a lié son compte Riot".into() } else { "ce membre n'a pas lié de compte Riot (ou n'existe pas)".into() });
@@ -1611,6 +1643,32 @@ mod tests {
         assert!(stats.contains("têtes 30 %"), "{stats}");
         assert!(stats.contains("30 jours : aucune partie classée"), "{stats}");
         assert!(stats.contains("joue le plus avec : Redik (2 parties, 1 V)"), "{stats}");
+        assert!(!stats.contains("maîtrise") && !stats.contains("Premier"), "sans elles, pas de ligne : {stats}");
+        // Avec sa maîtrise et son équipe Premier.
+        let mut complete = fiche.clone();
+        complete.maitrise = Some(ki_protocol::MaitriseAgents {
+            maj: 1,
+            agents: vec![ki_protocol::MaitriseAgent {
+                agent: "Jett".into(),
+                pistes: vec![ki_protocol::PisteMaitrise { nom: String::new(), niveau: 12 }],
+            }],
+        });
+        complete.premier = Some(ki_protocol::PremierLu {
+            maj: 1,
+            equipe: Some(ki_protocol::EquipePremier {
+                nom: "Les Kikis".into(),
+                tag: "KIKI".into(),
+                effectif: 6,
+                du_groupe: vec![2],
+                saison: Some(ki_protocol::SaisonPremier { victoires: 5, defaites: 2, points: 375, division: 12, conference: "EU_CENTRAL_EAST".into(), promotion: true, ..Default::default() }),
+            }),
+        });
+        let stats = stats_en_texte(&[("Jerem".into(), complete, ki_protocol::BilanMembre::default())], noms);
+        assert!(stats.contains("maîtrise des agents (les plus hauts niveaux) : Jett niveau 12"), "{stats}");
+        assert!(
+            stats.contains("équipe Premier : Les Kikis #KIKI (6 joueurs) — 5 V – 2 D, 375 points, division 12 (EU_CENTRAL_EAST), montée gagnée"),
+            "{stats}"
+        );
         let parties = parties_d_un_membre_en_texte("Jerem", &fiche, 1, noms);
         assert!(parties.contains("Compétitif · Ascent · Jett · victoire 13-9 · 24/12/6 · score 6000 · +21 RR · MVP du match · avec Redik"), "{parties}");
         assert_eq!(parties.lines().count(), 2, "une seule partie demandée : la plus récente\n{parties}");

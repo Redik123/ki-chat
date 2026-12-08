@@ -1841,6 +1841,8 @@ mod tests {
             carte_joueur: "9fb348bc-41a0-91ad-8a3e-818035c4e561".into(),
             titre_joueur: String::new(),
             medailles: Some(medailles_de_test(maintenant)),
+            maitrise: None,
+            premier: None,
         }
     }
 

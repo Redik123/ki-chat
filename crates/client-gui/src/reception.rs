@@ -804,7 +804,7 @@ impl KiApp {
             ServerMsg::FicheValorant { user_id, fiche } => {
                 // Une fiche, lue de plusieurs endroits et d'une fenêtre à
                 // part : partagée, pas copiée.
-                let fiche = fiche.map(std::sync::Arc::new);
+                let fiche = fiche.map(std::sync::Arc::from);
                 if Some(user_id) == self.session.my_id {
                     self.donnees_valo.ma_fiche = fiche.clone();
                 }

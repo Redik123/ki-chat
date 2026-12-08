@@ -1845,7 +1845,7 @@ fn handle_msg(
             }
         }
         ClientMsg::FicheValorant { user_id: cible } => {
-            let fiche = state.valorant.fiche(cible);
+            let fiche = state.valorant.fiche(cible).map(Box::new);
             let _ = tx.send(ServerMsg::FicheValorant {
                 user_id: cible,
                 fiche,

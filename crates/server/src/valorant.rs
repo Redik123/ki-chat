@@ -67,9 +67,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ki_protocol::{
-    BilanMembre, CompteJoue, CompteLocal, CompteMedaille, DetailManches, FicheMembre, FicheValorant, JoueurSoiree,
-    JourDeJeu, MatchEsport, MatchResume, Medaille, MedailleGagnee, Medailles, MedaillesDuMatch, MonCompte, PartieSoiree, PointRR,
-    RangValorant, ServerMsg, StatsSaison, UserId, SOIREE_MAX_MS, SOIREE_PARTIES_MAX, STATS_MAX_BYTES,
+    BilanMembre, CompteJoue, CompteLocal, CompteMedaille, DetailManches, EquipePremier, FicheMembre, FicheValorant,
+    JoueurSoiree, JourDeJeu, MaitriseAgent, MaitriseAgents, MatchEsport, MatchResume, Medaille, MedailleGagnee, Medailles,
+    MedaillesDuMatch, MonCompte, PartieSoiree, PisteMaitrise, PointRR, PremierLu, RangValorant, SaisonPremier, ServerMsg,
+    StatsSaison, UserId, SOIREE_MAX_MS, SOIREE_PARTIES_MAX, STATS_MAX_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -107,6 +108,13 @@ const MEDAILLES_MARGE: Duration = Duration::from_secs(10 * 60);
 /// ou pas pour ce compte —, le rafraîchissement n'en retente pas avant ce
 /// délai : sinon chacun coûterait une requête de plus pour rien.
 const MEDAILLES_REPIT: Duration = Duration::from_secs(2 * 3600);
+/// La maîtrise des agents et l'équipe Premier (HenrikDev 4.10) se relisent
+/// à cet âge : elles bougent lentement, et l'équipe Premier coûte des
+/// requêtes à Riot à chaque lecture (HenrikDev ne la garde pas en cache).
+const SUPPLEMENTS_FRAICHEUR: Duration = Duration::from_secs(12 * 3600);
+/// Après une lecture ratée de l'une ou de l'autre, pas de nouvel essai
+/// avant ce délai.
+const SUPPLEMENTS_REPIT: Duration = Duration::from_secs(2 * 3600);
 /// Fenêtre d'échange du KAST : ma mort vengée dans les 5 s compte.
 const ECHANGE_MS: u64 = 5_000;
 /// Un jour, en millisecondes.
@@ -299,6 +307,8 @@ enum PointApi {
     Stored,
     Esports,
     Medailles,
+    Maitrise,
+    Premier,
     Autre,
 }
 
@@ -322,6 +332,8 @@ impl PointApi {
             "stored-matches" | "stored-mmr-history" => PointApi::Stored,
             "esports" => PointApi::Esports,
             "accolades" => PointApi::Medailles,
+            "agent-mastery" => PointApi::Maitrise,
+            "premier" => PointApi::Premier,
             _ => PointApi::Autre,
         }
     }
@@ -335,12 +347,14 @@ impl PointApi {
             PointApi::Stored => 4,
             PointApi::Esports => 5,
             PointApi::Medailles => 6,
-            PointApi::Autre => 7,
+            PointApi::Maitrise => 7,
+            PointApi::Premier => 8,
+            PointApi::Autre => 9,
         }
     }
 
-    const NOMS: [&'static str; 8] =
-        ["mmr", "history", "matches", "account", "stored", "esports", "accolades", "autre"];
+    const NOMS: [&'static str; 10] =
+        ["mmr", "history", "matches", "account", "stored", "esports", "accolades", "agent-mastery", "premier", "autre"];
 
     fn nom(self) -> &'static str {
         Self::NOMS[self.indice()]
@@ -370,7 +384,7 @@ struct Compteurs {
     erreurs: AtomicU64,
     derniere_ms: AtomicU64,
     par_motif: [AtomicU64; 5],
-    par_point: [AtomicU64; 8],
+    par_point: [AtomicU64; PointApi::NOMS.len()],
     journal: Mutex<VecDeque<Requete>>,
     /// Par minute Unix : combien de requêtes — soixante minutes gardées.
     par_minute: Mutex<VecDeque<(u64, u32)>>,
@@ -526,6 +540,10 @@ struct Etat {
     /// La dernière lecture de médailles ratée de chaque membre (ms Unix),
     /// pour [`MEDAILLES_REPIT`]. En mémoire seulement.
     medailles_ratees: Mutex<HashMap<UserId, u64>>,
+    /// La dernière lecture ratée de la maîtrise ou de l'équipe Premier de
+    /// chaque membre (ms Unix), pour [`SUPPLEMENTS_REPIT`]. En mémoire
+    /// seulement.
+    supplements_rates: Mutex<HashMap<UserId, u64>>,
     /// Une écriture du journal des parties à la fois : chacune relit le
     /// fichier, ajoute sa ligne et le réécrit.
     journal: Mutex<()>,
@@ -581,6 +599,7 @@ impl Valorant {
             esports_en_cours: std::sync::atomic::AtomicBool::new(false),
             sans_medailles: Mutex::new(sans_medailles),
             medailles_ratees: Mutex::default(),
+            supplements_rates: Mutex::default(),
             journal: Mutex::default(),
         });
         let (tx_res, rx_res) = mpsc::channel();
@@ -1163,6 +1182,16 @@ impl Etat {
             .unwrap()
             .get(&user_id)
             .is_some_and(|t| maintenant.saturating_sub(*t) < MEDAILLES_REPIT.as_millis() as u64)
+    }
+
+    /// Sa dernière lecture de maîtrise ou d'équipe Premier a-t-elle raté
+    /// il y a moins de [`SUPPLEMENTS_REPIT`] ?
+    fn supplements_au_repit(&self, user_id: UserId, maintenant: u64) -> bool {
+        self.supplements_rates
+            .lock()
+            .unwrap()
+            .get(&user_id)
+            .is_some_and(|t| maintenant.saturating_sub(*t) < SUPPLEMENTS_REPIT.as_millis() as u64)
     }
 
     /// Le compte lié de `user_id` s'appelle désormais `riot_id` (« nom#tag »,
@@ -2468,6 +2497,14 @@ fn fil(
                     if relire {
                         fiche.medailles = lire_medailles(&mut api, &etat, user_id, &compte, &acte_courant(&fiche));
                     }
+                    // Sa maîtrise des agents et son équipe Premier, quand
+                    // elles ont vieilli.
+                    let supplements = if etat.supplements_au_repit(user_id, maintenant) {
+                        (false, false)
+                    } else {
+                        supplements_a_relire(etat.fiches.lock().unwrap().get(&user_id), maintenant)
+                    };
+                    lire_supplements(&mut api, &etat, user_id, &compte, &lies, &mut fiche, supplements);
                     (fiche, co)
                 });
                 if let Some(r) = apres_lecture(&etat, user_id, &compte, motif, resultat, &travaux) {
@@ -2630,6 +2667,8 @@ fn lier(
     if etat.veut_medailles(user_id) {
         fiche.medailles = lire_medailles(api, etat, user_id, &compte, &acte_courant(&fiche));
     }
+    // Sa maîtrise des agents et son équipe Premier, tout de suite aussi.
+    lire_supplements(api, etat, user_id, &compte, &lies, &mut fiche, (true, true));
     // Si le membre relie le même compte (ou se renomme : même puuid), sa
     // fiche accumulée reste ; un autre compte repart de zéro. Ça se lit
     // avant d'écrire le nouveau compte — et avant le rattrapage, parce
@@ -2687,6 +2726,141 @@ fn acte_courant(fiche: &FicheValorant) -> String {
     let par_match = fiche.matchs.iter().filter(|m| !m.saison.is_empty()).max_by_key(|m| m.date).map(|m| &m.saison);
     let par_point = || fiche.historique_rr.iter().filter(|p| !p.saison.is_empty()).max_by_key(|p| p.date).map(|p| &p.saison);
     par_match.or_else(par_point).cloned().unwrap_or_default()
+}
+
+/// Un nom venu de HenrikDev (agent, piste, équipe, conférence), débarrassé
+/// des caractères de contrôle et borné : il finit à l'écran de chacun.
+fn nom_lu(v: &Value) -> String {
+    ki_protocol::safe_display(v.as_str().unwrap_or("").trim(), 64)
+}
+
+/// La maîtrise des agents d'un compte chez HenrikDev
+/// (`/valorant/v1/by-puuid/agent-mastery/…`, depuis sa v4.10). `None` si
+/// HenrikDev ne répond pas, ou parle d'un autre compte.
+fn lire_maitrise(api: &mut Api, compte: &CompteRiot) -> Option<MaitriseAgents> {
+    api.get(&format!("/valorant/v1/by-puuid/agent-mastery/{}", compte.par_puuid()))
+        .ok()
+        .and_then(|r| maitrise_de(&r, &compte.puuid, maintenant_ms()))
+}
+
+/// La maîtrise d'une réponse d'agent-mastery : les agents qu'il a
+/// commencé à maîtriser (un niveau au moins), du plus haut niveau au plus
+/// bas, puis par nom. `None` si la réponse ne parle pas de ce compte.
+fn maitrise_de(reponse: &Value, puuid: &str, maintenant: u64) -> Option<MaitriseAgents> {
+    let data = &reponse["data"];
+    if !data["account"]["puuid"].as_str().is_some_and(|p| p.eq_ignore_ascii_case(puuid)) {
+        return None;
+    }
+    let mut agents: Vec<MaitriseAgent> = data["agents"]
+        .as_array()?
+        .iter()
+        .map(|a| MaitriseAgent {
+            agent: nom_lu(&a["agent"]["name"]),
+            pistes: a["tracks"]
+                .as_array()
+                .map(|pistes| {
+                    pistes
+                        .iter()
+                        .take(ki_protocol::MAITRISE_PISTES_MAX)
+                        .map(|p| PisteMaitrise { nom: nom_lu(&p["name"]), niveau: u16_sature(p["level"].as_u64().unwrap_or(0)) })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        })
+        .filter(|a| a.niveau() > 0)
+        .collect();
+    agents.sort_by(|a, b| b.niveau().cmp(&a.niveau()).then_with(|| a.agent.cmp(&b.agent)));
+    agents.truncate(ki_protocol::MAITRISE_AGENTS_MAX);
+    Some(MaitriseAgents { maj: maintenant, agents })
+}
+
+/// L'équipe Premier d'un compte chez HenrikDev
+/// (`/valorant/v2/premier/players/{région}/{puuid}`, depuis sa v4.10). Un
+/// 404 dit qu'il n'est dans aucune équipe : c'est une réponse, pas un
+/// échec. `None` si HenrikDev ne répond pas.
+fn lire_premier(api: &mut Api, compte: &CompteRiot, lies: &[(UserId, String)]) -> Option<PremierLu> {
+    let maintenant = maintenant_ms();
+    match api.get(&format!("/valorant/v2/premier/players/{}/{}", compte.region, enc(&compte.puuid))) {
+        Ok(r) => premier_de(&r, &compte.puuid, lies, maintenant),
+        Err(Erreur::Introuvable) => Some(PremierLu { maj: maintenant, equipe: None }),
+        Err(_) => None,
+    }
+}
+
+/// L'équipe d'une réponse de premier/players : son nom, son effectif, les
+/// membres du groupe qui y jouent (`lies` : membre → puuid ; aucun puuid
+/// ne sort d'ici) et sa saison en cours, si elle y est inscrite. `None`
+/// si la réponse ne se lit pas, ou si l'équipe ne compte pas ce compte.
+fn premier_de(reponse: &Value, puuid: &str, lies: &[(UserId, String)], maintenant: u64) -> Option<PremierLu> {
+    let data = &reponse["data"];
+    let membres: Vec<&str> = data["member"].as_array()?.iter().filter_map(|m| m["puuid"].as_str()).collect();
+    if !membres.is_empty() && !membres.iter().any(|p| p.eq_ignore_ascii_case(puuid)) {
+        return None;
+    }
+    let du_groupe = lies
+        .iter()
+        .filter(|(_, lie)| membres.iter().any(|p| p.eq_ignore_ascii_case(lie)))
+        .map(|(id, _)| *id)
+        .collect();
+    let s = &data["current_season"];
+    let saison = s["enrolled"].as_bool().unwrap_or(false).then(|| SaisonPremier {
+        nom: nom_lu(&s["name"]),
+        victoires: u16_sature(s["stats"]["wins"].as_u64().unwrap_or(0)),
+        defaites: u16_sature(s["stats"]["losses"].as_u64().unwrap_or(0)),
+        points: u32_sature(s["placement"]["points"].as_u64().unwrap_or(0)),
+        division: u8_sature(s["placement"]["division"].as_u64().unwrap_or(0)),
+        conference: nom_lu(&s["placement"]["conference"]),
+        provisoire: s["placement"]["is_provisional"].as_bool().unwrap_or(false),
+        promotion: s["has_earned_promotion_for_next_season"].as_bool().unwrap_or(false),
+        prestige: s["has_earned_prestige"].as_bool().unwrap_or(false),
+    });
+    let equipe = EquipePremier {
+        nom: nom_lu(&data["name"]),
+        tag: nom_lu(&data["tag"]),
+        effectif: u8_sature(membres.len() as u64),
+        du_groupe,
+        saison,
+    };
+    Some(PremierLu { maj: maintenant, equipe: Some(equipe) })
+}
+
+/// Faut-il relire la maîtrise, l'équipe Premier ? Quand on ne les a pas
+/// encore, ou qu'elles ont plus de [`SUPPLEMENTS_FRAICHEUR`].
+fn supplements_a_relire(ancienne: Option<&FicheValorant>, maintenant: u64) -> (bool, bool) {
+    let vieille = |maj: Option<u64>| maj.is_none_or(|maj| maintenant.saturating_sub(maj) > SUPPLEMENTS_FRAICHEUR.as_millis() as u64);
+    (
+        vieille(ancienne.and_then(|f| f.maitrise.as_ref()).map(|m| m.maj)),
+        vieille(ancienne.and_then(|f| f.premier.as_ref()).map(|p| p.maj)),
+    )
+}
+
+/// Relit dans `fiche` ce que [`supplements_a_relire`] demande. Une lecture
+/// ratée laisse le champ vide — la fusion garde alors l'ancien — et met le
+/// membre au répit ([`SUPPLEMENTS_REPIT`]).
+fn lire_supplements(
+    api: &mut Api,
+    etat: &Etat,
+    user_id: UserId,
+    compte: &CompteRiot,
+    lies: &[(UserId, String)],
+    fiche: &mut FicheValorant,
+    (maitrise, premier): (bool, bool),
+) {
+    let mut rate = false;
+    if maitrise {
+        fiche.maitrise = lire_maitrise(api, compte);
+        rate |= fiche.maitrise.is_none();
+    }
+    if premier {
+        fiche.premier = lire_premier(api, compte, lies);
+        rate |= fiche.premier.is_none();
+    }
+    let mut rates = etat.supplements_rates.lock().unwrap();
+    if rate {
+        rates.insert(user_id, maintenant_ms());
+    } else if maitrise || premier {
+        rates.remove(&user_id);
+    }
 }
 
 /// Faut-il relire les médailles ? Quand on n'en a pas ; quand la fiche
@@ -2955,6 +3129,12 @@ fn meme_fiche(a: &FicheValorant, b: &FicheValorant) -> bool {
         if let Some(m) = f.medailles.as_mut() {
             m.maj = 0;
         }
+        if let Some(m) = f.maitrise.as_mut() {
+            m.maj = 0;
+        }
+        if let Some(p) = f.premier.as_mut() {
+            p.maj = 0;
+        }
         f
     };
     sans_dates(a) == sans_dates(b)
@@ -2980,6 +3160,15 @@ fn fusionner(ancienne: FicheValorant, neuve: FicheValorant) -> FicheValorant {
     // matchs qu'elles ne couvrent plus ; une relecture sans médailles
     // (pas de match nouveau, ou HenrikDev muet) garde celles d'avant.
     fiche.medailles = unir_medailles(fiche.medailles.take(), ancienne.medailles);
+    // La maîtrise et l'équipe Premier ne se relisent que de temps en temps :
+    // une relecture qui ne les a pas demandées (ou les a ratées) garde
+    // celles d'avant.
+    if fiche.maitrise.is_none() {
+        fiche.maitrise = ancienne.maitrise;
+    }
+    if fiche.premier.is_none() {
+        fiche.premier = ancienne.premier;
+    }
     // Un match d'id vide n'est comparable à rien : il reste des deux côtés.
     let connus: BTreeSet<String> = fiche
         .matchs
@@ -4778,6 +4967,27 @@ mod tests {
                     })
                     .collect(),
             }),
+            // La maîtrise et l'équipe Premier, pleines elles aussi : le
+            // résumé de la page du groupe les laisse de côté.
+            maitrise: Some(MaitriseAgents {
+                maj: maintenant,
+                agents: (0..ki_protocol::MAITRISE_AGENTS_MAX)
+                    .map(|i| MaitriseAgent {
+                        agent: format!("Agent{i}"),
+                        pistes: (0..ki_protocol::MAITRISE_PISTES_MAX).map(|j| PisteMaitrise { nom: format!("Piste {j}"), niveau: 20 }).collect(),
+                    })
+                    .collect(),
+            }),
+            premier: Some(PremierLu {
+                maj: maintenant,
+                equipe: Some(EquipePremier {
+                    nom: "Les Kikis".into(),
+                    tag: "KIKI".into(),
+                    effectif: 7,
+                    du_groupe: (0..5).collect(),
+                    saison: Some(SaisonPremier::default()),
+                }),
+            }),
         };
         let fiches: Vec<(UserId, FicheValorant)> = (0..40).map(|n| (n, pleine(n))).collect();
         let resumes = |n_m: usize, n_p: usize| -> Vec<FicheMembre> {
@@ -5128,6 +5338,98 @@ mod tests {
         assert!(v.etat.medailles_au_repit(8, 1_000 + 60_000));
         assert!(!v.etat.medailles_au_repit(8, 1_000 + MEDAILLES_REPIT.as_millis() as u64));
         assert!(!v.etat.medailles_au_repit(9, 1_000), "les autres membres n'y sont pas");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// La maîtrise d'agent-mastery : seulement ce compte, les agents à un
+    /// niveau au moins, du plus haut au plus bas, et des noms nettoyés.
+    #[test]
+    fn la_maitrise_se_lit_et_se_trie() {
+        let reponse = serde_json::json!({"status": 200, "data": {
+            "account": {"puuid": "ABC-123", "name": "Redik", "tag": "6162"},
+            "agents": [
+                {"agent": {"id": "a1", "name": "Sova"}, "flourish": {"long_level": null, "short_level": null},
+                 "tracks": [{"id": "t1", "level": 2, "name": "Initiateur"}], "customization": {}},
+                {"agent": {"id": "a2", "name": "Jett\u{202e}"}, "flourish": {},
+                 "tracks": [{"id": "t1", "level": 7, "name": "Duelliste"}, {"id": "t2", "level": null, "name": null}],
+                 "customization": {}},
+                {"agent": {"id": "a3", "name": "Omen"}, "tracks": [{"id": "t1", "level": 0}], "customization": {}},
+                {"agent": {"id": "a4", "name": null}, "tracks": [{"id": "t1", "level": 2}], "customization": {}}
+            ]
+        }});
+        let m = maitrise_de(&reponse, "abc-123", 42).expect("ce compte-là");
+        assert_eq!(m.maj, 42);
+        let noms: Vec<(&str, u16)> = m.agents.iter().map(|a| (a.agent.as_str(), a.niveau())).collect();
+        assert_eq!(noms, vec![("Jett", 7), ("", 2), ("Sova", 2)], "Omen à zéro n'y est pas, les égalités par nom");
+        assert_eq!(m.agents[0].pistes, vec![PisteMaitrise { nom: "Duelliste".into(), niveau: 7 }, PisteMaitrise::default()]);
+        assert_eq!(maitrise_de(&reponse, "un-autre", 42), None, "un autre compte");
+        assert_eq!(maitrise_de(&serde_json::json!({"data": {"account": {"puuid": "abc-123"}}}), "abc-123", 42), None, "sans liste");
+    }
+
+    /// L'équipe Premier : son nom, son effectif, les membres du groupe qui y
+    /// jouent (et aucun puuid), sa saison si elle y est inscrite.
+    #[test]
+    fn l_equipe_premier_se_lit() {
+        let reponse = serde_json::json!({"status": 200, "data": {
+            "id": "t", "name": "Les Kikis", "tag": "KIKI", "created_at": "2026-01-01T00:00:00Z", "customization": {},
+            "member": [
+                {"puuid": "P1", "role": {"id": 1, "name": "owner"}, "joined_at": "x"},
+                {"puuid": "p2", "role": {"id": 2, "name": "member"}, "joined_at": "x"},
+                {"puuid": "inconnu", "role": {"id": 2, "name": "member"}, "joined_at": "x"}
+            ],
+            "current_season": {"id": "s", "name": "V26", "enrolled": true, "crest": "c",
+                "promotion_applied": false, "has_earned_promotion_for_next_season": true, "has_earned_prestige": false,
+                "placement": {"points": 375, "conference": "EU_CENTRAL_EAST", "division": 12, "is_provisional": false},
+                "stats": {"wins": 5, "matches": 7, "losses": 2, "rounds": {"won": 80, "lost": 60}}},
+            "seasons": []
+        }});
+        let lies = vec![(1, "p1".to_string()), (2, "P2".to_string()), (3, "p3".to_string())];
+        let lu = premier_de(&reponse, "p1", &lies, 42).expect("son équipe");
+        assert_eq!(lu.maj, 42);
+        let e = lu.equipe.expect("une équipe");
+        assert_eq!((e.nom.as_str(), e.tag.as_str(), e.effectif), ("Les Kikis", "KIKI", 3));
+        assert_eq!(e.du_groupe, vec![1, 2], "les membres liés qui y jouent, par leur UserId");
+        let s = e.saison.expect("inscrite");
+        assert_eq!((s.victoires, s.defaites, s.points, s.division), (5, 2, 375, 12));
+        assert_eq!(s.conference, "EU_CENTRAL_EAST");
+        assert!(s.promotion && !s.prestige && !s.provisoire);
+        assert!(!serde_json::to_string(&e.du_groupe).unwrap().contains('p'));
+        // L'équipe d'un autre n'est pas la sienne.
+        assert_eq!(premier_de(&reponse, "p3", &lies, 42), None);
+        // Pas inscrite cette saison : pas de saison.
+        let mut sans = reponse.clone();
+        sans["data"]["current_season"]["enrolled"] = serde_json::json!(false);
+        assert_eq!(premier_de(&sans, "p1", &lies, 42).unwrap().equipe.unwrap().saison, None);
+    }
+
+    /// Maîtrise et Premier se relisent quand on ne les a pas, ou à douze
+    /// heures ; la fusion garde celles d'avant quand la relecture ne les a
+    /// pas ; une relecture identique ne fait pas une fiche neuve ; un raté
+    /// met au répit.
+    #[test]
+    fn maitrise_et_premier_vieillissent_et_se_gardent() {
+        let heure = 3_600_000u64;
+        let maintenant = 100 * heure;
+        let avec = |maj: u64| FicheValorant {
+            maitrise: Some(MaitriseAgents { maj, agents: vec![MaitriseAgent { agent: "Jett".into(), pistes: vec![PisteMaitrise { nom: String::new(), niveau: 3 }] }] }),
+            premier: Some(PremierLu { maj, equipe: None }),
+            ..Default::default()
+        };
+        assert_eq!(supplements_a_relire(None, maintenant), (true, true));
+        assert_eq!(supplements_a_relire(Some(&FicheValorant::default()), maintenant), (true, true));
+        assert_eq!(supplements_a_relire(Some(&avec(maintenant - heure)), maintenant), (false, false));
+        assert_eq!(supplements_a_relire(Some(&avec(maintenant - 13 * heure)), maintenant), (true, true));
+
+        let fusion = fusionner(avec(1), FicheValorant::default());
+        assert_eq!(fusion.maitrise, avec(1).maitrise, "une relecture sans maîtrise garde l'ancienne");
+        assert_eq!(fusion.premier, avec(1).premier);
+        assert!(meme_fiche(&avec(1), &avec(2)), "relire la même chose n'est pas du neuf");
+
+        let (v, _rx, dir) = service_a_l_arret("repit-supplements");
+        assert!(!v.etat.supplements_au_repit(8, 1_000));
+        v.etat.supplements_rates.lock().unwrap().insert(8, 1_000);
+        assert!(v.etat.supplements_au_repit(8, 1_000 + 60_000));
+        assert!(!v.etat.supplements_au_repit(8, 1_000 + SUPPLEMENTS_REPIT.as_millis() as u64));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -5491,6 +5793,7 @@ mod tests {
             esports_en_cours: std::sync::atomic::AtomicBool::new(false),
             sans_medailles: Mutex::default(),
             medailles_ratees: Mutex::default(),
+            supplements_rates: Mutex::default(),
             journal: Mutex::default(),
         });
         let v = Valorant {
@@ -6082,6 +6385,9 @@ mod tests {
         assert_eq!(PointApi::de("/valorant/v2/by-puuid/stored-mmr-history/eu/pc/p?size=100"), PointApi::Stored);
         assert_eq!(PointApi::de("/valorant/v2/by-puuid/account/p"), PointApi::Account);
         assert_eq!(PointApi::de("/valorant/v3/by-puuid"), PointApi::Autre);
+        assert_eq!(PointApi::de("/valorant/v1/by-puuid/agent-mastery/eu/pc/p"), PointApi::Maitrise);
+        assert_eq!(PointApi::de("/valorant/v2/premier/players/eu/p"), PointApi::Premier);
+        assert_eq!(PointApi::Maitrise.nom(), "agent-mastery");
         let c = Compteurs::default();
         let ms = maintenant_ms();
         let req = |motif, point, code, ms| Requete { ms, motif, point, code, duree_ms: 10 };
@@ -6096,7 +6402,7 @@ mod tests {
         let motifs: Vec<u64> = c.par_motif.iter().map(|n| n.load(Ordering::Relaxed)).collect();
         assert_eq!(motifs, vec![3, 1, 1, 1, 1]);
         let points: Vec<u64> = c.par_point.iter().map(|n| n.load(Ordering::Relaxed)).collect();
-        assert_eq!(points, vec![3, 1, 1, 1, 0, 1, 0, 0]);
+        assert_eq!(points, vec![3, 1, 1, 1, 0, 1, 0, 0, 0, 0]);
         // Le 404 n'est pas une erreur ; le 500 et le réseau muet le sont.
         assert_eq!(c.erreurs.load(Ordering::Relaxed), 2);
         assert_eq!(c.pic(ms + 60_000), 4);

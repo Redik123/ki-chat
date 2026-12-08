@@ -910,8 +910,11 @@ pub enum ServerMsg {
     /// La fiche d'un membre (`None` : pas lié, ou rien encore).
     FicheValorant {
         user_id: UserId,
+        /// En boîte : la fiche entière (maîtrise et équipe Premier
+        /// comprises) pèse trois fois le plus gros des autres messages, que
+        /// chacun aurait payé en mémoire. Le JSON n'en voit rien.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        fiche: Option<FicheValorant>,
+        fiche: Option<Box<FicheValorant>>,
     },
     /// L'état du bot musique, à la connexion et à chaque changement.
     MusiqueEtat { etat: EtatMusique },
@@ -2641,6 +2644,126 @@ pub struct FicheValorant {
     /// connaît pas, ou s'il a décoché « Ajouter mes médailles à ma fiche ».
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub medailles: Option<Medailles>,
+    /// Sa maîtrise des agents, lue chez HenrikDev par le serveur (0.2.2) au
+    /// plus toutes les douze heures ; `None` tant qu'on n'en connaît pas.
+    /// Seulement dans la fiche entière : le résumé de la page du groupe ne
+    /// la porte pas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maitrise: Option<MaitriseAgents>,
+    /// Son équipe Premier, lue comme la maîtrise ; `None` tant qu'on ne
+    /// l'a pas demandée. Pas dans le résumé non plus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub premier: Option<PremierLu>,
+}
+
+/// La maîtrise des agents d'un compte, d'après HenrikDev
+/// (`/valorant/v1/by-puuid/agent-mastery/…`, depuis sa v4.10) : pour chaque
+/// agent, ses pistes de maîtrise et leur niveau.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MaitriseAgents {
+    /// Lue chez HenrikDev à (ms Unix).
+    #[serde(default)]
+    pub maj: u64,
+    /// Les agents qu'il a commencé à maîtriser, du plus haut niveau au plus
+    /// bas ([`MAITRISE_AGENTS_MAX`] au plus).
+    #[serde(default)]
+    pub agents: Vec<MaitriseAgent>,
+}
+
+/// La maîtrise d'un agent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MaitriseAgent {
+    /// Son nom (« Jett ») ; vide si HenrikDev ne le connaît pas encore.
+    #[serde(default)]
+    pub agent: String,
+    /// Ses pistes de maîtrise et leur niveau, dans l'ordre de Riot
+    /// ([`MAITRISE_PISTES_MAX`] au plus).
+    #[serde(default)]
+    pub pistes: Vec<PisteMaitrise>,
+}
+
+impl MaitriseAgent {
+    /// Son plus haut niveau, toutes pistes confondues.
+    pub fn niveau(&self) -> u16 {
+        self.pistes.iter().map(|p| p.niveau).max().unwrap_or(0)
+    }
+}
+
+/// Une piste de maîtrise d'un agent et son niveau.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PisteMaitrise {
+    /// Son nom chez Riot ; vide s'il n'est pas connu.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub nom: String,
+    #[serde(default)]
+    pub niveau: u16,
+}
+
+/// [`MaitriseAgents::agents`] : au plus autant que d'agents au jeu, et de
+/// la marge.
+pub const MAITRISE_AGENTS_MAX: usize = 40;
+/// [`MaitriseAgent::pistes`].
+pub const MAITRISE_PISTES_MAX: usize = 8;
+
+/// L'équipe Premier d'un membre telle que le serveur l'a lue
+/// (`/valorant/v2/premier/players/…`, HenrikDev 4.10).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PremierLu {
+    /// Lue à (ms Unix) — même sans équipe : on sait alors qu'il n'en a pas.
+    #[serde(default)]
+    pub maj: u64,
+    /// `None` : il n'est dans aucune équipe Premier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equipe: Option<EquipePremier>,
+}
+
+/// Une équipe Premier.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EquipePremier {
+    #[serde(default)]
+    pub nom: String,
+    #[serde(default)]
+    pub tag: String,
+    /// Combien de joueurs dans l'équipe.
+    #[serde(default)]
+    pub effectif: u8,
+    /// Les membres du groupe qui y jouent, lui compris — des `UserId`,
+    /// jamais un puuid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub du_groupe: Vec<UserId>,
+    /// La saison en cours ; `None` si l'équipe n'y est pas inscrite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saison: Option<SaisonPremier>,
+}
+
+/// Une saison Premier d'une équipe : son bilan et sa place.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SaisonPremier {
+    /// Son nom chez Riot ; vide s'il n'est pas connu.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub nom: String,
+    #[serde(default)]
+    pub victoires: u16,
+    #[serde(default)]
+    pub defaites: u16,
+    /// Les points de la saison (placement.points).
+    #[serde(default)]
+    pub points: u32,
+    /// La division (placement.division) ; 0 : pas encore classée.
+    #[serde(default)]
+    pub division: u8,
+    /// La conférence (placement.conference), telle que Riot la nomme.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub conference: String,
+    /// Une place encore provisoire.
+    #[serde(default)]
+    pub provisoire: bool,
+    /// Elle a gagné sa montée pour la saison suivante.
+    #[serde(default)]
+    pub promotion: bool,
+    /// Elle a gagné le prestige de la saison.
+    #[serde(default)]
+    pub prestige: bool,
 }
 
 /// Un acte tel que v3/mmr le résume (`seasonal[]`) : combien de parties,
@@ -3707,6 +3830,10 @@ impl FicheValorant {
             carte_joueur: self.carte_joueur.clone(),
             titre_joueur: self.titre_joueur.clone(),
             medailles,
+            // La page du groupe ne les montre pas : le profil les a, par la
+            // fiche entière.
+            maitrise: None,
+            premier: None,
         }
     }
 }
@@ -5795,10 +5922,45 @@ mod tests {
                     medailles: vec![MedailleGagnee { medaille: Medaille::Degats, valeur: 185.22728, record: true }],
                 }],
             }),
+            maitrise: Some(MaitriseAgents {
+                maj: 1_700_000_003_000,
+                agents: vec![MaitriseAgent {
+                    agent: "Jett".into(),
+                    pistes: vec![PisteMaitrise { nom: "Duelliste".into(), niveau: 7 }, PisteMaitrise { nom: String::new(), niveau: 2 }],
+                }],
+            }),
+            premier: Some(PremierLu {
+                maj: 1_700_000_004_000,
+                equipe: Some(EquipePremier {
+                    nom: "Les Kikis".into(),
+                    tag: "KIKI".into(),
+                    effectif: 6,
+                    du_groupe: vec![1, 4],
+                    saison: Some(SaisonPremier {
+                        nom: "V26".into(),
+                        victoires: 5,
+                        defaites: 2,
+                        points: 375,
+                        division: 12,
+                        conference: "EU_CENTRAL_EAST".into(),
+                        provisoire: false,
+                        promotion: true,
+                        prestige: false,
+                    }),
+                }),
+            }),
         };
         let json = serde_json::to_string(&pleine).unwrap();
         let relu: FicheValorant = serde_json::from_str(&json).unwrap();
         assert_eq!(relu, pleine);
+        assert_eq!(pleine.maitrise.as_ref().unwrap().agents[0].niveau(), 7);
+        // Le résumé de la page du groupe ne les porte pas.
+        let resume = pleine.resume(5, 5);
+        assert!(resume.maitrise.is_none() && resume.premier.is_none());
+        // Une fiche d'avant 0.2.2 se relit sans elles, et une fiche qui n'en
+        // a pas ne les écrit pas.
+        let sans = serde_json::to_string(&FicheValorant::default()).unwrap();
+        assert!(!sans.contains("maitrise") && !sans.contains("premier"), "{sans}");
 
         let nu = serde_json::to_string(&MatchResume::default()).unwrap();
         for champ in ["manches_detail", "avec", "contre", "saison", "perf", "mvp"] {

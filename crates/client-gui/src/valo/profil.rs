@@ -46,6 +46,8 @@ const HAUTEUR_COURBE_PROFIL: f32 = 220.0;
 const MATCHS_ENSEMBLE: usize = 8;
 const AGENTS_ENSEMBLE: usize = 4;
 const CARTES_ENSEMBLE: usize = 4;
+/// Les agents les mieux maîtrisés, en tuiles ; les suivants en une ligne.
+const MAITRISE_ENSEMBLE: usize = 6;
 /// Les matchs de la tendance : les dix derniers, contre les dix d'avant.
 const TENDANCE: usize = 10;
 /// Assez de matchs de part et d'autre pour qu'une tendance dise quelque
@@ -135,6 +137,8 @@ impl PageValo {
                         self.vue_profil = VueProfil::Cartes;
                     }
                     medailles(ui, &vue);
+                    maitrise(ui, &vue);
+                    premier(ui, &vue, cx);
                     if self.matchs(ui, &vue, Some(MATCHS_ENSEMBLE)) {
                         self.vue_profil = VueProfil::Matchs;
                     }
@@ -850,15 +854,7 @@ fn agents(ui: &mut Ui, vue: &Vue, n: Option<usize>) -> bool {
             ui::surface(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    match vue.catalogue.agent(nom) {
-                        Some(portrait) => {
-                            ui.add(egui::Image::new(portrait).fit_to_exact_size(Vec2::splat(PORTRAIT_AGENT)));
-                        }
-                        None => {
-                            let (rect, _) = ui.allocate_exact_size(Vec2::splat(PORTRAIT_AGENT), Sense::hover());
-                            ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::M), theme::BG_ACTIVE);
-                        }
-                    }
+                    portrait_d_agent(ui, vue, nom);
                     ui.vertical(|ui| {
                         ui.label(RichText::new(nom).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT));
                         ui::hint(ui, vue.catalogue.role(nom).unwrap_or(""));
@@ -878,6 +874,115 @@ fn agents(ui: &mut Ui, vue: &Vue, n: Option<usize>) -> bool {
         }
     });
     tout_voir
+}
+
+/// Le portrait d'un agent, d'après le catalogue ; une case vide tant qu'il
+/// n'est pas chargé, ou pour un agent qu'il ne connaît pas.
+fn portrait_d_agent(ui: &mut Ui, vue: &Vue, nom: &str) {
+    match vue.catalogue.agent(nom) {
+        Some(portrait) => {
+            ui.add(egui::Image::new(portrait).fit_to_exact_size(Vec2::splat(PORTRAIT_AGENT)));
+        }
+        None => {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(PORTRAIT_AGENT), Sense::hover());
+            ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::M), theme::BG_ACTIVE);
+        }
+    }
+}
+
+/// La maîtrise des agents que le serveur a lue chez HenrikDev (0.2.2) : les
+/// plus hauts niveaux en tuiles, les suivants en une ligne. Rien tant qu'il
+/// n'en a pas lu : la section n'apparaît qu'avec quelque chose à montrer.
+fn maitrise(ui: &mut Ui, vue: &Vue) {
+    let Some(m) = vue.fiche.maitrise.as_ref() else { return };
+    let aide = format!("d'après Riot · mise à jour {}", crate::formats::il_y_a(m.maj));
+    ui::section(ui, Icon::Crown, "Maîtrise des agents", Some(&aide), |ui| {
+        if m.agents.is_empty() {
+            ui::hint(ui, "Aucun agent maîtrisé pour l'instant.");
+            return;
+        }
+        let tuiles = m.agents.len().min(MAITRISE_ENSEMBLE);
+        ui::grille(ui, tuiles, largeur::CARTE_MIN, espace::L, |ui, i| {
+            let a = &m.agents[i];
+            ui::surface(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    portrait_d_agent(ui, vue, &a.agent);
+                    ui.vertical(|ui| {
+                        let nom = if a.agent.is_empty() { "Agent" } else { a.agent.as_str() };
+                        ui.label(RichText::new(nom).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT));
+                        ui::hint(ui, format!("niveau {}", a.niveau()));
+                    });
+                });
+                // Plusieurs pistes : chacune avec son niveau.
+                let pistes: Vec<String> = a
+                    .pistes
+                    .iter()
+                    .filter(|p| p.niveau > 0)
+                    .map(|p| if p.nom.is_empty() { format!("niv. {}", p.niveau) } else { format!("{} {}", p.nom, p.niveau) })
+                    .collect();
+                if pistes.len() > 1 {
+                    ui.add_space(espace::XS);
+                    ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, pistes.join(" · ")));
+                }
+            });
+        });
+        if m.agents.len() > tuiles {
+            ui.add_space(espace::S);
+            let reste: Vec<String> = m.agents[tuiles..]
+                .iter()
+                .map(|a| format!("{} {}", if a.agent.is_empty() { "?" } else { a.agent.as_str() }, a.niveau()))
+                .collect();
+            ui::hint(ui, format!("aussi : {}", reste.join(" · ")));
+        }
+    });
+}
+
+/// Son équipe Premier, lue par le serveur (0.2.2) : son nom, les membres
+/// du groupe qui y jouent, et la saison en cours en tuiles. Rien s'il
+/// n'est dans aucune équipe, ou tant qu'on ne l'a pas lue.
+fn premier(ui: &mut Ui, vue: &Vue, cx: &Contexte<'_>) {
+    let Some(lu) = vue.fiche.premier.as_ref() else { return };
+    let Some(e) = lu.equipe.as_ref() else { return };
+    let aide = format!("{} · mise à jour {}", pluriel(u32::from(e.effectif), "joueur"), crate::formats::il_y_a(lu.maj));
+    ui::section(ui, Icon::Membres, "Équipe Premier", Some(&aide), |ui| {
+        let nom = if e.tag.is_empty() { e.nom.clone() } else { format!("{} #{}", e.nom, e.tag) };
+        ui.label(RichText::new(nom).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT));
+        let noms = Annuaire::new(cx.stats, cx.membres);
+        let du_groupe: Vec<String> = e.du_groupe.iter().map(|id| noms.nom(*id)).collect();
+        if !du_groupe.is_empty() {
+            ui::hint(ui, format!("du groupe : {}", du_groupe.join(", ")));
+        }
+        let Some(s) = &e.saison else {
+            ui::hint(ui, "pas inscrite à la saison en cours");
+            return;
+        };
+        ui.add_space(espace::S);
+        let mut tuiles: Vec<(&'static str, String, String)> = vec![
+            ("Bilan", format!("{}–{}", s.victoires, s.defaites), if s.nom.is_empty() { "cette saison".into() } else { s.nom.clone() }),
+            ("Points", s.points.to_string(), "de la saison".into()),
+        ];
+        if s.division > 0 {
+            // « EU_CENTRAL_EAST » : la conférence telle que Riot la nomme.
+            tuiles.push(("Division", s.division.to_string(), s.conference.replace('_', " ")));
+        }
+        ui::grille(ui, tuiles.len(), largeur::TUILE_MIN, espace::L, |ui, i| {
+            let (intitule, valeur, precision) = &tuiles[i];
+            ui::Kpi::new(intitule, valeur.clone()).precision(precision).show(ui);
+        });
+        let etats: Vec<&str> = [
+            (s.provisoire, "place encore provisoire"),
+            (s.promotion, "montée gagnée pour la saison suivante"),
+            (s.prestige, "prestige gagné"),
+        ]
+        .into_iter()
+        .filter_map(|(oui, texte_)| oui.then_some(texte_))
+        .collect();
+        if !etats.is_empty() {
+            ui.add_space(espace::XS);
+            ui::hint(ui, etats.join(" · "));
+        }
+    });
 }
 
 /// Les cartes jouées, chacune sur son bandeau. Rend vrai quand on demande

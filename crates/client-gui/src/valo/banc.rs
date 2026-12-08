@@ -460,6 +460,58 @@ fn fiche_inventee(nom: &str, niveau: f32, rang: (u8, u16), n: usize, graine: u64
     }
     // Kevin n'en a pas : sa ligne manque au tableau des médailles.
     let medailles = (nom != "Kevin").then(|| medailles_inventees(nom, &matchs, maintenant));
+    // Sa maîtrise : les agents qu'il a joués, au niveau de ce qu'il les a
+    // joués ; le premier sur deux pistes. Kevin n'en a pas encore de lue.
+    let maitrise = (nom != "Kevin").then(|| {
+        let mut joues: Vec<(String, u16)> = Vec::new();
+        for m in &matchs {
+            match joues.iter_mut().find(|(a, _)| *a == m.agent) {
+                Some((_, n)) => *n += 1,
+                None => joues.push((m.agent.clone(), 1)),
+            }
+        }
+        joues.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        ki_protocol::MaitriseAgents {
+            maj: maintenant - 3 * 3_600_000,
+            agents: joues
+                .into_iter()
+                .enumerate()
+                .map(|(k, (agent, n))| ki_protocol::MaitriseAgent {
+                    agent,
+                    pistes: if k == 0 {
+                        vec![
+                            ki_protocol::PisteMaitrise { nom: "Combat".into(), niveau: n.min(25) },
+                            ki_protocol::PisteMaitrise { nom: "Utilitaire".into(), niveau: (n / 2).max(1) },
+                        ]
+                    } else {
+                        vec![ki_protocol::PisteMaitrise { nom: String::new(), niveau: n.min(25) }]
+                    },
+                })
+                .collect(),
+        }
+    });
+    // drion et Jerem jouent ensemble en Premier ; les autres n'ont pas
+    // d'équipe.
+    let premier = Some(ki_protocol::PremierLu {
+        maj: maintenant - 5 * 3_600_000,
+        equipe: matches!(nom, "drion" | "Jerem").then(|| ki_protocol::EquipePremier {
+            nom: "Les Kikis".into(),
+            tag: "KIKI".into(),
+            effectif: 6,
+            du_groupe: vec![1, 2],
+            saison: Some(ki_protocol::SaisonPremier {
+                nom: "V26".into(),
+                victoires: 5,
+                defaites: 2,
+                points: 375,
+                division: 12,
+                conference: "EU_CENTRAL_EAST".into(),
+                provisoire: false,
+                promotion: true,
+                prestige: false,
+            }),
+        }),
+    });
     FicheValorant {
         riot_id: format!("{nom}#EUW"),
         region: "eu".into(),
@@ -486,6 +538,8 @@ fn fiche_inventee(nom: &str, niveau: f32, rang: (u8, u16), n: usize, graine: u64
         carte_joueur: String::new(),
         titre_joueur: String::new(),
         medailles,
+        maitrise,
+        premier,
     }
 }
 
