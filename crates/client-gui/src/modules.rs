@@ -1,6 +1,9 @@
 //! Le gestionnaire de modules : installer, mettre à jour, revenir en arrière
 //! et désinstaller les programmes que le catalogue signé de son serveur
-//! propose (PLAN.md, « Le gestionnaire de modules »). RustDesk d'abord.
+//! propose (PLAN.md, « Le gestionnaire de modules ») : RustDesk pour l'aide
+//! à distance, KI Studio, et Horizon avec le pack KI du serveur Minecraft
+//! du groupe (`horizon.rs`). Chacun a son [`Genre`], qui dit ce que ki-chat
+//! en fait.
 //!
 //! # Sur le disque
 //!
@@ -23,8 +26,10 @@
 //! Le catalogue : sa signature, avec la clé gravée dans ce binaire, et sa
 //! série, jamais plus basse que la dernière vue sur ce serveur. Le fichier :
 //! sa taille exacte (le téléchargement s'arrête net au-delà), son empreinte
-//! SHA-256, et sa forme (un exécutable Windows commence par `MZ`). Un échec,
-//! quel qu'il soit, est dit, et rien de ce qui est installé ne bouge.
+//! SHA-256, et sa forme (un exécutable Windows commence par `MZ`, le pack KI
+//! par son en-tête ; chaque mod du pack a lui aussi sa taille et son
+//! empreinte, dans le pack). Un échec, quel qu'il soit, est dit, et rien de
+//! ce qui est installé ne bouge.
 //!
 //! Un module que ce ki-chat ne connaît pas (ajouté au catalogue pour une
 //! version plus récente) n'est pas montré : chaque module a besoin de son
@@ -48,18 +53,94 @@ pub(crate) struct ModuleConnu {
     pub(crate) description: &'static str,
     /// Le nom du fichier installé, quel que soit celui de l'actif publié.
     pub(crate) fichier: &'static str,
+    pub(crate) genre: Genre,
 }
 
-pub(crate) const CONNUS: &[ModuleConnu] = &[ModuleConnu {
-    id: "rustdesk",
-    nom: "RustDesk",
-    description: "La prise en main à distance : un membre du groupe peut te dépanner, \
-                  avec ton accord à chaque fois.",
-    fichier: "rustdesk.exe",
-}];
+/// Ce qu'est un module, et donc ce que ki-chat en fait une fois vérifié.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Genre {
+    /// Un programme qu'une autre partie de ki-chat lance : RustDesk, par
+    /// l'aide à distance.
+    Outil,
+    /// Un programme à ouvrir d'ici : KI Studio.
+    Application,
+    /// Le programme d'installation d'un logiciel qui se met ensuite à jour
+    /// tout seul : le lanceur d'Horizon. Lancé une fois, sans fenêtre, puis
+    /// effacé ; ce qui compte ensuite, c'est le logiciel installé sur le PC.
+    Installateur,
+    /// Le pack KI d'Horizon : une liste de mods ([`crate::horizon`]),
+    /// téléchargés avec lui puis posés dans une instance du lanceur.
+    PackHorizon,
+}
 
-fn connu(id: &str) -> Option<&'static ModuleConnu> {
+pub(crate) const CONNUS: &[ModuleConnu] = &[
+    ModuleConnu {
+        id: "rustdesk",
+        nom: "RustDesk",
+        description: "La prise en main à distance : un membre du groupe peut te dépanner, \
+                      avec ton accord à chaque fois.",
+        fichier: "rustdesk.exe",
+        genre: Genre::Outil,
+    },
+    ModuleConnu {
+        id: "ki-studio",
+        nom: "KI Studio",
+        description: "Le studio de musique du groupe : pistes, instruments, effets, et le montage \
+                      vidéo. Logiciel libre (GPLv3) : son code source est donné sur demande à drion.",
+        fichier: "ki-studio.exe",
+        genre: Genre::Application,
+    },
+    ModuleConnu {
+        id: crate::horizon::MODULE_LANCEUR,
+        nom: "Horizon",
+        description: "Minecraft réécrit en Rust, avec son propre lanceur. Il faut un compte \
+                      Microsoft qui possède Minecraft: Java Edition.",
+        fichier: "horizon-launcher-setup.exe",
+        genre: Genre::Installateur,
+    },
+    ModuleConnu {
+        id: crate::horizon::MODULE_PACK,
+        nom: "Pack KI pour Horizon",
+        description: "Les mods du serveur du groupe, la version du jeu qui va avec, et le serveur \
+                      dans ta liste : dans une instance à part, tes autres mondes ne bougent pas.",
+        fichier: crate::horizon::FICHIER_PACK,
+        genre: Genre::PackHorizon,
+    },
+];
+
+pub(crate) fn connu(id: &str) -> Option<&'static ModuleConnu> {
     CONNUS.iter().find(|m| m.id == id)
+}
+
+/// Un programme de ce nom tourne-t-il sur ce PC ?
+#[cfg(windows)]
+pub(crate) fn processus_en_marche(exe: &str) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    // SAFETY : l'instantané est fermé à la fin, et chaque entrée lue dans
+    // une structure dont la taille est donnée à Windows.
+    unsafe {
+        let Ok(cliche) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return false;
+        };
+        let mut entree = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut encore = Process32FirstW(cliche, &mut entree).is_ok();
+        let mut trouve = false;
+        while encore && !trouve {
+            let fin = entree.szExeFile.iter().position(|&c| c == 0).unwrap_or(entree.szExeFile.len());
+            trouve = String::from_utf16_lossy(&entree.szExeFile[..fin]).eq_ignore_ascii_case(exe);
+            encore = Process32NextW(cliche, &mut entree).is_ok();
+        }
+        let _ = CloseHandle(cliche);
+        trouve
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn processus_en_marche(_exe: &str) -> bool {
+    false
 }
 
 /// La plateforme de ce ki-chat, telle que le catalogue la nomme.
@@ -148,14 +229,15 @@ fn basculer(dossier: &Path, version: &str) -> std::io::Result<()> {
 
 /// Efface ce qui n'est ni l'actuelle ni la précédente : les versions plus
 /// anciennes, les téléchargements restés en plan. Ce qui résiste (un
-/// fichier encore ouvert) attendra le prochain passage.
+/// fichier encore ouvert) attendra le prochain passage. Ce que le pack KI a
+/// posé dans Horizon (`applique`) reste.
 fn nettoyer(dossier: &Path) {
     let garder: Vec<String> =
         ["actuelle", "precedente"].iter().filter_map(|f| lire_version(&dossier.join(f))).collect();
     let Ok(entrees) = std::fs::read_dir(dossier) else { return };
     for entree in entrees.flatten() {
         let nom = entree.file_name().to_string_lossy().into_owned();
-        if nom == "actuelle" || nom == "precedente" || garder.contains(&nom) {
+        if nom == "actuelle" || nom == "precedente" || nom == crate::horizon::FICHIER_APPLIQUE || garder.contains(&nom) {
             continue;
         }
         let chemin = entree.path();
@@ -163,15 +245,15 @@ fn nettoyer(dossier: &Path) {
     }
 }
 
-/// Le fichier a-t-il la taille, l'empreinte et la forme que le catalogue
-/// annonce ?
-fn verifier_fichier(chemin: &Path, entree: &Entree) -> anyhow::Result<()> {
+/// Le fichier a-t-il cette taille et cette empreinte ? Rend ses premiers
+/// octets, pour en juger la forme.
+pub(crate) fn verifier_empreinte(chemin: &Path, taille_annoncee: u64, sha256: &str) -> anyhow::Result<Vec<u8>> {
     use sha2::Digest as _;
+    const DEBUT: usize = 32;
     let taille = std::fs::metadata(chemin)?.len();
     anyhow::ensure!(
-        taille == entree.taille,
-        "le fichier fait {taille} octets, le catalogue en annonce {} — refusé",
-        entree.taille
+        taille == taille_annoncee,
+        "le fichier fait {taille} octets, le catalogue en annonce {taille_annoncee} — refusé"
     );
     let mut fichier = std::fs::File::open(chemin)?;
     let mut hachage = sha2::Sha256::new();
@@ -182,25 +264,44 @@ fn verifier_fichier(chemin: &Path, entree: &Entree) -> anyhow::Result<()> {
         if lu == 0 {
             break;
         }
-        if debut.len() < 2 {
-            debut.extend_from_slice(&tampon[..lu.min(2 - debut.len())]);
+        if debut.len() < DEBUT {
+            debut.extend_from_slice(&tampon[..lu.min(DEBUT - debut.len())]);
         }
         hachage.update(&tampon[..lu]);
     }
     anyhow::ensure!(
-        ki_modules::en_hex(&hachage.finalize()) == entree.sha256,
+        ki_modules::en_hex(&hachage.finalize()) == sha256,
         "le fichier n'est pas celui du catalogue (empreinte différente) — refusé"
     );
-    #[cfg(windows)]
-    anyhow::ensure!(debut.starts_with(b"MZ"), "le fichier n'est pas un exécutable Windows — refusé");
+    Ok(debut)
+}
+
+/// Le fichier a-t-il la taille, l'empreinte et la forme que le catalogue
+/// annonce ? La forme dépend du genre : un exécutable Windows commence par
+/// `MZ`, un pack KI par son en-tête.
+fn verifier_fichier(chemin: &Path, entree: &Entree, genre: Genre) -> anyhow::Result<()> {
+    let debut = verifier_empreinte(chemin, entree.taille, &entree.sha256)?;
+    match genre {
+        Genre::PackHorizon => anyhow::ensure!(
+            debut.starts_with(crate::horizon::ENTETE_PACK.as_bytes()),
+            "le fichier n'est pas un pack KI pour Horizon — refusé"
+        ),
+        Genre::Outil | Genre::Application | Genre::Installateur => {
+            #[cfg(windows)]
+            anyhow::ensure!(debut.starts_with(b"MZ"), "le fichier n'est pas un exécutable Windows — refusé");
+        }
+    }
     Ok(())
 }
 
 /// Cette version est-elle déjà là, intacte ? Revenir à une version gardée
-/// ne la retélécharge pas.
+/// ne la retélécharge pas. Pour le pack KI, ses mods aussi.
 fn deja_la(racine: &Path, module: &ModuleConnu, entree: &Entree) -> bool {
-    let fichier = racine.join(module.id).join(&entree.version).join(module.fichier);
-    fichier.is_file() && verifier_fichier(&fichier, entree).is_ok()
+    let dossier = racine.join(module.id).join(&entree.version);
+    let fichier = dossier.join(module.fichier);
+    fichier.is_file()
+        && verifier_fichier(&fichier, entree, module.genre).is_ok()
+        && (module.genre != Genre::PackHorizon || crate::horizon::mods_intacts(&dossier))
 }
 
 /// Où se pose le téléchargement d'une version : dans le dossier du module,
@@ -209,16 +310,34 @@ fn chemin_telechargement(racine: &Path, module: &ModuleConnu, entree: &Entree) -
     racine.join(module.id).join(format!(".telechargement-{}", entree.version))
 }
 
+/// Ce qui complète une version avant sa bascule, dans son dossier
+/// provisoire : rien pour un programme, les mods pour le pack KI.
+pub(crate) type Completer<'a> = &'a dyn Fn(&Path) -> anyhow::Result<()>;
+
+/// Rien à ajouter au fichier vérifié.
+pub(crate) fn rien_a_completer(_: &Path) -> anyhow::Result<()> {
+    Ok(())
+}
+
 /// Met en place un fichier téléchargé : vérifié, rangé dans le dossier de
-/// sa version, puis la bascule. Le fichier téléchargé est consommé, ou
-/// effacé s'il est refusé.
-pub(crate) fn poser(racine: &Path, module: &ModuleConnu, entree: &Entree, telecharge: &Path) -> anyhow::Result<()> {
-    let verdict = poser_verifie(racine, module, entree, telecharge);
+/// sa version, complété, puis la bascule. Le fichier téléchargé est
+/// consommé, ou effacé s'il est refusé.
+pub(crate) fn poser(
+    racine: &Path,
+    module: &ModuleConnu,
+    entree: &Entree,
+    telecharge: &Path,
+    completer: Completer,
+) -> anyhow::Result<()> {
+    let verdict = poser_verifie(racine, module, entree, telecharge, completer);
     let _ = std::fs::remove_file(telecharge);
+    let _ = std::fs::remove_dir_all(racine.join(module.id).join(format!(".pose-{}", entree.version)));
     verdict
 }
 
-fn poser_verifie(racine: &Path, module: &ModuleConnu, entree: &Entree, telecharge: &Path) -> anyhow::Result<()> {
+/// Le dossier provisoire d'une version : le fichier vérifié y est rangé
+/// sous son nom définitif.
+fn ranger(racine: &Path, module: &ModuleConnu, entree: &Entree, telecharge: &Path) -> anyhow::Result<PathBuf> {
     anyhow::ensure!(
         entree.module == module.id && entree.plateforme == PLATEFORME,
         "ce fichier est pour {} sous {}, pas pour {} sous {PLATEFORME}",
@@ -226,13 +345,25 @@ fn poser_verifie(racine: &Path, module: &ModuleConnu, entree: &Entree, telecharg
         entree.plateforme,
         module.id
     );
-    verifier_fichier(telecharge, entree)?;
-    let dossier = racine.join(module.id);
-    let version = dossier.join(&entree.version);
-    let provisoire = dossier.join(format!(".pose-{}", entree.version));
+    verifier_fichier(telecharge, entree, module.genre)?;
+    let provisoire = racine.join(module.id).join(format!(".pose-{}", entree.version));
     let _ = std::fs::remove_dir_all(&provisoire);
     std::fs::create_dir_all(&provisoire)?;
     std::fs::rename(telecharge, provisoire.join(module.fichier))?;
+    Ok(provisoire)
+}
+
+fn poser_verifie(
+    racine: &Path,
+    module: &ModuleConnu,
+    entree: &Entree,
+    telecharge: &Path,
+    completer: Completer,
+) -> anyhow::Result<()> {
+    let provisoire = ranger(racine, module, entree, telecharge)?;
+    completer(&provisoire)?;
+    let dossier = racine.join(module.id);
+    let version = dossier.join(&entree.version);
     if version.exists() {
         std::fs::remove_dir_all(&version).map_err(|e| {
             anyhow::anyhow!("{} {} est en cours d'utilisation, ferme-le puis recommence ({e})", module.nom, entree.version)
@@ -244,10 +375,10 @@ fn poser_verifie(racine: &Path, module: &ModuleConnu, entree: &Entree, telecharg
     Ok(())
 }
 
-/// Télécharge l'actif d'une entrée, sans jamais dépasser la taille
-/// annoncée. `progression` reçoit les octets reçus.
-fn telecharger(entree: &Entree, dest: &Path, progression: &dyn Fn(u64)) -> anyhow::Result<()> {
-    anyhow::ensure!(entree.url.starts_with("https://"), "adresse non chiffrée — refusée");
+/// Télécharge un fichier annoncé, sans jamais dépasser sa taille.
+/// `progression` reçoit les octets reçus.
+pub(crate) fn telecharger(url: &str, taille: u64, dest: &Path, progression: &dyn Fn(u64)) -> anyhow::Result<()> {
+    anyhow::ensure!(url.starts_with("https://"), "adresse non chiffrée — refusée");
     if let Some(dossier) = dest.parent() {
         std::fs::create_dir_all(dossier)?;
     }
@@ -259,11 +390,11 @@ fn telecharger(entree: &Entree, dest: &Path, progression: &dyn Fn(u64)) -> anyho
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(Duration::from_secs(60))
         .build()
-        .get(&entree.url)
+        .get(url)
         .set("User-Agent", AGENT)
         .call()?;
     // Un octet de plus que prévu suffit à savoir que c'est trop.
-    let mut lecteur = reponse.into_reader().take(entree.taille + 1);
+    let mut lecteur = reponse.into_reader().take(taille + 1);
     let mut fichier = std::fs::File::create(dest)?;
     let mut tampon = vec![0u8; 64 * 1024];
     let mut fait = 0u64;
@@ -273,27 +404,51 @@ fn telecharger(entree: &Entree, dest: &Path, progression: &dyn Fn(u64)) -> anyho
             break;
         }
         fait += lu as u64;
-        anyhow::ensure!(fait <= entree.taille, "le fichier est plus gros que ne l'annonce le catalogue — refusé");
+        anyhow::ensure!(fait <= taille, "le fichier est plus gros que ne l'annonce le catalogue — refusé");
         fichier.write_all(&tampon[..lu])?;
         progression(fait);
     }
     fichier.sync_all()?;
-    anyhow::ensure!(fait == entree.taille, "téléchargement incomplet ({fait} octets sur {})", entree.taille);
+    anyhow::ensure!(fait == taille, "téléchargement incomplet ({fait} octets sur {taille})");
     Ok(())
 }
 
+/// Télécharge l'actif d'une entrée à côté du dossier du module.
+fn telecharger_entree(racine: &Path, module: &ModuleConnu, entree: &Entree, suivi: &Suivi) -> anyhow::Result<PathBuf> {
+    let dest = chemin_telechargement(racine, module, entree);
+    if let Err(e) = telecharger(&entree.url, entree.taille, &dest, &|fait| suivi.fait(fait)) {
+        let _ = std::fs::remove_file(&dest);
+        return Err(e);
+    }
+    Ok(dest)
+}
+
 /// Installe ou met à jour : télécharge si besoin, vérifie, met en place.
-fn installer(racine: &Path, module: &ModuleConnu, entree: &Entree, progression: &dyn Fn(u64)) -> anyhow::Result<()> {
+/// Le pack KI télécharge ses mods avant la bascule.
+fn installer(racine: &Path, module: &ModuleConnu, entree: &Entree, suivi: &Suivi) -> anyhow::Result<()> {
     if deja_la(racine, module, entree) {
         basculer(&racine.join(module.id), &entree.version)?;
         return Ok(());
     }
-    let dest = chemin_telechargement(racine, module, entree);
-    if let Err(e) = telecharger(entree, &dest, progression) {
-        let _ = std::fs::remove_file(&dest);
-        return Err(e);
+    let dest = telecharger_entree(racine, module, entree, suivi)?;
+    match module.genre {
+        Genre::PackHorizon => poser(racine, module, entree, &dest, &|dossier| crate::horizon::telecharger_mods(dossier, suivi)),
+        _ => poser(racine, module, entree, &dest, &rien_a_completer),
     }
-    poser(racine, module, entree, &dest)
+}
+
+/// Un programme d'installation : téléchargé, vérifié, lancé sans fenêtre
+/// depuis le dossier provisoire, puis effacé. Rien ne reste dans le
+/// dossier des modules : c'est le logiciel installé qui compte.
+fn installer_programme(racine: &Path, module: &ModuleConnu, entree: &Entree, suivi: &Suivi) -> anyhow::Result<()> {
+    let dest = telecharger_entree(racine, module, entree, suivi)?;
+    let range = ranger(racine, module, entree, &dest);
+    let _ = std::fs::remove_file(&dest);
+    let provisoire = range?;
+    suivi.etape(format!("Installation de {} {}…", module.nom, entree.version), 0);
+    let verdict = crate::horizon::installer_lanceur(&provisoire.join(module.fichier));
+    let _ = std::fs::remove_dir_all(racine.join(module.id));
+    verdict
 }
 
 /// Revient à la version précédente. Rend celle qui est désormais utilisée.
@@ -354,6 +509,45 @@ pub(crate) enum Travail {
     Fini { module: &'static str, resultat: Result<String, String> },
 }
 
+/// Ce que voit l'interface d'un travail qui tourne : son étape, et les
+/// octets faits sur le total de l'étape (0 : pas de barre).
+pub(crate) struct Suivi {
+    etat: Arc<Mutex<Travail>>,
+    ctx: Option<egui::Context>,
+}
+
+impl Suivi {
+    /// Un suivi que personne ne regarde : pour les essais.
+    #[cfg(test)]
+    pub(crate) fn muet() -> Self {
+        Self { etat: Arc::new(Mutex::new(Travail::Rien)), ctx: None }
+    }
+
+    fn redessiner(&self) {
+        if let Some(ctx) = &self.ctx {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    /// Une nouvelle étape : ce qu'elle fait, et son total d'octets.
+    pub(crate) fn etape(&self, texte: impl Into<String>, nouveau_total: u64) {
+        if let Travail::EnCours { quoi, fait, total, .. } = &mut *self.etat.lock().unwrap() {
+            *quoi = texte.into();
+            *fait = 0;
+            *total = nouveau_total;
+        }
+        self.redessiner();
+    }
+
+    /// Les octets faits de l'étape en cours.
+    pub(crate) fn fait(&self, octets: u64) {
+        if let Travail::EnCours { fait, .. } = &mut *self.etat.lock().unwrap() {
+            *fait = octets;
+        }
+        self.redessiner();
+    }
+}
+
 /// Ce que le propriétaire s'apprête à publier : le catalogue choisi sur le
 /// disque, vérifié ici comme le vérifiera le serveur.
 #[derive(Default)]
@@ -382,6 +576,13 @@ pub(crate) struct Gestionnaire {
     /// Une aide à distance est en cours chez nous : RustDesk ne s'installe,
     /// ne se met à jour ni ne se désinstalle sous elle.
     pub(crate) en_session: bool,
+    /// Le lanceur d'Horizon, s'il est installé sur ce PC (par ki-chat ou
+    /// non), relu de temps en temps : il peut s'installer ou partir sans
+    /// nous.
+    horizon: Option<PathBuf>,
+    horizon_lu: Option<std::time::Instant>,
+    /// Ce que le pack KI a posé dans Horizon.
+    pack_applique: Option<crate::horizon::Applique>,
 }
 
 impl Gestionnaire {
@@ -418,6 +619,9 @@ impl Gestionnaire {
             proposition_fermee: false,
             publication: Publication::default(),
             en_session: false,
+            horizon: None,
+            horizon_lu: None,
+            pack_applique: None,
         }
     }
 
@@ -431,12 +635,37 @@ impl Gestionnaire {
 
     fn relire_installes(&mut self) {
         self.installes.clear();
+        self.relire_horizon();
         let Some(racine) = racine() else { return };
-        for module in CONNUS {
+        for module in CONNUS.iter().filter(|m| m.genre != Genre::Installateur) {
             if let Some(i) = installe(&racine, module) {
                 self.installes.insert(module.id, i);
             }
         }
+        self.pack_applique = crate::horizon::lire_applique(&racine.join(crate::horizon::MODULE_PACK));
+    }
+
+    fn relire_horizon(&mut self) {
+        self.horizon = crate::horizon::lanceur_installe();
+        self.horizon_lu = Some(std::time::Instant::now());
+    }
+
+    /// Relit, au plus toutes les quelques secondes, si Horizon est installé :
+    /// l'onglet le demande tant qu'il est ouvert.
+    pub(crate) fn rafraichir(&mut self) {
+        if !self.occupe() && self.horizon_lu.is_none_or(|lu| lu.elapsed() > Duration::from_secs(3)) {
+            self.relire_horizon();
+        }
+    }
+
+    /// Le lanceur d'Horizon est-il installé sur ce PC ?
+    pub(crate) fn horizon_present(&self) -> bool {
+        self.horizon.is_some()
+    }
+
+    /// Ce que le pack KI a posé dans Horizon.
+    pub(crate) fn pack_applique(&self) -> Option<&crate::horizon::Applique> {
+        self.pack_applique.as_ref()
     }
 
     /// Ce qui est installé de ce module.
@@ -449,6 +678,22 @@ impl Gestionnaire {
         let module = connu(id)?;
         let installe = self.installes.get(id)?;
         Some(racine()?.join(module.id).join(&installe.version).join(module.fichier))
+    }
+
+    /// Ouvre une application installée, ou le lanceur d'Horizon. Rend
+    /// pourquoi ça n'a pas marché.
+    pub(crate) fn ouvrir(&self, id: &str) -> Result<(), String> {
+        let module = connu(id).ok_or("module inconnu")?;
+        let exe = match module.genre {
+            Genre::Installateur => self.horizon.clone(),
+            _ => self.executable(id),
+        }
+        .ok_or_else(|| format!("{} n'est pas installé", module.nom))?;
+        let mut commande = std::process::Command::new(&exe);
+        if let Some(dossier) = exe.parent() {
+            commande.current_dir(dossier);
+        }
+        commande.spawn().map(|_| ()).map_err(|e| format!("{} ne s'ouvre pas : {e}", module.nom))
     }
 
     /// L'accueil d'un serveur : sert-il des modules ? S'il en sert, le
@@ -526,6 +771,10 @@ impl Gestionnaire {
         }
         CONNUS.iter().find_map(|m| {
             let installe = self.installes.get(m.id)?;
+            // Un pack sans Horizon ne s'appliquerait pas : on attend.
+            if m.genre == Genre::PackHorizon && !self.horizon_present() {
+                return None;
+            }
             let entree = self.propose(m.id)?;
             let neuve = entree.version != installe.version
                 && self.refus.get(m.id).map(String::as_str) != Some(entree.version.as_str());
@@ -569,7 +818,7 @@ impl Gestionnaire {
         quoi: String,
         total: u64,
         ctx: &egui::Context,
-        faire: impl FnOnce(&Path, &dyn Fn(u64)) -> anyhow::Result<String> + Send + 'static,
+        faire: impl FnOnce(&Path, &Suivi) -> anyhow::Result<String> + Send + 'static,
     ) {
         if self.occupe() {
             return;
@@ -583,13 +832,8 @@ impl Gestionnaire {
         self.fini_vu = false;
         let (etat, ctx) = (self.travail.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let progression = |fait: u64| {
-                if let Travail::EnCours { fait: f, .. } = &mut *etat.lock().unwrap() {
-                    *f = fait;
-                }
-                ctx.request_repaint_after(Duration::from_millis(100));
-            };
-            let resultat = faire(&racine, &progression).map_err(|e| {
+            let suivi = Suivi { etat: etat.clone(), ctx: Some(ctx.clone()) };
+            let resultat = faire(&racine, &suivi).map_err(|e| {
                 tracing::warn!("module {} : {e:#}", module.id);
                 format!("{e:#}")
             });
@@ -613,10 +857,50 @@ impl Gestionnaire {
         if self.refus.get(id) == Some(&entree.version) {
             self.refus.remove(id);
         }
-        self.lancer(module, quoi, entree.taille, ctx, move |racine, progression| {
-            installer(racine, module, &entree, progression)?;
-            Ok(format!("{} {} installé", module.nom, entree.version))
-        });
+        match module.genre {
+            Genre::Installateur => {
+                let quoi = format!("Téléchargement de {} {}", module.nom, entree.version);
+                self.lancer(module, quoi, entree.taille, ctx, move |racine, suivi| {
+                    installer_programme(racine, module, &entree, suivi)?;
+                    Ok(format!("{} est installé : ouvre-le d'ici ou depuis le menu Démarrer", module.nom))
+                });
+            }
+            Genre::PackHorizon if !self.horizon_present() => {
+                *self.travail.lock().unwrap() =
+                    Travail::Fini { module: module.id, resultat: Err("installe d'abord Horizon".into()) };
+            }
+            Genre::PackHorizon => {
+                self.lancer(module, quoi, entree.taille, ctx, move |racine, suivi| {
+                    installer(racine, module, &entree, suivi)?;
+                    appliquer_pack(racine, module, &entree.version, suivi).map_err(|e| {
+                        anyhow::anyhow!("pack {} téléchargé, mais pas posé dans Horizon : {e:#}", entree.version)
+                    })
+                });
+            }
+            Genre::Outil | Genre::Application => {
+                self.lancer(module, quoi, entree.taille, ctx, move |racine, suivi| {
+                    installer(racine, module, &entree, suivi)?;
+                    Ok(format!("{} {} installé", module.nom, entree.version))
+                });
+            }
+        }
+    }
+
+    /// Le pack KI installé n'est pas (ou plus) celui posé dans Horizon : le
+    /// reposer. Rend la version à poser.
+    pub(crate) fn pack_a_appliquer(&self) -> Option<String> {
+        let installe = self.installes.get(crate::horizon::MODULE_PACK)?;
+        let applique = self.pack_applique.as_ref().map(|a| a.version.as_str());
+        (applique != Some(installe.version.as_str())).then(|| installe.version.clone())
+    }
+
+    /// Pose dans Horizon le pack KI installé : après un échec (jeu ouvert,
+    /// lanceur absent), ou si quelqu'un a défait ce qu'il avait posé.
+    pub(crate) fn appliquer(&mut self, ctx: &egui::Context) {
+        let Some(module) = connu(crate::horizon::MODULE_PACK) else { return };
+        let Some(version) = self.installes.get(module.id).map(|i| i.version.clone()) else { return };
+        let quoi = format!("Pose du pack KI {version} dans Horizon");
+        self.lancer(module, quoi, 0, ctx, move |racine, suivi| appliquer_pack(racine, module, &version, suivi));
     }
 
     /// Revient à la version précédente — et refuse celle du catalogue, pour
@@ -640,18 +924,41 @@ impl Gestionnaire {
         if let Some(entree) = self.propose(id).cloned() {
             self.refus.insert(id.to_string(), entree.version);
         }
-        self.lancer(module, format!("Retour à la version précédente de {}", module.nom), 0, ctx, move |racine, _| {
+        self.lancer(module, format!("Retour à la version précédente de {}", module.nom), 0, ctx, move |racine, suivi| {
             let version = revenir(racine, module)?;
+            if module.genre == Genre::PackHorizon {
+                return appliquer_pack(racine, module, &version, suivi).map_err(|e| {
+                    anyhow::anyhow!("revenu au pack {version}, mais pas posé dans Horizon : {e:#}")
+                });
+            }
             Ok(format!("{} est revenu à la version {version}", module.nom))
         });
     }
 
-    /// Désinstalle un module.
+    /// Désinstalle un module. Le pack KI retire d'abord ce qu'il a posé
+    /// dans Horizon ; Horizon lui-même se désinstalle par sa propre fenêtre.
     pub(crate) fn desinstaller(&mut self, id: &str, ctx: &egui::Context) {
         let Some(module) = connu(id) else { return };
+        if module.genre == Genre::Installateur {
+            let resultat = match &self.horizon {
+                Some(exe) => crate::horizon::ouvrir_desinstallation(exe)
+                    .map(|()| "La désinstallation d'Horizon suit sa propre fenêtre ; tes mondes restent sur le PC.".into())
+                    .map_err(|e| format!("{e:#}")),
+                None => Err("Horizon n'est pas installé".into()),
+            };
+            *self.travail.lock().unwrap() = Travail::Fini { module: module.id, resultat };
+            return;
+        }
         self.lancer(module, format!("Désinstallation de {}", module.nom), 0, ctx, move |racine, _| {
+            if module.genre == Genre::PackHorizon {
+                let lanceur = crate::horizon::LanceurReel::trouver();
+                crate::horizon::retirer(&racine.join(module.id), &lanceur)?;
+            }
             desinstaller(racine, module)?;
-            Ok(format!("{} est désinstallé", module.nom))
+            Ok(match module.genre {
+                Genre::PackHorizon => "Pack KI retiré : l'instance et ses mondes restent dans Horizon".into(),
+                _ => format!("{} est désinstallé", module.nom),
+            })
         });
     }
 
@@ -686,6 +993,13 @@ impl Gestionnaire {
     }
 }
 
+/// Pose dans Horizon cette version du pack KI, installée dans le dossier
+/// des modules, par le lanceur trouvé sur ce PC.
+fn appliquer_pack(racine: &Path, module: &ModuleConnu, version: &str, suivi: &Suivi) -> anyhow::Result<String> {
+    let lanceur = crate::horizon::LanceurReel::trouver();
+    crate::horizon::appliquer(&racine.join(module.id), version, &lanceur, suivi)
+}
+
 /// Vérifie un catalogue reçu, avec la clé de ce binaire.
 fn verifier_catalogue(signe: &CatalogueSigne) -> Result<Catalogue, String> {
     if !signe.dans_les_bornes() {
@@ -703,8 +1017,13 @@ fn verifier_catalogue_brut(texte: &[u8], signature: &[u8]) -> Result<Catalogue, 
 mod tests {
     use super::*;
 
-    const MODULE: ModuleConnu =
-        ModuleConnu { id: "essai", nom: "Essai", description: "un module de test", fichier: "essai.exe" };
+    const MODULE: ModuleConnu = ModuleConnu {
+        id: "essai",
+        nom: "Essai",
+        description: "un module de test",
+        fichier: "essai.exe",
+        genre: Genre::Application,
+    };
 
     /// Un dossier temporaire, effacé à la fin du test.
     struct Racine(PathBuf);
@@ -747,7 +1066,7 @@ mod tests {
         let dest = chemin_telechargement(racine, &MODULE, entree);
         std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
         std::fs::write(&dest, contenu).unwrap();
-        poser(racine, &MODULE, entree, &dest)
+        poser(racine, &MODULE, entree, &dest, &rien_a_completer)
     }
 
     #[test]
@@ -827,6 +1146,29 @@ mod tests {
         assert_eq!(installe(&r.0, &MODULE), avant);
         assert!(!r.0.join("essai").join("2.0.0").exists());
         assert!(!chemin_telechargement(&r.0, &MODULE, &e2).exists(), "le téléchargement refusé est effacé");
+    }
+
+    /// Le pack KI se reconnaît à son en-tête, un programme à `MZ` : l'un ne
+    /// passe pas pour l'autre.
+    #[test]
+    fn la_forme_depend_du_genre() {
+        let r = Racine::neuve("forme");
+        let annonce = |chemin: &Path, contenu: &[u8]| {
+            std::fs::write(chemin, contenu).unwrap();
+            let (_, mut e) = version("1.0.0");
+            e.taille = contenu.len() as u64;
+            e.sha256 = ki_modules::empreinte(contenu);
+            e
+        };
+        let pack = r.0.join("pack-ki.txt");
+        let e_pack = annonce(&pack, format!("{}\nhorizon x\n", crate::horizon::ENTETE_PACK).as_bytes());
+        let exe = r.0.join("essai.exe");
+        let e_exe = annonce(&exe, b"MZ\x90 un programme");
+        assert!(verifier_fichier(&pack, &e_pack, Genre::PackHorizon).is_ok());
+        assert!(verifier_fichier(&exe, &e_exe, Genre::PackHorizon).is_err());
+        assert!(verifier_fichier(&exe, &e_exe, Genre::Installateur).is_ok());
+        #[cfg(windows)]
+        assert!(verifier_fichier(&pack, &e_pack, Genre::Application).is_err());
     }
 
     /// `actuelle` qui pointe vers un dossier vide, ou une valeur qui

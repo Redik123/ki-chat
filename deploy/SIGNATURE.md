@@ -184,6 +184,22 @@ Pour retirer un module, ou revenir à une version d'avant pour tout le
 monde : publier une série plus haute qui l'enlève, ou qui donne l'ancienne
 version. Pour tout retirer : une série plus haute sans aucun bloc `module`.
 
+### Le pack KI pour Horizon
+
+Le module `horizon-ki` n'est pas un programme : c'est `pack-ki.txt`, la
+liste des mods du serveur Minecraft, chacun avec sa taille et son
+empreinte. Le catalogue signe le pack, le pack signe ainsi chaque mod.
+
+1. Publier les `.hmod` compilés pour la version du jeu du serveur.
+2. Fabriquer le pack, puis le **relire** :
+   `python deploy/modules/pack-horizon.py --horizon <version du jeu>
+   --base <adresse des mods> mod1.hmod mod2.hmod … > pack-ki.txt`.
+3. Le publier, puis faire comme pour un autre module : `version` (celle du
+   pack, qui monte à chaque changement), `url`, `--remplir`.
+
+`verifier-catalogue.py` télécharge aussi chaque mod du pack : un mod qui ne
+correspond pas empêche la signature.
+
 ### À régler une fois sur GitHub
 
 Dans *Settings* → *Environments* → `release` → *Deployment branches and

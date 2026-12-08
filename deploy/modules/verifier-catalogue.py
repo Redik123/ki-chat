@@ -45,13 +45,15 @@ def blocs(lignes):
     return tous
 
 
-def telecharger(url):
-    """Taille et empreinte de ce que sert l'adresse, en HTTPS seulement."""
+def telecharger(url, garder=False):
+    """Taille et empreinte de ce que sert l'adresse, en HTTPS seulement ;
+    et son contenu si on le garde (le pack KI d'Horizon, quelques lignes)."""
     if not url.startswith("https://"):
         raise ValueError(f"adresse non chiffrée : {url}")
     requete = urllib.request.Request(url, headers={"User-Agent": AGENT})
     empreinte = hashlib.sha256()
     taille = 0
+    garde = bytearray()
     with urllib.request.urlopen(requete, timeout=60) as reponse:
         if not reponse.geturl().startswith("https://"):
             raise ValueError(f"redirigé hors de HTTPS : {reponse.geturl()}")
@@ -63,7 +65,43 @@ def telecharger(url):
             if taille > MAX_TAILLE:
                 raise ValueError("fichier plus gros que la borne des modules")
             empreinte.update(morceau)
-    return taille, empreinte.hexdigest()
+            if garder and len(garde) <= MAX_PACK:
+                garde.extend(morceau)
+    return taille, empreinte.hexdigest(), bytes(garde)
+
+
+# Le pack KI d'Horizon liste ses mods, chacun avec sa taille et son
+# empreinte (crates/client-gui/src/horizon.rs) : on les vérifie aussi.
+MODULE_PACK = "horizon-ki"
+MAX_PACK = 16 * 1024
+
+
+def verifier_pack(contenu):
+    """Le nombre de différences entre les mods annoncés par le pack et ce
+    que servent leurs adresses."""
+    if len(contenu) > MAX_PACK:
+        print("  ERREUR : pack trop gros")
+        return 1
+    lignes = contenu.decode("utf-8").splitlines()
+    if not lignes or lignes[0].strip() != "ki-horizon-pack 1":
+        print("  ERREUR : ce n'est pas un pack « ki-horizon-pack 1 »")
+        return 1
+    fautes = 0
+    for ligne in lignes[1:]:
+        champs = ligne.split()
+        if not champs or champs[0] != "mod":
+            continue
+        if len(champs) != 6:
+            print(f"  ERREUR : ligne de mod mal formée : {ligne}")
+            fautes += 1
+            continue
+        _, ident, version, taille_annoncee, empreinte_annoncee, url = champs
+        taille, empreinte, _ = telecharger(url)
+        print(f"  mod {ident} {version} : {taille} octets, sha256 {empreinte}")
+        if str(taille) != taille_annoncee or empreinte != empreinte_annoncee:
+            print(f"  ERREUR : le pack annonce {taille_annoncee} octets, sha256 {empreinte_annoncee}")
+            fautes += 1
+    return fautes
 
 
 def main():
@@ -83,8 +121,11 @@ def main():
         if not url:
             sys.exit(f"{nom} : pas d'adresse")
         print(f"{nom} : {url}")
-        taille, empreinte = telecharger(url)
+        pack = bloc["module"] == MODULE_PACK
+        taille, empreinte, contenu = telecharger(url, garder=pack)
         print(f"  téléchargé : {taille} octets, sha256 {empreinte}")
+        if pack:
+            fautes += verifier_pack(contenu)
         if remplir:
             for cle, valeur in (("taille", str(taille)), ("sha256", empreinte)):
                 if cle in bloc["lignes"]:
@@ -98,14 +139,16 @@ def main():
         if bloc.get("sha256") != empreinte:
             print(f"  ERREUR : le catalogue annonce sha256 {bloc.get('sha256')}")
             fautes += 1
-        if bloc.get("plateforme") == "windows" and not url.endswith(".exe"):
+        if bloc.get("plateforme") == "windows" and not pack and not url.endswith(".exe"):
             print("  attention : un module Windows qui n'est pas un .exe")
 
+    # En remplissant aussi : les mods d'un pack ne se remplissent pas ici,
+    # un pack qui ne correspond pas à ses mods se refait (pack-horizon.py).
+    if fautes:
+        sys.exit(f"{fautes} différence(s) : rien ne sera signé")
     if remplir:
         chemin.write_bytes("".join(lignes).encode("utf-8"))
         print(f"{chemin} : tailles et empreintes écrites — relis avant de pousser")
-    elif fautes:
-        sys.exit(f"{fautes} différence(s) : rien ne sera signé")
     else:
         print("tout correspond")
 

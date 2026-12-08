@@ -239,7 +239,46 @@ drion.
    `modules-1` publié) ; l'écho du vocal et le clavier corrigés ensuite.
    Reste la publication.
 4. **macOS** : `.dmg`, autorisations guidées.
-5. **ki-studio** entre dans le catalogue, au même format.
+5. **KI Studio et Horizon** dans le catalogue : écrits le 8 décembre (voir
+   ci-dessous). Reste à les publier.
+
+### KI Studio et Horizon — écrits le 8 décembre
+
+Choix de drion : KI Studio reste dans un dépôt privé, son code source est
+donné sur demande (GPLv3, dit dans la description du module) ; Horizon
+passe par son lanceur officiel, plus un pack KI ; le pack vise la nightly
+du 6 décembre, celle des mods et du serveur.
+
+- **KI Studio** (`ki-studio.exe`) : un module comme RustDesk, avec un
+  bouton « Ouvrir ». Ses données restent dans `%APPDATA%\KI Studio`.
+- **Horizon** : le programme d'installation officiel
+  (`horizon-launcher-setup.exe`), lancé sans fenêtre (`setup --quiet
+  --desktop-shortcut`) puis effacé. Le lanceur se met à jour tout seul ;
+  ki-chat le trouve par le registre (`HKCU\Software\Horizon\Launcher`),
+  l'ouvre, et ouvre sa propre fenêtre de désinstallation.
+- **Le pack KI** (`horizon-ki`, `pack-ki.txt`, format dans
+  `crates/client-gui/src/horizon.rs`, fabriqué par
+  `deploy/modules/pack-horizon.py`) : la version du jeu, l'instance
+  dédiée « KI · Horizon », le serveur, et chaque mod avec sa taille et son
+  empreinte. ki-chat télécharge les mods avec le pack, puis, par la ligne
+  de commande du lanceur et jeu fermé : installe la version du jeu, crée
+  l'instance et la fige dessus, y pose les mods (les autres lignes de
+  `horizon-mods.txt` restent), ajoute le serveur, et la choisit pour
+  « Jouer » la première fois. Le retirer enlève les mods et rend
+  l'instance aux mises à jour ; l'instance et ses mondes restent.
+  `verifier-catalogue.py` vérifie aussi les mods du pack avant de signer.
+
+Avant de publier :
+
+- héberger `ki-studio.exe`, `pack-ki.txt` et les `.hmod` (une
+  pré-version GitHub dont le tag ne commence pas par `modules-`), puis
+  le catalogue série 2 et le tag `modules-2` : avec l'accord de drion ;
+- quels mods pour tous (`ki_regard`, `ki_recettes`, `ki_map_client`
+  proposés ; `ki_admin_client` pour les admins seulement) : à drion ;
+- les mods du 6 décembre vérifiés en jeu, et mc.baws.fun passé sur
+  cette nightly (session Horizon) ;
+- un essai réel sur un PC sans Horizon : installation, préparation par
+  le lanceur, connexion à mc.baws.fun.
 
 ### Comment on saura que c'est fini
 

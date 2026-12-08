@@ -10,7 +10,7 @@ use ki_ui::typo::Texte;
 
 use crate::formats::megabytes;
 use crate::icons::Icon;
-use crate::modules::{self, EtatCatalogue, Travail};
+use crate::modules::{self, EtatCatalogue, Genre, Travail};
 use crate::theme;
 use crate::ui::{self, Ton};
 use crate::KiApp;
@@ -66,21 +66,56 @@ impl KiApp {
             ui::bandeau(ui, Ton::Info, "Une aide à distance est en cours : RustDesk reste tel quel jusqu'à la fin.");
             ui.add_space(espace::L);
         }
+        self.modules.rafraichir();
         let travail = self.modules.travail();
         let occupe = self.modules.occupe();
+        let horizon = self.modules.horizon_present();
         for module in self.modules.a_montrer() {
             let installe = self.modules.installe(module.id).cloned();
             let propose = self.modules.propose(module.id).cloned();
-            ui::section(ui, Icon::Download, module.nom, Some(module.description), |ui| {
+            let icone = match module.genre {
+                Genre::Application => Icon::Headphones,
+                Genre::Installateur => Icon::Play,
+                Genre::Outil | Genre::PackHorizon => Icon::Download,
+            };
+            ui::section(ui, icone, module.nom, Some(module.description), |ui| {
                 // Où en est-on.
-                let etat = match (&installe, &propose) {
-                    (Some(i), Some(p)) if i.version == p.version => format!("Installé : {} (à jour)", i.version),
-                    (Some(i), Some(p)) => format!("Installé : {} — le serveur propose la {}", i.version, p.version),
-                    (Some(i), None) => format!("Installé : {} — ce serveur ne le propose plus", i.version),
-                    (None, Some(p)) => format!("Pas installé — version {}, {:.1} Mo", p.version, megabytes(p.taille)),
-                    (None, None) => String::new(),
+                let etat = match (module.genre, &installe, &propose) {
+                    (Genre::Installateur, ..) if horizon => "Installé sur ce PC : il se met à jour tout seul.".into(),
+                    (_, Some(i), Some(p)) if i.version == p.version => format!("Installé : {} (à jour)", i.version),
+                    (_, Some(i), Some(p)) => format!("Installé : {} — le serveur propose la {}", i.version, p.version),
+                    (_, Some(i), None) => format!("Installé : {} — ce serveur ne le propose plus", i.version),
+                    // La liste seule pèse quelques octets : les mods se
+                    // téléchargent avec elle.
+                    (Genre::PackHorizon, None, Some(p)) => format!("Pas installé — version {}", p.version),
+                    (_, None, Some(p)) => format!("Pas installé — version {}, {:.1} Mo", p.version, megabytes(p.taille)),
+                    (_, None, None) => String::new(),
                 };
                 ui.label(Texte::Corps.riche(ui, etat));
+                if module.genre == Genre::PackHorizon {
+                    let pose = match (self.modules.pack_applique(), &installe) {
+                        (Some(a), Some(i)) if a.version == i.version => {
+                            Some(format!("Posé dans Horizon : {} mods, dans son instance à part.", a.mods.len()))
+                        }
+                        (Some(a), _) => Some(format!("Dans Horizon, c'est encore la version {} du pack.", a.version)),
+                        (None, Some(_)) => Some("Pas encore posé dans Horizon.".into()),
+                        (None, None) => None,
+                    };
+                    if let Some(pose) = pose {
+                        ui::hint(ui, pose);
+                    }
+                    if !horizon {
+                        ui.add_space(espace::S);
+                        ui::bandeau(ui, Ton::Discret, "Installe d'abord Horizon : le pack se pose dans son lanceur.");
+                    }
+                }
+                if module.genre == Genre::Installateur && horizon {
+                    ui::hint(
+                        ui,
+                        "La première fois, Horizon te demande ton compte Microsoft et prépare le jeu \
+                         depuis ton Minecraft.",
+                    );
+                }
                 ui.add_space(espace::M);
 
                 // Le travail en cours sur ce module, ou son résultat.
@@ -108,20 +143,47 @@ impl KiApp {
                 }
 
                 ui.horizontal_wrapped(|ui| {
+                    if module.genre == Genre::Installateur {
+                        self.boutons_installateur(ui, module, propose.as_ref(), occupe, &ctx);
+                        return;
+                    }
+                    // Le pack ne s'installe que dans un Horizon déjà là.
+                    let possible = !occupe && (module.genre != Genre::PackHorizon || horizon);
                     match (&installe, &propose) {
                         (None, Some(p)) => {
                             let libelle = format!("Installer {}", p.version);
-                            if ui::Bouton::new(&libelle).icone(Icon::Download).principal().actif(!occupe).show(ui).clicked() {
+                            if ui::Bouton::new(&libelle).icone(Icon::Download).principal().actif(possible).show(ui).clicked() {
                                 self.modules.installer(module.id, &ctx);
                             }
                         }
                         (Some(i), Some(p)) if i.version != p.version => {
                             let libelle = format!("Passer à la {}", p.version);
-                            if ui::Bouton::new(&libelle).icone(Icon::ArrowDown).principal().actif(!occupe).show(ui).clicked() {
+                            if ui::Bouton::new(&libelle).icone(Icon::ArrowDown).principal().actif(possible).show(ui).clicked() {
                                 self.modules.installer(module.id, &ctx);
                             }
                         }
                         _ => {}
+                    }
+                    if module.genre == Genre::Application
+                        && installe.is_some()
+                        && ui::Bouton::new(&format!("Ouvrir {}", module.nom)).icone(Icon::Play).show(ui).clicked()
+                    {
+                        if let Err(e) = self.modules.ouvrir(module.id) {
+                            self.info = Some(e);
+                        }
+                    }
+                    if module.genre == Genre::PackHorizon && installe.is_some() && horizon {
+                        let a_poser = self.modules.pack_a_appliquer().is_some();
+                        let bouton = if a_poser {
+                            ui::Bouton::new("Poser dans Horizon").icone(Icon::ArrowDown).principal()
+                        } else {
+                            ui::Bouton::new("Reposer dans Horizon")
+                                .icone(Icon::Refresh)
+                                .bulle("remet les mods, la version du jeu et le serveur, si quelque chose a bougé")
+                        };
+                        if bouton.actif(!occupe).show(ui).clicked() {
+                            self.modules.appliquer(&ctx);
+                        }
                     }
                     if let Some(precedente) = self.modules.retour_possible(module.id) {
                         let libelle = format!("Revenir à la {precedente}");
@@ -135,13 +197,51 @@ impl KiApp {
                             self.modules.revenir(module.id, &ctx);
                         }
                     }
+                    let libelle = if module.genre == Genre::PackHorizon { "Retirer le pack" } else { "Désinstaller" };
                     if installe.is_some()
-                        && ui::Bouton::new("Désinstaller").icone(Icon::Trash).teinte(Ton::Danger).actif(!occupe).show(ui).clicked()
+                        && ui::Bouton::new(libelle).icone(Icon::Trash).teinte(Ton::Danger).actif(!occupe).show(ui).clicked()
                     {
                         self.modules.desinstaller(module.id, &ctx);
                     }
                 });
             });
+        }
+    }
+
+    /// Les gestes d'un logiciel qui s'installe par son propre programme
+    /// (Horizon) : l'installer s'il n'est pas là, sinon l'ouvrir, ou ouvrir
+    /// sa désinstallation.
+    fn boutons_installateur(
+        &mut self,
+        ui: &mut egui::Ui,
+        module: &modules::ModuleConnu,
+        propose: Option<&ki_modules::Entree>,
+        occupe: bool,
+        ctx: &egui::Context,
+    ) {
+        if !self.modules.horizon_present() {
+            if let Some(p) = propose {
+                let libelle = format!("Installer {}", p.version);
+                if ui::Bouton::new(&libelle).icone(Icon::Download).principal().actif(!occupe).show(ui).clicked() {
+                    self.modules.installer(module.id, ctx);
+                }
+            }
+            return;
+        }
+        if ui::Bouton::new(&format!("Ouvrir {}", module.nom)).icone(Icon::Play).principal().show(ui).clicked() {
+            if let Err(e) = self.modules.ouvrir(module.id) {
+                self.info = Some(e);
+            }
+        }
+        if ui::Bouton::new("Désinstaller…")
+            .icone(Icon::Trash)
+            .teinte(Ton::Danger)
+            .actif(!occupe)
+            .bulle("ouvre la désinstallation d'Horizon ; tes mondes restent")
+            .show(ui)
+            .clicked()
+        {
+            self.modules.desinstaller(module.id, ctx);
         }
     }
 

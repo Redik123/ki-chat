@@ -200,9 +200,6 @@ mod windows_seul {
     use ki_protocol::ConfigDepannage;
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-    };
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
         JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
@@ -217,21 +214,7 @@ mod windows_seul {
     /// ne pourrait pas se lancer à côté : son lancement n'afficherait que
     /// la fenêtre de l'autre.
     pub(crate) fn rustdesk_en_marche() -> bool {
-        unsafe {
-            let Ok(cliche) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-                return false;
-            };
-            let mut entree = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-            let mut encore = Process32FirstW(cliche, &mut entree).is_ok();
-            let mut trouve = false;
-            while encore && !trouve {
-                let fin = entree.szExeFile.iter().position(|&c| c == 0).unwrap_or(entree.szExeFile.len());
-                trouve = String::from_utf16_lossy(&entree.szExeFile[..fin]).eq_ignore_ascii_case("rustdesk.exe");
-                encore = Process32NextW(cliche, &mut entree).is_ok();
-            }
-            let _ = CloseHandle(cliche);
-            trouve
-        }
+        crate::modules::processus_en_marche("rustdesk.exe")
     }
 
     /// RustDesk est-il installé sur ce PC ? Alors il ignore la demande

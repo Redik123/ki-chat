@@ -86,7 +86,7 @@ pub(crate) fn regler(actif: bool) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-mod registre {
+pub(crate) mod registre {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
     use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
