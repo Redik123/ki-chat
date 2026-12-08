@@ -1,7 +1,11 @@
 # Construit l'image du serveur et la publie sur le registre de conteneurs de
-# GitHub (GHCR). C'est cette image que tire Portainer : une fois la stack en
-# place, mettre le serveur à jour ne demande plus rien d'autre que pousser
-# sur `main` (ou poser un tag).
+# GitHub (GHCR).
+#
+# Plus déclenché par les poussées depuis novembre 2026 : le serveur du groupe
+# tourne sur le VPS et son image se construit sur la forge
+# (.forgejo/workflows/serveur.yml, registre git.baws.fun). Ce workflow ne se
+# lance plus qu'à la main, pour une image de secours sur GHCR. Poussé sur
+# main, il rappelait aussi le webhook Portainer de l'ancien hébergement.
 #
 # Étiquettes produites :
 #   :latest        dernier commit de main
@@ -11,9 +15,6 @@
 name: docker
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 # Pas de filtre `paths` : sur une poussée de tag, GitHub l'évalue sur un diff
