@@ -241,8 +241,9 @@ fermée), bonne clé acceptée, relais qui fait passer des octets. Tout
 
 Essayé en vrai le 8 décembre : deux RustDesk configurés à la main
 (`ts.baws.fun` et la clé), prise en main réussie, passée par le relais
-(les deux PC derrière la même box). Reste : garder une copie de
-`id_ed25519` hors du VPS — le volume est l'identité du serveur.
+(les deux PC derrière la même box). Une copie de la clé du serveur
+(`id_ed25519`, l'identité du serveur) est gardée hors du VPS, chez
+drion.
 
 ### Côté publication
 
@@ -257,8 +258,7 @@ Essayé en vrai le 8 décembre : deux RustDesk configurés à la main
 
 ### Étapes
 
-1. ~~Le serveur RustDesk~~ : fait et essayé le 8 décembre (reste la
-   copie de la clé, voir plus haut).
+1. ~~Le serveur RustDesk~~ : fait et essayé le 8 décembre.
 2. **Le catalogue et le gestionnaire**, sous Windows, avec RustDesk seul :
    signer, vérifier, installer, mettre à jour, revenir en arrière,
    désinstaller.
