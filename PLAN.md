@@ -132,7 +132,7 @@ vu dans le code est marqué **vérifié** (sur `main` au 8 décembre).
   signé, qui commence lui aussi par `MZ`, serait accepté comme nouveau
   `ki-chat.exe`.
 
-### Le flux « Demander de l'aide » — écrit le 8 décembre, à essayer avec un pote
+### Le flux « Demander de l'aide » — écrit et essayé avec un pote le 8 décembre
 
 Sous Windows (`crates/client-gui/src/aide.rs`, `aide_ui.rs`,
 `rustdesk.rs` ; `crates/server/src/aide.rs`) :
@@ -147,7 +147,9 @@ Sous Windows (`crates/client-gui/src/aide.rs`, `aide_ui.rs`,
    `rustdesk-qs--<config>--.exe` pour l'élévation, que Windows fait
    confirmer au lancement. Le temps de la session, ki-chat pose dans
    `%APPDATA%\RustDesk\config\RustDesk2.toml` notre serveur, la
-   validation par clic et le mot de passe à usage unique, après en avoir
+   validation par clic, le mot de passe à usage unique et le son coupé
+   (sinon le dépanneur s'entend en écho : le PC du pote joue le vocal de
+   ki-chat, et RustDesk le lui renvoie), après en avoir
    gardé une copie (`%LOCALAPPDATA%\ki-chat\aide-a-distance`) qu'il remet
    à la fin — ou au démarrage suivant, si ki-chat s'est arrêté net.
 3. Un RustDesk déjà ouvert chez le pote (décision de drion : **lui faire
@@ -158,7 +160,10 @@ Sous Windows (`crates/client-gui/src/aide.rs`, `aide_ui.rs`,
 5. Le dépanneur clique **Prendre la main** : le serveur donne l'ID à cet
    appareil seul, qui lance `--connect <ID> --request-approval`. Chez le
    pote, RustDesk demande d'accepter. Un RustDesk du dépanneur réglé sur
-   un autre serveur raterait la connexion : sa fenêtre le signale.
+   un autre serveur raterait la connexion : sa fenêtre le signale. La
+   première fois qu'il aide ce PC, ki-chat met le clavier en mode
+   « Traduire » (`peers\<ID>.toml`) : un clavier suisse tape juste sur un
+   PC français ; ensuite, RustDesk garde le choix du dépanneur.
 6. La fin : **Terminer** d'un côté ou de l'autre, RustDesk fermé par le
    pote, 5 minutes sans réponse, départ du pote, fermeture de ki-chat.
    RustDesk tourne dans un job Windows : il s'arrête avec la session, ou
@@ -197,9 +202,6 @@ Ce qui en reste pour la suite :
   RustDesk : les antivirus signalent souvent à tort ce genre d'outil
   juste après une sortie (RustDesk 1.4.1 pour Android l'a été par
   Sophos).
-- **À régler une fois par drion sur GitHub**, avant le premier
-  catalogue : ajouter la règle de tag `modules-*` aux tags permis de
-  l'environnement `release` (`deploy/SIGNATURE.md`).
 
 Le serveur RustDesk n'a aucun lien avec le serveur ki-chat : il met les
 PC en relation et relaie, c'est tout.
@@ -232,8 +234,9 @@ drion.
 1. ~~Le serveur RustDesk~~ : fait et essayé le 8 décembre.
 2. ~~Le catalogue et le gestionnaire~~ : fait et essayé le 8 décembre.
 3. **Le flux « Demander de l'aide »**, sous Windows : écrit le
-   8 décembre ; reste l'essai avec un pote (build local), puis la
-   publication.
+   8 décembre, essayé le même jour avec un pote (build local, catalogue
+   `modules-1` publié) ; l'écho du vocal et le clavier corrigés ensuite.
+   Reste la publication.
 4. **macOS** : `.dmg`, autorisations guidées.
 5. **ki-studio** entre dans le catalogue, au même format.
 
@@ -246,7 +249,7 @@ drion.
 
 ### Ce qui reste ouvert
 
-- **À voir pendant l'essai avec un pote** : que le service lancé par
+- **À voir lors des prochains essais** : que le service lancé par
   l'élévation (hors du job de ki-chat) s'arrête bien avec la session ;
   un pote qui a RustDesk installé (son service à arrêter le temps de
   l'aide, puis à relancer) ; la connexion entre deux box différentes.

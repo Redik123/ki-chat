@@ -15,7 +15,11 @@
 //!   le même fichier qu'un RustDesk installé, et rien ne permet d'en
 //!   changer. Le temps de la session, ki-chat y pose la validation par
 //!   clic et notre serveur (`custom-rendezvous-server` primerait sur le
-//!   nom du fichier), après en avoir gardé une copie qu'il remet ensuite.
+//!   nom du fichier), et y coupe le son, après en avoir gardé une copie
+//!   qu'il remet ensuite.
+//! - Ce qu'il garde pour chaque PC distant vit dans
+//!   `%APPDATA%\RustDesk\config\peers\<ID>.toml` : côté dépanneur, ki-chat
+//!   y pose le clavier en mode « Traduire » la première fois.
 //! - `--get-id` écrit l'identifiant sur la sortie standard, après les
 //!   lignes du lanceur : la dernière ligne est la bonne.
 //! - `--connect <ID> --request-approval` : se connecter sans mot de passe,
@@ -57,7 +61,12 @@ pub(crate) fn nom_de_lancement(config: &ConfigDepannage, admin: bool) -> Option<
 
 /// Les options posées dans `[options]` le temps d'une session : notre
 /// serveur (le relais s'en déduit), la validation par clic, jamais de mot
-/// de passe permanent. `None` retire l'option.
+/// de passe permanent, et pas de son. `None` retire l'option.
+///
+/// Le son : le PC aidé joue le vocal de ki-chat, et RustDesk enverrait au
+/// dépanneur tout ce que ce PC fait entendre — sa propre voix comprise,
+/// avec du retard. Tous deux se parlent déjà dans ki-chat. `access-mode`
+/// retiré : à `full`, il ouvrirait le son malgré `enable-audio`.
 pub(crate) fn options_de_session(config: &ConfigDepannage) -> Vec<(&'static str, Option<String>)> {
     vec![
         ("custom-rendezvous-server", Some(config.hote.clone())),
@@ -66,6 +75,8 @@ pub(crate) fn options_de_session(config: &ConfigDepannage) -> Vec<(&'static str,
         ("api-server", None),
         ("approve-mode", Some("click".into())),
         ("verification-method", Some("use-temporary-password".into())),
+        ("access-mode", None),
+        ("enable-audio", Some("N".into())),
     ]
 }
 
@@ -433,12 +444,41 @@ mod windows_seul {
         super::id_dans_la_sortie(&texte).ok_or_else(|| anyhow::anyhow!("réponse illisible"))
     }
 
+    /// Les réglages que RustDesk garde pour un PC distant (taille de la
+    /// fenêtre, qualité, clavier…), à côté de `RustDesk2.toml`.
+    fn fichier_pair(id: &str) -> Option<PathBuf> {
+        let appdata = std::env::var_os("APPDATA")?;
+        Some(PathBuf::from(appdata).join("RustDesk").join("config").join("peers").join(format!("{id}.toml")))
+    }
+
+    /// La première fois qu'on aide un PC : le clavier en mode « Traduire »,
+    /// où ce sont les caractères tapés qui passent. Dans le mode par défaut,
+    /// ce sont les touches, que l'autre PC lit avec sa disposition : d'un
+    /// clavier suisse vers un français, un z devient un y. Ensuite, c'est le
+    /// choix du dépanneur que RustDesk garde dans ce fichier : on n'y touche
+    /// plus.
+    fn clavier_traduit(fichier: &Path) -> std::io::Result<()> {
+        if fichier.exists() {
+            return Ok(());
+        }
+        if let Some(dossier) = fichier.parent() {
+            std::fs::create_dir_all(dossier)?;
+        }
+        crate::modules::ecrire_atomique(fichier, b"keyboard_mode = 'translate'\n")
+    }
+
     /// Côté dépanneur : ouvre RustDesk vers `id`, en attendant que l'autre
     /// accepte. Pas de job : la fenêtre est à lui, il la ferme quand il veut.
     pub(crate) fn connecter(module: &Path, config: &ConfigDepannage, id: &str) -> anyhow::Result<()> {
         anyhow::ensure!(ki_protocol::id_rustdesk_valide(id), "identifiant RustDesk illisible");
         let nom = super::nom_de_lancement(config, false)
             .ok_or_else(|| anyhow::anyhow!("configuration RustDesk impossible à écrire dans un nom de fichier"))?;
+        // Sans ce réglage, la session marche quand même : l'échec se note.
+        if let Some(fichier) = fichier_pair(id) {
+            if let Err(e) = clavier_traduit(&fichier) {
+                tracing::warn!("aide à distance : mode clavier non posé ({e})");
+            }
+        }
         let lanceur = lanceur(module, &nom)?;
         std::process::Command::new(&lanceur)
             .args(["--connect", id, "--request-approval"])
@@ -446,6 +486,27 @@ mod windows_seul {
             .spawn()
             .map_err(|e| anyhow::anyhow!("RustDesk ne s'est pas lancé ({e})"))?;
         Ok(())
+    }
+
+    #[cfg(test)]
+    mod essais {
+        use super::*;
+
+        #[test]
+        fn le_clavier_traduit_se_pose_une_fois_sans_ecraser_un_choix() {
+            let dossier = std::env::temp_dir().join(format!("ki-chat-pairs-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dossier);
+            // Le dossier des pairs n'existe pas encore : il se crée.
+            let nouveau = dossier.join("peers").join("123456789.toml");
+            clavier_traduit(&nouveau).unwrap();
+            assert_eq!(std::fs::read_to_string(&nouveau).unwrap(), "keyboard_mode = 'translate'\n");
+            // Un PC déjà vu garde le mode que le dépanneur a choisi.
+            let connu = dossier.join("peers").join("987654321.toml");
+            std::fs::write(&connu, "keyboard_mode = 'map'\n").unwrap();
+            clavier_traduit(&connu).unwrap();
+            assert_eq!(std::fs::read_to_string(&connu).unwrap(), "keyboard_mode = 'map'\n");
+            let _ = std::fs::remove_dir_all(&dossier);
+        }
     }
 }
 
@@ -499,13 +560,14 @@ mod tests {
 
     #[test]
     fn les_options_se_posent_sans_toucher_au_reste() {
-        let avant = "rendezvous_server = 'rs-ny.rustdesk.com:21116'\nnat_type = 1\n\n[options]\nkey = 'ancienne'\nav1-test = 'Y'\nrelay-server = 'ailleurs.fr'\n";
+        let avant = "rendezvous_server = 'rs-ny.rustdesk.com:21116'\nnat_type = 1\n\n[options]\nkey = 'ancienne'\nav1-test = 'Y'\n\
+                     relay-server = 'ailleurs.fr'\naccess-mode = 'full'\nenable-audio = 'Y'\n";
         let apres = poser_options(avant, &options_de_session(&config()));
         assert_eq!(
             apres,
             "rendezvous_server = 'rs-ny.rustdesk.com:21116'\nnat_type = 1\n\n[options]\nav1-test = 'Y'\n\
              custom-rendezvous-server = 'ts.baws.fun'\nkey = 'OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw='\n\
-             approve-mode = 'click'\nverification-method = 'use-temporary-password'\n"
+             approve-mode = 'click'\nverification-method = 'use-temporary-password'\nenable-audio = 'N'\n"
         );
         // Deux fois de suite : rien ne se double.
         assert_eq!(poser_options(&apres, &options_de_session(&config())), apres);
