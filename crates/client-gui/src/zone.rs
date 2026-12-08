@@ -410,16 +410,14 @@ impl Zone {
     /// fenêtre derrière un jeu se voit, et l'interface s'y redessinait vingt
     /// fois par seconde pour personne.
     pub fn hors_de_vue(&self) -> bool {
-        if self.reduite() {
-            return true;
-        }
+        // Hors de Windows, l'occultation n'est pas lue : réduite ou non.
         #[cfg(windows)]
         {
-            natif::recouverte(self.hwnd)
+            self.reduite() || natif::recouverte(self.hwnd)
         }
         #[cfg(not(windows))]
         {
-            false
+            self.reduite()
         }
     }
 

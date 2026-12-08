@@ -238,8 +238,12 @@ jobs:
             exit 1
           fi
 
+      # L'action tourne dans son propre conteneur : `rust-version` y installe
+      # le compilateur que rust-toolchain.toml réclame, sinon cargo s'arrête
+      # sur une version absente.
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
+          rust-version: ${{ env.RUST_TOOLCHAIN }}
           command: check
           arguments: --all-features
       # L'appli Android et son propre Cargo.lock (près de six cents crates
@@ -247,6 +251,7 @@ jobs:
       # dépendances propres à Android passeraient au travers.
       - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
         with:
+          rust-version: ${{ env.RUST_TOOLCHAIN }}
           manifest-path: crates/mobile/Cargo.toml
           command: check
           arguments: --all-features --target aarch64-linux-android
@@ -281,11 +286,17 @@ jobs:
           # cargo-fuzz lui-même vit dans ~/.cargo/bin, que le cache garde.
           cache-bin: true
 
+      # rust-toolchain.toml fixe la version stable du dépôt ; le fuzzing,
+      # lui, veut nightly : la variable passe devant le fichier.
       - name: Installer cargo-fuzz
+        env:
+          RUSTUP_TOOLCHAIN: nightly
         run: command -v cargo-fuzz >/dev/null || cargo install cargo-fuzz --locked
 
       - name: Fuzzer chaque cible une minute
         working-directory: crates/protocol
+        env:
+          RUSTUP_TOOLCHAIN: nightly
         run: |
           for cible in texte image datagrammes messages; do
             echo "::group::$cible"
