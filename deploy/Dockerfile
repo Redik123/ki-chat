@@ -13,7 +13,7 @@
 # (.forgejo/workflows/serveur.yml) ; rust-toolchain.toml reste hors du
 # contexte de build (.dockerignore), sinon rustup y installerait les cibles
 # Windows et Android.
-FROM --platform=$BUILDPLATFORM rust:1.100.0-slim-bookworm AS base
+FROM --platform=$BUILDPLATFORM rust:1.100.1-slim-bookworm AS base
 ARG TARGETPLATFORM
 WORKDIR /src
 

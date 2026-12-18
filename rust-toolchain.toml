@@ -6,7 +6,7 @@
 # rustup installe tout seul cette version et les cibles ci-dessous la
 # première fois qu'on lance cargo dans le dépôt.
 [toolchain]
-channel = "1.100.0"
+channel = "1.100.1"
 profile = "minimal"
 components = ["clippy", "rustfmt"]
 targets = ["x86_64-pc-windows-msvc", "aarch64-linux-android", "armv7-linux-androideabi"]
