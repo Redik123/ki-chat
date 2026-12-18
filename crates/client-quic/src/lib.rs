@@ -458,10 +458,17 @@ fn resolve(addr: &str) -> anyhow::Result<(String, SocketAddr)> {
         },
         None => (host_port.to_string(), DEFAULT_PORT),
     };
-    let sockaddr = (host.as_str(), port)
-        .to_socket_addrs()
-        .context("résolution DNS")?
-        .next()
+    // La socket du client est liée en IPv4 (`0.0.0.0:0`) : une adresse IPv6
+    // rendue en premier par le DNS ferait échouer la connexion sans jamais
+    // essayer l'IPv4 qui la suit. On prend donc la première IPv4, et à défaut
+    // la première adresse tout court (l'erreur dira alors pourquoi).
+    let adresses: Vec<SocketAddr> =
+        (host.as_str(), port).to_socket_addrs().context("résolution DNS")?.collect();
+    let sockaddr = adresses
+        .iter()
+        .find(|a| a.is_ipv4())
+        .or_else(|| adresses.first())
+        .copied()
         .ok_or_else(|| anyhow::anyhow!("impossible de résoudre {host}"))?;
     Ok((host, sockaddr))
 }

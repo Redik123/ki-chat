@@ -6,7 +6,7 @@ use crate::{
     cartes, net, partage, photos, porte_ui, safe_name, safe_server_info, secours, servers, sfx,
     KiApp, NonLu, HISTORIQUE_PREMIERE_PAGE, MES_COMPTES_MAX,
 };
-use crate::fil::{clean_record, clean_reply, reaction_locale};
+use crate::fil::{clean_record, reaction_locale};
 use crate::membres::{couleur_de_membre, est_bot, PassageDePalier};
 use crate::ui::Ton;
 use crate::salons::VoicePrompt;
@@ -421,15 +421,17 @@ impl KiApp {
                         self.programmer_lu(c);
                     }
                 }
-                self.session.messages.push(ChatRecord {
+                // Même assainissement que l'historique et les éditions :
+                // un message s'affiche pareil en direct et après rechargement.
+                self.session.messages.push(clean_record(ChatRecord {
                     user_id,
                     username,
                     text,
                     ts,
-                    reply_to: reply_to.map(clean_reply),
+                    reply_to,
                     reactions: Vec::new(),
                     edited: false,
-                });
+                }));
                 if self.session.messages.len() > 500 {
                     self.session.messages.remove(0);
                 }

@@ -588,14 +588,21 @@ pub(crate) fn assembler(
     let dossier = racine.join(&file_id);
     std::fs::create_dir_all(&dossier).map_err(|e| e.to_string())?;
     let cible = dossier.join(nom);
-    {
-        let mut sortie = std::fs::File::create(&cible).map_err(|e| e.to_string())?;
+    let copie = (|| -> std::io::Result<()> {
+        let mut sortie = std::fs::File::create(&cible)?;
         for m in &morceaux {
-            let mut entree = std::fs::File::open(m).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entree, &mut sortie).map_err(|e| e.to_string())?;
+            let mut entree = std::fs::File::open(m)?;
+            std::io::copy(&mut entree, &mut sortie)?;
         }
-    }
+        Ok(())
+    })();
     let _ = std::fs::remove_dir_all(partiel);
+    if let Err(e) = copie {
+        // Disque plein en cours de route : le fichier à moitié assemblé
+        // compterait dans le stock jusqu'à la purge, au pire moment.
+        let _ = std::fs::remove_dir_all(&dossier);
+        return Err(e.to_string());
+    }
     Ok((file_id, dossier, total))
 }
 

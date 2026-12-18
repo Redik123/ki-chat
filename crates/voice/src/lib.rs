@@ -1773,6 +1773,19 @@ fn recv_loop(sh: Arc<Shared>, incoming: std::sync::mpsc::Receiver<bytes::Bytes>)
         if queue_en_attente {
             queue_en_attente = liberer_les_queues(&sh);
         }
+        // Purge les émetteurs silencieux depuis > 5 s. Faite avant de
+        // regarder le paquet, pour tourner aussi quand plus rien n'arrive :
+        // sinon les décodeurs des derniers locuteurs resteraient en mémoire,
+        // et mixés à vide, tant que le salon se tait.
+        if last_prune.elapsed() > Duration::from_secs(5) {
+            let mut receivers = sh.receivers.lock().unwrap();
+            receivers.retain(|_, r| r.last_activity().elapsed() < Duration::from_secs(5));
+            // Les deux cartes restent alignées : un tampon oublié ici
+            // continuerait d'être mixé alors que son locuteur est parti.
+            let mut playouts = sh.playouts.lock().unwrap();
+            playouts.retain(|id, _| receivers.contains_key(id));
+            last_prune = Instant::now();
+        }
         let Some(dat) = dat else { continue };
         let Some(pkt) = parse_voice_packet(&dat) else { continue };
         if pkt.payload.is_empty() {
@@ -1810,16 +1823,6 @@ fn recv_loop(sh: Arc<Shared>, incoming: std::sync::mpsc::Receiver<bytes::Bytes>)
         }
         if let Some(playout) = fresh {
             sh.playouts.lock().unwrap().insert(pkt.id, playout);
-        }
-
-        // Purge les émetteurs silencieux depuis > 5 s.
-        if last_prune.elapsed() > Duration::from_secs(5) {
-            receivers.retain(|_, r| r.last_activity().elapsed() < Duration::from_secs(5));
-            // Les deux cartes restent alignées : un tampon oublié ici
-            // continuerait d'être mixé alors que son locuteur est parti.
-            let mut playouts = sh.playouts.lock().unwrap();
-            playouts.retain(|id, _| receivers.contains_key(id));
-            last_prune = Instant::now();
         }
     }
 }
@@ -3817,7 +3820,9 @@ fn playback_loop(
         let my_signature = device_signature(device_name.as_deref(), false, native);
         let mut my_gen = native_generation();
         while !is_shutdown(&sh) {
-            std::thread::sleep(Duration::from_millis(500));
+            // Écourtée à l'arrêt : sinon quitter le vocal attendrait jusqu'à
+            // une demi-seconde derrière cette surveillance.
+            sleep_unless_shutdown(&sh, Duration::from_millis(500));
             // Réinitialisation demandée : rouvrir, comme un rebranchement.
             if sh.audio_reset.load(Ordering::Relaxed) != my_epoch {
                 tracing::info!("réinitialisation audio demandée — réouverture de la sortie");
@@ -3927,7 +3932,7 @@ fn boucle_micro_jeux(sh: Arc<Shared>, cable: String, native: bool) {
         let mut vu = ticks.load(Ordering::Relaxed);
         let mut immobile = 0u32;
         while !is_shutdown(&sh) {
-            std::thread::sleep(Duration::from_millis(500));
+            sleep_unless_shutdown(&sh, Duration::from_millis(500));
             let maintenant = ticks.load(Ordering::Relaxed);
             immobile = if maintenant == vu { immobile + 1 } else { 0 };
             vu = maintenant;

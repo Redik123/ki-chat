@@ -1122,7 +1122,7 @@ fn writer_loop(
                     continue;
                 };
                 let debut = log.len;
-                if let Err(e) = writeln!(log.file, "{line}") {
+                if let Err(e) = ecrire_ligne(&mut log.file, &line) {
                     tracing::error!("écriture de l'historique du salon {channel} impossible : {e}");
                     // Position inconnue après un échec partiel : on cesse
                     // d'indexer ce salon plutôt que de mentir sur des
@@ -1160,7 +1160,7 @@ fn writer_loop(
                     continue;
                 };
                 let debut = log.len;
-                if let Err(e) = writeln!(log.file, "{line}") {
+                if let Err(e) = ecrire_ligne(&mut log.file, &line) {
                     tracing::error!("écriture d'un événement du salon {channel} impossible : {e}");
                     log.len = match log.file.metadata().map(|m| m.len()) {
                         Ok(n) => n,
@@ -1209,6 +1209,16 @@ enum WriteCmd {
 struct Log {
     file: File,
     len: u64,
+}
+
+/// Écrit une ligne du journal en UN appel : `writeln!` sur un fichier nu en
+/// fait deux (le texte, puis le saut de ligne), et un disque plein entre les
+/// deux collerait la ligne suivante à celle-ci, les rendant illisibles.
+fn ecrire_ligne(fichier: &mut std::fs::File, ligne: &str) -> std::io::Result<()> {
+    let mut tampon = Vec::with_capacity(ligne.len() + 1);
+    tampon.extend_from_slice(ligne.as_bytes());
+    tampon.push(b'\n');
+    fichier.write_all(&tampon)
 }
 
 #[cfg(test)]

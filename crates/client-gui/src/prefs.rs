@@ -146,19 +146,61 @@ pub fn copies(dossier: &Path) -> Vec<PathBuf> {
     liste.into_iter().map(|(_, chemin)| chemin).collect()
 }
 
+/// Le double des derniers réglages lisibles, à côté du fichier
+/// (`app.bon.ron` pour `app.ron`).
+fn derniere_bonne(chemin: &Path) -> PathBuf {
+    chemin.with_extension("bon.ron")
+}
+
+/// Met le double à jour : copie à côté, puis renommage, pour qu'il ne soit
+/// jamais lui-même à moitié écrit.
+fn garder_la_bonne(chemin: &Path, bonne: &Path) {
+    let temporaire = bonne.with_extension("ron.tmp");
+    let fait = std::fs::copy(chemin, &temporaire).and_then(|_| std::fs::rename(&temporaire, bonne));
+    if let Err(e) = fait {
+        let _ = std::fs::remove_file(&temporaire);
+        tracing::warn!("double des réglages non écrit : {e}");
+    }
+}
+
 /// À faire avant qu'eframe n'ouvre le fichier : garder une copie des
 /// réglages quand ki-chat a changé de version depuis qu'ils ont été écrits,
 /// puis les migrer. Rien de tout cela n'empêche de démarrer : un échec se
 /// dit au journal, et l'appli s'ouvre.
 pub fn avant_demarrage(chemin: &Path, appli: &str) {
+    let bonne = derniere_bonne(chemin);
     let mut table = match lire(chemin) {
-        Ok(t) => t,
+        Ok(t) => {
+            // Lisibles : on en garde un double. eframe réécrit ce fichier en
+            // le vidant d'abord ; un arrêt brutal à ce moment-là le laisse
+            // tronqué, et l'appli repartirait de zéro sans rien dire.
+            garder_la_bonne(chemin, &bonne);
+            t
+        }
         // Pas de fichier : première ouverture, rien à garder.
         Err(_) if !chemin.exists() => return,
-        Err(e) => {
-            tracing::warn!("réglages illisibles ({e}) : ni copie ni migration");
-            return;
-        }
+        Err(e) => match lire(&bonne) {
+            Ok(t) => {
+                let abimee = chemin.with_extension("illisible.ron");
+                let _ = std::fs::copy(chemin, &abimee);
+                match std::fs::copy(&bonne, chemin) {
+                    Ok(_) => tracing::warn!(
+                        "réglages illisibles ({e}) : repris de la dernière copie lisible ; \
+                         le fichier abîmé est gardé dans {}",
+                        abimee.display()
+                    ),
+                    Err(e2) => {
+                        tracing::warn!("réglages illisibles ({e}), et leur copie n'a pas pu être remise : {e2}");
+                        return;
+                    }
+                }
+                t
+            }
+            Err(_) => {
+                tracing::warn!("réglages illisibles ({e}) : ni copie ni migration");
+                return;
+            }
+        },
     };
     let quittee = table.get(CLE_APPLI).cloned().unwrap_or_default();
     if quittee != appli {
@@ -437,6 +479,27 @@ mod tests {
         assert_eq!(lire(&chemin).unwrap(), reglages);
         // Rien ne traîne à côté.
         assert!(!dossier.join("app.ron.tmp").exists());
+        std::fs::remove_dir_all(&dossier).unwrap();
+    }
+
+    #[test]
+    fn des_reglages_tronques_repartent_du_double() {
+        let dossier = banc("double");
+        let chemin = dossier.join("app.ron");
+        ecrire(&chemin, &table(&[("sfx_volume", "0.4"), ("servers", CARNET)])).unwrap();
+        // Une ouverture normale pose le double.
+        avant_demarrage(&chemin, "0.2.3");
+        let bonne = dossier.join("app.bon.ron");
+        assert!(bonne.exists());
+        let attendus = lire(&chemin).unwrap();
+        // Arrêt brutal pendant l'écriture : le fichier reste tronqué.
+        let texte = std::fs::read_to_string(&chemin).unwrap();
+        std::fs::write(&chemin, &texte[..texte.len() / 2]).unwrap();
+        assert!(lire(&chemin).is_err());
+        avant_demarrage(&chemin, "0.2.3");
+        // Les réglages sont revenus, et le fichier abîmé est gardé à côté.
+        assert_eq!(lire(&chemin).unwrap(), attendus);
+        assert!(dossier.join("app.illisible.ron").exists());
         std::fs::remove_dir_all(&dossier).unwrap();
     }
 
