@@ -197,6 +197,7 @@ fn main() -> eframe::Result {
     if relances > 0 {
         tracing::info!("instance relancée automatiquement (tentative {relances})");
     }
+    perf::noter_memoire();
     // Pour essayer la relance après un plantage, en version de développement
     // seulement : `KI_ESSAI_PLANTAGE=20` fait paniquer un fil au bout de
     // vingt secondes — une fois : le successeur, lui, ne replante pas.

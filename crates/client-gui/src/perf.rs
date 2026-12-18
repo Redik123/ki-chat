@@ -211,9 +211,93 @@ impl Perf {
     }
 }
 
+/// La mémoire de ki-chat et celle du PC, en Mo.
+pub(crate) struct Memoire {
+    /// Tout ce que ki-chat s'est réservé, en RAM ou non : la mémoire que
+    /// les pilotes chargés dans ki-chat (OpenGL, son) gardent y compte.
+    pub(crate) reservee_mo: u64,
+    /// La part de cette réserve qui occupe vraiment la RAM : le chiffre
+    /// « Mémoire » du Gestionnaire des tâches.
+    pub(crate) en_ram_mo: u64,
+    /// La mémoire physique encore libre du PC.
+    pub(crate) libre_mo: u64,
+}
+
+#[cfg(windows)]
+pub(crate) fn memoire() -> Option<Memoire> {
+    use windows::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
+    };
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    const MO: u64 = 1024 * 1024;
+    // SAFETY: les deux structures sont à nous, de la taille annoncée dans
+    // `cb` et `dwLength` ; Windows ne fait qu'y écrire.
+    unsafe {
+        let mut processus = PROCESS_MEMORY_COUNTERS_EX2 {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32,
+            ..Default::default()
+        };
+        GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            &mut processus as *mut _ as *mut PROCESS_MEMORY_COUNTERS,
+            processus.cb,
+        )
+        .ok()?;
+        let mut systeme = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        GlobalMemoryStatusEx(&mut systeme).ok()?;
+        Some(Memoire {
+            reservee_mo: processus.PrivateUsage as u64 / MO,
+            en_ram_mo: processus.PrivateWorkingSetSize as u64 / MO,
+            libre_mo: systeme.ullAvailPhys / MO,
+        })
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn memoire() -> Option<Memoire> {
+    None
+}
+
+/// Toutes les quinze minutes, la mémoire de ki-chat au journal.
+///
+/// Le 18/12/2026, un ki-chat ouvert depuis quatre jours montrait 316 Mo au
+/// Gestionnaire des tâches, dont environ 220 Mo à la réserve du pilote
+/// OpenGL de NVIDIA (752 Mo engagés), et aucune ligne du journal ne disait
+/// quand elle avait grossi. Celle-ci le dira. Un fil qui dort plutôt qu'une
+/// horloge dans l'interface : au repos, l'interface ne peint rien.
+pub(crate) fn noter_memoire() {
+    const PAS: Duration = Duration::from_secs(15 * 60);
+    let lance = std::thread::Builder::new().name("memoire".into()).spawn(|| loop {
+        std::thread::sleep(PAS);
+        if let Some(m) = memoire() {
+            tracing::info!(
+                "mémoire : ki-chat {} Mo en RAM, {} Mo réservés · {} Mo libres sur le PC",
+                m.en_ram_mo,
+                m.reservee_mo,
+                m.libre_mo
+            );
+        }
+    });
+    if let Err(e) = lance {
+        tracing::warn!("mémoire : le fil de relevé ne démarre pas ({e})");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ce qui occupe la RAM fait partie de ce qui est réservé : l'inverse
+    /// voudrait dire que les deux champs sont lus de travers.
+    #[cfg(windows)]
+    #[test]
+    fn la_memoire_en_ram_tient_dans_la_reserve() {
+        let m = memoire().expect("mémoire lisible");
+        assert!(m.en_ram_mo >= 1, "en RAM {} Mo", m.en_ram_mo);
+        assert!(m.en_ram_mo <= m.reservee_mo, "en RAM {} Mo, réservés {} Mo", m.en_ram_mo, m.reservee_mo);
+        assert!(m.libre_mo >= 1, "libre {} Mo", m.libre_mo);
+    }
 
     /// Les quantiles doivent voir l'à-coup qu'une moyenne noierait : c'est
     /// toute la raison de ne pas garder une moyenne.

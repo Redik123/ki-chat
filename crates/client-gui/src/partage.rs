@@ -995,34 +995,8 @@ fn cle_de_bascule(autre: &Attente, lu_pts: Option<u64>) -> Option<u64> {
 /// La mémoire privée de ki-chat et la mémoire physique encore libre du PC,
 /// en Mo : dans le bilan du spectateur, de quoi voir si un PC qui gèle en
 /// plein stream manquait de mémoire.
-#[cfg(windows)]
 fn memoire_mo() -> Option<(u64, u64)> {
-    use windows::Win32::System::ProcessStatus::{
-        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
-    };
-    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    use windows::Win32::System::Threading::GetCurrentProcess;
-    const MO: u64 = 1024 * 1024;
-    unsafe {
-        let mut processus = PROCESS_MEMORY_COUNTERS_EX {
-            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
-            ..Default::default()
-        };
-        GetProcessMemoryInfo(
-            GetCurrentProcess(),
-            &mut processus as *mut _ as *mut PROCESS_MEMORY_COUNTERS,
-            processus.cb,
-        )
-        .ok()?;
-        let mut systeme = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-        GlobalMemoryStatusEx(&mut systeme).ok()?;
-        Some((processus.PrivateUsage as u64 / MO, systeme.ullAvailPhys / MO))
-    }
-}
-
-#[cfg(not(windows))]
-fn memoire_mo() -> Option<(u64, u64)> {
-    None
+    crate::perf::memoire().map(|m| (m.reservee_mo, m.libre_mo))
 }
 
 /// La trame clé où sauter quand le décodage ne suit pas : la dernière en
