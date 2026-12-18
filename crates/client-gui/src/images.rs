@@ -30,7 +30,28 @@ const MAX_BYTES: usize = 12 * 1024 * 1024;
 /// Côté maximal admis par le décodeur.
 const MAX_PX: u32 = 8_000;
 /// Nombre d'aperçus gardés en mémoire.
-const MAX_CACHED: usize = 40;
+const MAX_CACHED: usize = 120;
+/// Ce qu'un aperçu garde de l'image, au plus : deux fois le cadre où le fil
+/// le montre (420 × 320 points), pour rester net sur un écran dense.
+///
+/// L'image entière était montée telle quelle : une capture d'écran de
+/// 2560 × 1440 pesait 15 Mo de texture pour une vignette de 420 points, et
+/// le pilote OpenGL en garde autant de son côté. Au banc (18/12/2026, pilote
+/// NVIDIA 32.0.16.2140), dix-sept captures montées réservaient 418 Mo de plus
+/// dont 144 en RAM ; réduites à 800 × 450, 48 et 29.
+const APERCU_MAX: [u32; 2] = [840, 640];
+/// Un aperçu que le fil ne montre plus depuis ce temps s'en va, texture
+/// comprise ; il se recharge s'il revient à l'écran.
+const OUBLI_APERCU: Duration = Duration::from_secs(600);
+/// L'image entière ne sert qu'à la visionneuse : elle s'en va dès qu'on l'a
+/// fermée ou qu'on est passé à une autre.
+const OUBLI_ENTIERE: Duration = Duration::from_secs(20);
+/// Un aperçu demandé il y a moins longtemps que ça est à l'écran.
+const A_L_ECRAN: Duration = Duration::from_secs(2);
+/// Devant l'adresse, dans la clé du cache : l'image entière.
+const CLE_ENTIERE: &str = "entiere\u{1f}";
+/// Les tailles d'aperçus retenues au plus (seize octets chacune).
+const TAILLES_MAX: usize = 4096;
 /// Temps accordé à un téléchargement.
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Une animation ne dépasse pas ça, toutes images confondues : au-delà, on
@@ -42,10 +63,12 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// en réclamait 192 Mo, et quarante liens vers lui dans un seul message,
 /// 7,7 Go chez chaque membre qui ouvrait le salon.
 const MAX_PIXELS_ANIMATION: u64 = 16_000_000;
-/// Ce que tous les aperçus montés peuvent peser ensemble, en pixels (256 Mo
-/// en RGBA) : au-delà, les plus anciens sont évincés. Le plafond en nombre
-/// d'aperçus ne disait rien de leur poids.
-const BUDGET_PIXELS: u64 = 64_000_000;
+/// Ce que tous les aperçus montés peuvent peser ensemble, en pixels (96 Mo
+/// en RGBA) : au-delà, ceux qu'on a vus il y a le plus longtemps sont
+/// évincés. Les aperçus fixes sont réduits ([`APERCU_MAX`]) et n'y arrivent
+/// pas ; ce sont les images animées qui pèsent. L'image entière de la
+/// visionneuse n'y compte pas : il n'y en a qu'une ou deux à la fois.
+const BUDGET_PIXELS: u64 = 24_000_000;
 /// Décodages simultanés, tous aperçus confondus : chacun tient ses images
 /// en mémoire le temps du décodage.
 const DECODAGES_MAX: usize = 2;
@@ -111,6 +134,9 @@ pub enum Decodee {
 /// borné à 8000 px et 64 Mio d'allocation, il pouvait figer la fenêtre
 /// plusieurs secondes à l'arrivée d'une photo un peu grande. Le fil qui a
 /// téléchargé, lui, n'a plus rien à faire — c'est là que ça se passe.
+///
+/// L'« adresse » est la clé du cache : celle du salon, précédée de
+/// [`CLE_ENTIERE`] pour l'image entière.
 type Delivery = (String, Option<Decodee>);
 /// Une fiche de vidéo lue : l'adresse de la fiche, et son contenu (`None`
 /// = pas de fiche, ou serveur injoignable).
@@ -128,11 +154,18 @@ pub enum EtatMeta {
     Absente,
 }
 
+/// Un aperçu au cache, et la dernière fois qu'on l'a demandé.
+struct Entree {
+    apercu: Preview,
+    vu: Instant,
+}
+
 #[derive(Default)]
 pub struct Previews {
-    cache: HashMap<String, Preview>,
-    /// Ordre d'arrivée, pour évincer les plus anciennes.
-    order: Vec<String>,
+    cache: HashMap<String, Entree>,
+    /// La taille de chaque aperçu déjà monté, par adresse : rechargé après
+    /// un oubli, il réserve sa place dans le fil au lieu de le faire sauter.
+    tailles: HashMap<String, [usize; 2]>,
     incoming: Arc<Mutex<Vec<Delivery>>>,
     /// Les fiches de vidéos, par adresse de fiche, et l'heure de la lecture.
     metas: HashMap<String, (EtatMeta, Instant)>,
@@ -161,7 +194,7 @@ impl Previews {
         }
         self.origin = Some(origin);
         self.cache.clear();
-        self.order.clear();
+        self.tailles.clear();
         self.metas.clear();
         self.metas_en_vol.clear();
     }
@@ -205,24 +238,48 @@ impl Previews {
             .then(|| url.replacen("http://", "https://", 1))
     }
 
-    /// Tient le budget en pixels de tout ce qui est monté ([`BUDGET_PIXELS`])
-    /// : au-delà, les aperçus les plus anciens redeviennent « trop lourds ».
-    /// Ils restent au cache, sans image : les en retirer relancerait leur
-    /// téléchargement à chaque image tant qu'ils sont visibles.
+    /// Tient le budget en pixels des aperçus montés ([`BUDGET_PIXELS`]) :
+    /// au-delà, ceux qu'on a vus il y a le plus longtemps s'en vont. Un
+    /// aperçu hors de l'écran quitte le cache et se rechargera ; un aperçu à
+    /// l'écran y reste, sans image (« trop lourd ») : l'en retirer
+    /// relancerait son téléchargement à chaque image.
     fn tenir_le_budget(&mut self) {
-        let mut total: u64 = self.cache.values().map(poids).sum();
-        for url in &self.order {
+        let mut total: u64 = 0;
+        let mut montes: Vec<(Instant, String, u64)> = Vec::new();
+        for (cle, entree) in &self.cache {
+            let p = poids(&entree.apercu);
+            if p > 0 && !cle.starts_with(CLE_ENTIERE) {
+                total += p;
+                montes.push((entree.vu, cle.clone(), p));
+            }
+        }
+        if total <= BUDGET_PIXELS {
+            return;
+        }
+        montes.sort_unstable();
+        for (vu, cle, p) in montes {
             if total <= BUDGET_PIXELS {
                 break;
             }
-            if let Some(apercu) = self.cache.get_mut(url) {
-                let p = poids(apercu);
-                if p > 0 {
-                    *apercu = Preview::Failed;
-                    total -= p;
+            if vu.elapsed() < A_L_ECRAN {
+                if let Some(entree) = self.cache.get_mut(&cle) {
+                    entree.apercu = Preview::Failed;
                 }
+            } else {
+                self.cache.remove(&cle);
             }
+            total -= p;
         }
+    }
+
+    /// Oublie ce qu'on ne montre plus : la texture part avec l'entrée, et le
+    /// pilote graphique rend sa place. Un échec s'oublie aussi, ce qui lui
+    /// donne une nouvelle chance la prochaine fois qu'on passe devant.
+    fn oublier_les_perdus_de_vue(&mut self) {
+        self.cache.retain(|cle, entree| {
+            let delai = if cle.starts_with(CLE_ENTIERE) { OUBLI_ENTIERE } else { OUBLI_APERCU };
+            matches!(entree.apercu, Preview::Loading) || entree.vu.elapsed() < delai
+        });
     }
 
     /// Monte en textures les images arrivées depuis le dernier rendu.
@@ -236,9 +293,9 @@ impl Previews {
             // orpheline : on a changé de serveur pendant le téléchargement.
             // L'insérer créerait une texture que rien ne compte, donc que rien
             // n'évincera jamais — une fuite de mémoire graphique.
-            if !self.cache.contains_key(&url) {
+            let Some(vu) = self.cache.get(&url).map(|e| e.vu) else {
                 continue;
-            }
+            };
             let state = match image {
                 Some(Decodee::Fixe(image)) => Preview::Ready(ctx.load_texture(
                     format!("apercu-{url}"),
@@ -263,9 +320,16 @@ impl Previews {
                 }
                 None => Preview::Failed,
             };
-            self.cache.insert(url, state);
+            if let Some(taille) = taille(&state).filter(|_| !url.starts_with(CLE_ENTIERE)) {
+                if self.tailles.len() >= TAILLES_MAX {
+                    self.tailles.clear();
+                }
+                self.tailles.insert(url.clone(), taille);
+            }
+            self.cache.insert(url, Entree { apercu: state, vu });
             self.tenir_le_budget();
         }
+        self.oublier_les_perdus_de_vue();
         let metas = std::mem::take(&mut *self.incoming_metas.lock().unwrap());
         for (url, meta) in metas {
             // Une fiche qu'on n'attendait plus : on a changé de serveur
@@ -304,13 +368,30 @@ impl Previews {
         }
     }
 
-    /// État d'un aperçu, en lançant son téléchargement si besoin.
+    /// État d'un aperçu, en lançant son téléchargement si besoin. L'image
+    /// y est réduite à [`APERCU_MAX`] : c'est ce que le fil montre.
     pub fn get(&mut self, ctx: &egui::Context, url: &str) -> Option<Preview> {
+        self.demander(ctx, url, false)
+    }
+
+    /// L'image entière, pour la visionneuse.
+    pub fn entiere(&mut self, ctx: &egui::Context, url: &str) -> Option<Preview> {
+        self.demander(ctx, url, true)
+    }
+
+    /// La taille d'un aperçu déjà monté une fois, en pixels de sa texture.
+    pub fn taille_connue(&self, url: &str) -> Option<[usize; 2]> {
+        self.tailles.get(url).copied()
+    }
+
+    fn demander(&mut self, ctx: &egui::Context, url: &str, entiere: bool) -> Option<Preview> {
         if !self.is_ours(url) {
             return None;
         }
-        if let Some(state) = self.cache.get(url) {
-            return Some(state.clone());
+        let cle = if entiere { format!("{CLE_ENTIERE}{url}") } else { url.to_string() };
+        if let Some(entree) = self.cache.get_mut(&cle) {
+            entree.vu = Instant::now();
+            return Some(entree.apercu.clone());
         }
         // Rien n'est mis en cache tant qu'on n'a pas de quoi télécharger :
         // marquer « en chargement » sans lancer la requête figerait l'aperçu
@@ -320,8 +401,9 @@ impl Previews {
         };
         // Téléchargé en TLS, même si le lien du salon est resté en clair.
         let target = self.to_pinned(url)?;
-        if self.order.len() >= MAX_CACHED {
-            // On n'évince **jamais** un chargement en vol.
+        if self.cache.len() >= MAX_CACHED {
+            // On n'évince **jamais** un chargement en vol, ni un aperçu à
+            // l'écran : il serait redemandé à l'image suivante.
             //
             // C'était le défaut : l'aperçu est demandé pour chaque message du
             // fil, visible ou non, vingt fois par seconde. Passé une
@@ -330,24 +412,26 @@ impl Previews {
             // `thread::spawn`, qui évinçait à son tour — une tempête de fils
             // et de téléchargements, et des textures que plus rien ne
             // comptait.
-            let Some(pos) = self
-                .order
+            let evincee = self
+                .cache
                 .iter()
-                .position(|u| !matches!(self.cache.get(u), Some(Preview::Loading)))
-            else {
-                // Tout est en cours de chargement : on ne lance rien de plus.
-                // Le nombre de fils en vol est ainsi borné par MAX_CACHED, et
-                // la demande repassera à la prochaine image sans rien coûter.
+                .filter(|(_, e)| !matches!(e.apercu, Preview::Loading) && e.vu.elapsed() >= A_L_ECRAN)
+                .min_by_key(|(_, e)| e.vu)
+                .map(|(cle, _)| cle.clone());
+            let Some(evincee) = evincee else {
+                // Tout est en cours de chargement ou à l'écran : on ne lance
+                // rien de plus. Le nombre de fils en vol est ainsi borné par
+                // MAX_CACHED, et la demande repassera à la prochaine image
+                // sans rien coûter.
                 return Some(Preview::Loading);
             };
-            let evincee = self.order.remove(pos);
             self.cache.remove(&evincee);
         }
-        self.cache.insert(url.to_string(), Preview::Loading);
-        self.order.push(url.to_string());
+        self.cache.insert(cle.clone(), Entree { apercu: Preview::Loading, vu: Instant::now() });
         fetch(
             target,
-            url.to_string(),
+            cle,
+            (!entiere).then_some(APERCU_MAX),
             self.incoming.clone(),
             ctx.clone(),
             agent,
@@ -404,11 +488,13 @@ impl Previews {
 /// Télécharge une image, en bornant son poids.
 ///
 /// `target` est l'adresse réellement interrogée, toujours en TLS ; `url` est
-/// celle qui figure dans le salon, et qui sert de clé de cache. Les deux ne
-/// coïncident pas pour un lien d'avant le passage en TLS.
+/// la clé de cache, faite de l'adresse qui figure dans le salon. Les deux ne
+/// coïncident pas pour un lien d'avant le passage en TLS. `borne` : la taille
+/// à ne pas dépasser une fois décodée (`None` = l'image entière).
 fn fetch(
     target: String,
     url: String,
+    borne: Option<[u32; 2]>,
     slot: Arc<Mutex<Vec<Delivery>>>,
     ctx: egui::Context,
     agent: ureq::Agent,
@@ -440,7 +526,7 @@ fn fetch(
         // images en mémoire.
         let image = octets.ok().and_then(|bytes| {
             let _place = Decodage::attendre();
-            decoder(&bytes)
+            decoder(&bytes, borne)
         });
         slot.lock().unwrap().push((url, image));
         ctx.request_repaint();
@@ -458,6 +544,29 @@ fn poids(apercu: &Preview) -> u64 {
         Preview::Anime(a) => a.images.iter().map(|(t, _)| pixels(t)).sum(),
         Preview::Loading | Preview::Failed => 0,
     }
+}
+
+/// La taille de la texture d'un aperçu monté (sa première image s'il est
+/// animé).
+fn taille(apercu: &Preview) -> Option<[usize; 2]> {
+    match apercu {
+        Preview::Ready(t) => Some(t.size()),
+        Preview::Anime(a) => a.images.first().map(|(t, _)| t.size()),
+        Preview::Loading | Preview::Failed => None,
+    }
+}
+
+/// Ramène une image dans `borne` en gardant ses proportions ; ne l'agrandit
+/// jamais.
+fn reduire(image: image::RgbaImage, borne: Option<[u32; 2]>) -> image::RgbaImage {
+    let Some([max_l, max_h]) = borne else { return image };
+    let (l, h) = image.dimensions();
+    if l <= max_l && h <= max_h {
+        return image;
+    }
+    let echelle = (f64::from(max_l) / f64::from(l)).min(f64::from(max_h) / f64::from(h));
+    let cote = |c: u32| ((f64::from(c) * echelle).round() as u32).max(1);
+    image::imageops::resize(&image, cote(l), cote(h), image::imageops::FilterType::Triangle)
 }
 
 /// Les places de décodage : voir [`DECODAGES_MAX`].
@@ -522,11 +631,16 @@ pub(crate) fn poser_trame(
 /// image de quelques kilo-octets peut sinon en réclamer plusieurs
 /// gigaoctets au décodage.
 pub(crate) fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
+    decode_borne(bytes, None)
+}
+
+/// Comme [`decode`], l'image ramenée dans `borne`.
+fn decode_borne(bytes: &[u8], borne: Option<[u32; 2]>) -> Option<egui::ColorImage> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
     reader.limits(limites());
-    let rgba = reader.decode().ok()?.to_rgba8();
+    let rgba = reduire(reader.decode().ok()?.into_rgba8(), borne);
     let size = [rgba.width() as usize, rgba.height() as usize];
     Some(egui::ColorImage::from_rgba_unmultiplied(
         size,
@@ -535,14 +649,15 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
 }
 
 /// Décode une image, animée si elle l'est (GIF, WebP) et si elle tient dans
-/// les bornes — sinon sa première image seule.
-pub(crate) fn decoder(bytes: &[u8]) -> Option<Decodee> {
+/// les bornes — sinon sa première image seule. `borne` : la taille à ne pas
+/// dépasser (`None` = telle quelle).
+pub(crate) fn decoder(bytes: &[u8], borne: Option<[u32; 2]>) -> Option<Decodee> {
     let format = image::guess_format(bytes).ok();
     if matches!(
         format,
         Some(image::ImageFormat::Gif | image::ImageFormat::WebP)
     ) {
-        if let Some(images) = decoder_animation(bytes, format?) {
+        if let Some(images) = decoder_animation(bytes, format?, borne) {
             if images.len() > 1 {
                 return Some(Decodee::Animee(images));
             }
@@ -551,12 +666,13 @@ pub(crate) fn decoder(bytes: &[u8]) -> Option<Decodee> {
             }
         }
     }
-    decode(bytes).map(Decodee::Fixe)
+    decode_borne(bytes, borne).map(Decodee::Fixe)
 }
 
 fn decoder_animation(
     bytes: &[u8],
     format: image::ImageFormat,
+    borne: Option<[u32; 2]>,
 ) -> Option<Vec<(egui::ColorImage, f32)>> {
     use image::AnimationDecoder as _;
     // Le canevas avant tout décodage : chaque image d'une animation en a la
@@ -604,11 +720,14 @@ fn decoder_animation(
             duree = 0.1;
         }
         let rgba = frame.into_buffer();
-        let size = [rgba.width() as usize, rgba.height() as usize];
-        pixels += (size[0] * size[1]) as u64;
+        // Le compte se fait avant la réduction : c'est le décodage qu'il
+        // borne.
+        pixels += u64::from(rgba.width()) * u64::from(rgba.height());
         if pixels > MAX_PIXELS_ANIMATION || images.len() >= MAX_IMAGES_ANIMATION {
             break;
         }
+        let rgba = reduire(rgba, borne);
+        let size = [rgba.width() as usize, rgba.height() as usize];
         images.push((
             egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()),
             duree,
@@ -649,14 +768,14 @@ mod tests {
     fn un_gif_piege_ne_reclame_plus_des_centaines_de_mo() {
         let octets = gif_piege(4000, 2000, 7);
         assert!(octets.len() < 400, "{} octets", octets.len());
-        let pixels = match decoder(&octets) {
+        let pixels = match decoder(&octets, None) {
             Some(Decodee::Animee(images)) => images.iter().map(|(i, _)| (i.size[0] * i.size[1]) as u64).sum(),
             Some(Decodee::Fixe(i)) => (i.size[0] * i.size[1]) as u64,
             None => 0,
         };
         assert!(pixels <= MAX_PIXELS_ANIMATION, "{pixels} pixels décodés");
         // Un canevas modeste reste une vraie animation.
-        assert!(matches!(decoder(&gif_piege(64, 64, 3)), Some(Decodee::Animee(_))));
+        assert!(matches!(decoder(&gif_piege(64, 64, 3), None), Some(Decodee::Animee(_))));
     }
 
     #[test]
@@ -691,10 +810,10 @@ mod tests {
     fn changing_server_forgets_the_previous_previews() {
         let mut previews = Previews::default();
         previews.set_origin("http://a:8080".into());
-        previews
-            .cache
-            .insert("http://a:8080/x.png".into(), Preview::Failed);
-        previews.order.push("http://a:8080/x.png".into());
+        previews.cache.insert(
+            "http://a:8080/x.png".into(),
+            Entree { apercu: Preview::Failed, vu: Instant::now() },
+        );
 
         // Même serveur : le cache reste.
         previews.set_origin("http://a:8080".into());
@@ -703,7 +822,50 @@ mod tests {
         // Serveur différent : on repart à zéro.
         previews.set_origin("http://b:8080".into());
         assert!(previews.cache.is_empty());
-        assert!(previews.order.is_empty());
+    }
+
+    /// Une capture d'écran devient un aperçu à la taille du fil, proportions
+    /// gardées ; une petite image reste telle quelle.
+    #[test]
+    fn un_apercu_est_reduit_a_la_taille_du_fil() {
+        let png = |l: u32, h: u32| {
+            let mut octets = Vec::new();
+            image::RgbaImage::from_pixel(l, h, image::Rgba([10, 20, 30, 255]))
+                .write_to(&mut std::io::Cursor::new(&mut octets), image::ImageFormat::Png)
+                .unwrap();
+            octets
+        };
+        let taille = |octets: &[u8], borne| match decoder(octets, borne) {
+            Some(Decodee::Fixe(i)) => i.size,
+            _ => panic!("une image fixe"),
+        };
+        let capture = png(2560, 1440);
+        assert_eq!(taille(&capture, Some(APERCU_MAX)), [840, 473]);
+        assert_eq!(taille(&capture, None), [2560, 1440]);
+        assert_eq!(taille(&png(500, 900), Some(APERCU_MAX)), [356, 640]);
+        assert_eq!(taille(&png(300, 200), Some(APERCU_MAX)), [300, 200]);
+    }
+
+    /// Ce que le fil ne montre plus s'en va, sauf un chargement en vol : sa
+    /// réponse n'aurait plus où aller.
+    #[test]
+    fn un_apercu_perdu_de_vue_s_oublie() {
+        let Some(jadis) = Instant::now().checked_sub(OUBLI_APERCU + Duration::from_secs(1)) else {
+            return;
+        };
+        let recent = Instant::now().checked_sub(OUBLI_ENTIERE + Duration::from_secs(1)).unwrap();
+        let mut previews = Previews::default();
+        let mut poser = |cle: String, apercu, vu| {
+            previews.cache.insert(cle, Entree { apercu, vu });
+        };
+        poser("vieux".into(), Preview::Failed, jadis);
+        poser("en-vol".into(), Preview::Loading, jadis);
+        poser("frais".into(), Preview::Failed, recent);
+        poser(format!("{CLE_ENTIERE}grande"), Preview::Failed, recent);
+        previews.oublier_les_perdus_de_vue();
+        let mut restent: Vec<&str> = previews.cache.keys().map(String::as_str).collect();
+        restent.sort_unstable();
+        assert_eq!(restent, ["en-vol", "frais"]);
     }
 
     #[test]
@@ -803,7 +965,7 @@ mod tests {
                 enc.encode_frame(frame).unwrap();
             }
         }
-        match decoder(&gif) {
+        match decoder(&gif, None) {
             Some(Decodee::Animee(images)) => {
                 assert_eq!(images.len(), 2);
                 assert!((images[0].1 - 0.2).abs() < 1e-3);

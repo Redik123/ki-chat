@@ -501,7 +501,15 @@ pub(crate) fn image_preview(ui: &mut egui::Ui, url: &str, previews: &mut images:
     ui.add_space(espace::S);
     match state {
         images::Preview::Loading => {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(180.0, 24.0), Sense::hover());
+            // Un aperçu déjà vu, oublié depuis, garde sa place : le fil ne
+            // saute pas quand il revient.
+            let place = previews.taille_connue(url).map_or(Vec2::new(180.0, 24.0), |[l, h]| {
+                let source = Vec2::new(l as f32, h as f32);
+                let scale = (MAX_W / source.x).min(MAX_H / source.y).min(1.0);
+                (source * scale).max(Vec2::new(180.0, 24.0))
+            });
+            let (rect, _) = ui.allocate_exact_size(place, Sense::hover());
+            let rect = egui::Rect::from_min_size(rect.min, Vec2::new(180.0, 24.0));
             let center = egui::pos2(rect.left() + 9.0, rect.center().y);
             ui::spinner(ui.painter(), center, 6.0, ui.input(|i| i.time), TEXT_FAINT);
             ui.painter().text(

@@ -915,7 +915,20 @@ impl Visionneuse {
     ) -> Rect {
         let id = ui.scope_id().with("visionneuse-image");
         let reponse = ui.interact(contenu, id, Sense::click_and_drag());
-        let Some(preview) = previews.get(ui.ctx(), url) else {
+        // L'image entière : l'aperçu du fil est réduit. Le temps qu'elle
+        // arrive, c'est lui qu'on montre, déjà là la plupart du temps.
+        let entiere = previews.entiere(ui.ctx(), url);
+        let entiere = match entiere {
+            Some(Preview::Loading) => match previews.get(ui.ctx(), url) {
+                Some(apercu @ (Preview::Ready(_) | Preview::Anime(_))) => {
+                    ui.ctx().request_repaint_after(Duration::from_millis(50));
+                    Some(apercu)
+                }
+                _ => Some(Preview::Loading),
+            },
+            autre => autre,
+        };
+        let Some(preview) = entiere else {
             ui.painter().text(
                 contenu.center(),
                 egui::Align2::CENTER_CENTER,
