@@ -350,7 +350,8 @@ impl KiApp {
 
                         // --- Salons textuels : on les ouvre ---
                         ui::section_label(ui, "Salons textuels");
-                        let ailleurs = self.claude.ouvert && self.claude.servi;
+                        let ailleurs = (self.claude.ouvert && self.claude.servi)
+                            || (self.prives.ouvert.is_some() && self.prives.servi);
                         for i in 0..self.session.channels.len() {
                             let Some(ch) = self.session.channels.get(i) else { break };
                             if ch.kind != ChannelKind::Text || ch.expire_le.is_some() {
@@ -383,6 +384,8 @@ impl KiApp {
                                 self.ouvrir_claude();
                             }
                         }
+                        // Les conversations privées en cours, s'il y en a.
+                        self.lignes_prives(ui);
 
                         // --- Salons temporaires des portes web : à part,
                         // avec ce qu'il leur reste à vivre. Un client

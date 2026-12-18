@@ -784,6 +784,8 @@ pub struct AppState {
     pub avis_valorant: Mutex<AvisValorant>,
     /// Claude : la clé d'API, les conversations, ce que chacun a consommé.
     pub claude: crate::claude::Claude,
+    /// Les messages privés entre membres, effacés au bout de 48 heures.
+    pub prives: crate::prives::Prives,
     /// Le catalogue des modules que ce serveur sert à ses membres.
     pub modules: crate::modules::Modules,
     /// L'aide à distance : le serveur RustDesk du groupe et les sessions en
@@ -869,6 +871,7 @@ impl AppState {
             valorant: crate::valorant::Valorant::open(data_dir),
             avis_valorant: Mutex::new(AvisValorant::new()),
             claude: crate::claude::Claude::open(data_dir),
+            prives: crate::prives::Prives::open(data_dir, now_millis()),
             modules: crate::modules::Modules::charger(data_dir),
             aide: crate::aide::Depannage::charger(),
             musique: crate::musique::Musique::new(data_dir),
@@ -2124,6 +2127,7 @@ mod tests {
             matchs_groupe: true,
             claude: true,
             modules: true,
+            prives: true,
             depannage: Some(ki_protocol::ConfigDepannage { hote: "h".repeat(253), cle: "=".repeat(100) }),
             protocole: ki_protocol::PROTOCOLE,
         };

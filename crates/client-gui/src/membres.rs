@@ -549,6 +549,20 @@ impl KiApp {
                     self.set_volume(m.user_id, 1.0);
                 }
             }
+            // Le message privé : une conversation à deux, effacée au bout
+            // de 48 heures. Seulement face à un serveur qui les porte.
+            if self.prives.servi {
+                ui.add_space(espace::XS);
+                if ui::Bouton::new("Message privé")
+                    .icone(Icon::Chat)
+                    .show(ui)
+                    .on_hover_text("entre vous deux seulement — effacé au bout de 48 heures")
+                    .clicked()
+                {
+                    self.ouvrir_prive(m.user_id);
+                    ui.close();
+                }
+            }
             // Le poke : un son chez lui, pour l'appeler sans lui écrire.
             // Seulement face à un serveur qui a prouvé qu'il est récent —
             // un serveur antérieur répondrait « message invalide ». Grisé

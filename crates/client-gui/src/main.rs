@@ -86,6 +86,7 @@ mod admin_ui;
 mod aller_a;
 mod barre;
 mod claude_ui;
+mod prives_ui;
 mod clavier;
 mod demarrage;
 mod clips_ui;
@@ -772,6 +773,8 @@ struct KiApp {
     lecteur: lecteur::Lecteur,
     /// Le salon privé de Claude, et l'onglet du propriétaire.
     claude: claude_ui::Claude,
+    /// Les conversations privées entre membres.
+    prives: prives_ui::Prives,
     /// Les modules (RustDesk…) : le catalogue du serveur, ce qui est
     /// installé, le travail en cours.
     modules: modules::Gestionnaire,
@@ -1137,6 +1140,7 @@ impl KiApp {
             reprise: None,
             link: net::VoiceLink::default(),
             claude: claude_ui::Claude::default(),
+            prives: prives_ui::Prives::default(),
             modules: modules::Gestionnaire::charger(&get("modules_series", ""), &get("modules_refus", "")),
             aide: aide::Aide::nouvelle(),
             demarrage_windows: None,
@@ -1584,6 +1588,7 @@ impl KiApp {
     /// de Claude, qui tient la même place, aussi.
     fn retour_au_chat(&mut self) {
         self.claude.ouvert = false;
+        self.prives.ouvert = None;
         // Détachée, la page n'a pris la place de rien : le chat est déjà
         // là, et elle reste où elle est.
         if !self.valo.detachee {
@@ -1636,6 +1641,7 @@ impl KiApp {
                 valo::Demande::Rattacher => {
                     self.valo.detachee = false;
                     self.claude.ouvert = false;
+                    self.prives.ouvert = None;
                     // Réduite, la page disparaîtrait de l'écran.
                     self.revenir_devant(ctx);
                 }
@@ -2146,6 +2152,7 @@ impl KiApp {
         // reste où il est.
         if !self.valo.detachee {
             self.claude.ouvert = false;
+            self.prives.ouvert = None;
         }
         self.valo.ouvert = true;
         self.demander_stats();
@@ -2838,6 +2845,8 @@ impl KiApp {
         self.serveur_tactique = false;
         // Claude : sa conversation et ses chiffres sont ceux de ce serveur.
         self.claude.oublier();
+        // Les messages privés aussi.
+        self.prives.oublier();
         // La soirée et ma fiche : celles de ce serveur.
         self.donnees_valo.serveur_soiree = false;
         self.donnees_valo.suivi_a_la_connexion(false);
@@ -3575,6 +3584,8 @@ impl KiApp {
             self.valo_panel(ui);
         } else if self.claude.ouvert && self.claude.servi {
             self.claude_panel(ui);
+        } else if let Some(avec) = self.prives.ouvert.filter(|_| self.prives.servi) {
+            self.prive_panel(ui, avec);
         } else {
             self.chat_panel(ui);
         }
@@ -4487,6 +4498,9 @@ impl KiApp {
                 prendre_echap(ctx);
             } else if self.session.welcomed && self.claude.ouvert {
                 self.claude.ouvert = false;
+                prendre_echap(ctx);
+            } else if self.session.welcomed && self.prives.ouvert.is_some() {
+                self.prives.ouvert = None;
                 prendre_echap(ctx);
             }
         }

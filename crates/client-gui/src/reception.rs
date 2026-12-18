@@ -138,6 +138,18 @@ impl KiApp {
             | ServerMsg::ClaudeEtape { .. }
             | ServerMsg::ClaudeErreur { .. }
             | ServerMsg::ClaudeMembres { .. } => self.recu_claude(msg),
+            ServerMsg::PriveMessage { avec, message } => {
+                let de_l_autre = Some(message.de) != self.session.my_id;
+                let a_dire = self.prives.sur_message(self.session.my_id, avec, message, self.window_focused);
+                // Un message privé appelle une réponse, comme une mention :
+                // on prévient même fenêtre au premier plan, sauf s'il est
+                // déjà sous les yeux.
+                if a_dire && de_l_autre {
+                    self.notifier(true);
+                }
+            }
+            ServerMsg::PriveConversation { avec, messages } => self.prives.sur_conversation(avec, messages),
+            ServerMsg::PriveApercus { conversations } => self.prives.sur_apercus(conversations),
             ServerMsg::CatalogueModules { catalogue } => self.recu_catalogue_modules(catalogue),
             ServerMsg::CatalogueRefuse { raison } => {
                 self.modules.publication_refusee(ki_protocol::safe_display(&raison, 300));
@@ -181,6 +193,7 @@ impl KiApp {
                 matchs_groupe,
                 claude,
                 modules,
+                prives,
                 depannage,
                 protocole,
                 ..
@@ -235,6 +248,11 @@ impl KiApp {
                 // Resté ouvert d'avant une coupure, il se recharge.
                 if self.claude.sur_bienvenue(claude) {
                     self.send(ClientMsg::ClaudeHistorique { de: None });
+                }
+                // Et pour les messages privés : la conversation restée
+                // ouverte d'avant une coupure se recharge.
+                if let Some(avec) = self.prives.sur_bienvenue(prives) {
+                    self.send(ClientMsg::PriveHistorique { avec });
                 }
                 // Et pour les modules : un serveur qui en sert donne son
                 // catalogue à qui le demande.

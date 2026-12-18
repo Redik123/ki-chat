@@ -499,6 +499,8 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
         claude: state.claude.actif(),
         // Et le catalogue des modules, à qui le demande.
         modules: true,
+        // Et les messages privés entre membres.
+        prives: true,
         // Et le serveur RustDesk du groupe, s'il en a un.
         depannage: state.aide.config(),
         // Sa version du protocole : un client en retard le dira.
@@ -532,6 +534,12 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
     let _ = tx.send(ServerMsg::NonLus {
         salons: non_lus_de(&state, user_id, &username),
     });
+    // Ses conversations privées encore en vie, et ce qu'il n'y a pas lu. Un
+    // client antérieur jette ce message.
+    let prives = state.prives.apercus(user_id, now_millis());
+    if !prives.is_empty() {
+        let _ = tx.send(ServerMsg::PriveApercus { conversations: prives });
+    }
     if let Some(member) = state.member_of(user_id) {
         if deja_en_ligne {
             // Sa fiche change (le badge mobile) : à tous, ses autres appareils
@@ -686,6 +694,7 @@ fn classe_de(msg: &ClientMsg) -> Classe {
         | ClientMsg::ClaudeDemander { .. }
         | ClientMsg::ClaudeHistorique { .. }
         | ClientMsg::ClaudeMembres
+        | ClientMsg::PriveHistorique { .. }
         | ClientMsg::PorteOuvrir { .. } => Classe::Couteux,
         ClientMsg::Tactique { .. } => Classe::Dessin,
         ClientMsg::GameStatus { .. }
@@ -3815,6 +3824,76 @@ fn handle_msg(
             let state = state.clone();
             let pseudo = username.to_string();
             tokio::task::spawn_blocking(move || crate::claude::demander(&state, user_id, pseudo, texte, mise_en_forme, appli));
+        }
+        // Les messages privés : une conversation par paire de membres, qui
+        // ne part qu'à ces deux-là (`prives`). Aucun droit ne permet d'en
+        // lire une autre : il n'y a pas de chemin pour le demander.
+        ClientMsg::PriveEnvoyer { a, texte } => {
+            if !require(state, user_id, tx, ki_protocol::perm::SEND_MESSAGE) {
+                return;
+            }
+            let erreur = |message: &str| {
+                let _ = tx.send(ServerMsg::Error { message: message.into() });
+            };
+            if a == user_id {
+                erreur("on ne s'écrit pas à soi-même");
+                return;
+            }
+            // Ni le serveur ni le bot ne lisent, et un compte qui n'existe
+            // pas ne recevra jamais rien.
+            if a == 0 || a == ki_protocol::MUSIQUE_ID || state.accounts.username_of(a).is_none() {
+                erreur("utilisateur introuvable");
+                return;
+            }
+            // Le même budget que les salons : un message privé s'écrit sur
+            // le disque et part chez quelqu'un.
+            let permis = state.users.lock().unwrap().get_mut(&user_id).is_some_and(|u| u.chat_budget.take());
+            if !permis {
+                erreur("tu écris trop vite");
+                return;
+            }
+            let texte = match ki_protocol::clean_chat(&texte) {
+                Ok(texte) => texte,
+                Err(e) => {
+                    let _ = tx.send(ServerMsg::Error { message: e });
+                    return;
+                }
+            };
+            let state = state.clone();
+            tokio::task::spawn_blocking(move || {
+                let message = state.prives.envoyer(user_id, a, texte, now_millis());
+                // À tous les appareils de l'un et de l'autre, et à eux seuls.
+                state.send_to(user_id, &ServerMsg::PriveMessage { avec: a, message: message.clone() });
+                state.send_to(a, &ServerMsg::PriveMessage { avec: user_id, message });
+            });
+        }
+        ClientMsg::PriveHistorique { avec } => {
+            let _ = tx.send(ServerMsg::PriveConversation {
+                avec,
+                messages: state.prives.conversation(user_id, avec, now_millis()),
+            });
+        }
+        ClientMsg::PriveLu { avec, ts } => {
+            let state = state.clone();
+            tokio::task::spawn_blocking(move || {
+                if state.prives.lire(user_id, avec, ts) {
+                    // Ses autres appareils éteignent la pastille.
+                    state.send_to(
+                        user_id,
+                        &ServerMsg::PriveApercus { conversations: state.prives.apercus(user_id, now_millis()) },
+                    );
+                }
+            });
+        }
+        ClientMsg::PriveEffacer { avec } => {
+            let state = state.clone();
+            tokio::task::spawn_blocking(move || {
+                if state.prives.effacer(user_id, avec) {
+                    // Vide chez les deux, sur tous leurs appareils.
+                    state.send_to(user_id, &ServerMsg::PriveConversation { avec, messages: Vec::new() });
+                    state.send_to(avec, &ServerMsg::PriveConversation { avec: user_id, messages: Vec::new() });
+                }
+            });
         }
         ClientMsg::ClaudeHistorique { de } => {
             let cible = de.unwrap_or(user_id);

@@ -66,6 +66,7 @@ mod history;
 mod limites_http;
 mod lus;
 mod pokes;
+mod prives;
 mod medias;
 mod mesure_voix;
 mod meta;
@@ -265,6 +266,18 @@ async fn main() -> anyhow::Result<()> {
                         tracing::error!("écriture des repères de lecture : {e}");
                     }
                 }
+            }
+        });
+    }
+    // Les messages privés ne vivent que quarante-huit heures : chaque
+    // minute, ce qui a fait son temps quitte la mémoire et le disque.
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                let state = state.clone();
+                let _ = tokio::task::spawn_blocking(move || state.prives.purger(state::now_millis())).await;
             }
         });
     }

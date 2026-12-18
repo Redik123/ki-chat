@@ -170,6 +170,9 @@ fn portee(data: &Path) -> std::io::Result<(Vec<PathBuf>, Vec<String>)> {
                 "musique" => fichiers_sous(data, &e.path(), false, &mut fichiers)?,
                 // Les nôtres : ni sauvegardés, ni à signaler.
                 DOSSIER => {}
+                // Les messages privés vivent quarante-huit heures : une
+                // sauvegarde les ferait durer un mois.
+                "prives" => {}
                 n if n.starts_with(AVANT_RESTAURATION) => {}
                 _ => laisses.push(nom),
             }

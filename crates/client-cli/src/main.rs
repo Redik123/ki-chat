@@ -183,6 +183,9 @@ async fn main() -> anyhow::Result<()> {
                 | ServerMsg::ClaudeEtape { .. }
                 | ServerMsg::ClaudeErreur { .. }
                 | ServerMsg::ClaudeMembres { .. }
+                | ServerMsg::PriveMessage { .. }
+                | ServerMsg::PriveConversation { .. }
+                | ServerMsg::PriveApercus { .. }
                 | ServerMsg::CatalogueModules { .. }
                 | ServerMsg::CatalogueRefuse { .. } => {}
                 // L'aide à distance : montrée telle quelle, pour les essais

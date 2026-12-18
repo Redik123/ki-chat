@@ -648,6 +648,20 @@ pub enum ClientMsg {
     /// `ClaudeMembres.modeles`) et le nombre de questions par membre et par
     /// jour. Retenu par le serveur d'un démarrage à l'autre.
     ClaudeRegler { modele: String, par_jour: u32 },
+    /// Un message privé à un membre, connecté ou non — seulement vers un
+    /// serveur qui l'a dit (`Welcome.prives`). Lui et l'auteur le reçoivent
+    /// en [`ServerMsg::PriveMessage`], sur tous leurs appareils ; personne
+    /// d'autre. Le serveur l'efface au bout de [`PRIVE_DUREE_MS`].
+    PriveEnvoyer { a: UserId, texte: String },
+    /// Relire sa conversation privée avec un membre : la réponse est
+    /// [`ServerMsg::PriveConversation`].
+    PriveHistorique { avec: UserId },
+    /// On a lu la conversation avec ce membre jusqu'à `ts` : sa pastille
+    /// s'éteint sur ses autres appareils et à sa prochaine connexion.
+    PriveLu { avec: UserId, ts: u64 },
+    /// Effacer tout de suite la conversation avec ce membre, chez les deux :
+    /// un mot de passe partagé n'a pas à attendre quarante-huit heures.
+    PriveEffacer { avec: UserId },
     /// Le catalogue des modules de ce serveur, s'il en a un : la réponse
     /// est `ServerMsg::CatalogueModules`. À n'envoyer qu'à un serveur qui
     /// l'annonce (`Welcome::modules`).
@@ -738,6 +752,30 @@ pub const MISE_EN_FORME: u8 = 1;
 
 /// La longueur maximale d'une question à Claude, en caractères.
 pub const CLAUDE_QUESTION_MAX: usize = 4_000;
+
+/// Ce qu'un message privé vit, en millisecondes : quarante-huit heures. Le
+/// serveur l'efface passé ce délai, du disque comme de la mémoire.
+pub const PRIVE_DUREE_MS: u64 = 48 * 3600 * 1000;
+
+/// Un message d'une conversation privée entre deux membres.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MessagePrive {
+    /// Qui l'a écrit : l'un des deux.
+    pub de: UserId,
+    pub texte: String,
+    /// L'heure du serveur, en millisecondes ; unique dans la conversation.
+    pub ts: u64,
+}
+
+/// Une conversation privée où l'on a des messages : avec qui, le dernier,
+/// et combien on n'en a pas lu.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApercuPrive {
+    pub avec: UserId,
+    pub dernier_ts: u64,
+    #[serde(default)]
+    pub non_lus: u32,
+}
 
 /// Un message d'une conversation avec Claude.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -913,6 +951,11 @@ pub enum ServerMsg {
         /// l'accueil est déjà près de sa borne.
         #[serde(default)]
         modules: bool,
+        /// Ce serveur porte les messages privés entre membres et comprend
+        /// les `ClientMsg::Prive*` ; un serveur antérieur les prendrait pour
+        /// des messages invalides.
+        #[serde(default)]
+        prives: bool,
         /// Le serveur RustDesk du groupe, si ce serveur ki-chat en a un : de
         /// quoi demander de l'aide et dépanner (`ClientMsg::DemanderAide`).
         /// Seuls les membres le reçoivent ; un serveur antérieur, ou sans
@@ -1392,6 +1435,15 @@ pub enum ServerMsg {
         #[serde(default)]
         modeles: Vec<ModeleClaude>,
     },
+    /// Un message privé de plus dans la conversation avec `avec` : celui
+    /// qu'on vient d'envoyer (retenu par le serveur) ou celui qu'on reçoit.
+    PriveMessage { avec: UserId, message: MessagePrive },
+    /// La conversation privée avec `avec`, entière : la réponse à
+    /// `PriveHistorique`, et l'avis qu'elle vient d'être effacée (vide).
+    PriveConversation { avec: UserId, messages: Vec<MessagePrive> },
+    /// À la connexion, et quand un de ses appareils a lu : les conversations
+    /// privées où l'on a des messages, et ce qu'on n'y a pas lu.
+    PriveApercus { conversations: Vec<ApercuPrive> },
     /// Le catalogue des modules de ce serveur (`None` : il n'en a pas). La
     /// réponse à `ClientMsg::DemanderCatalogue`, et à
     /// `ClientMsg::PublierCatalogue` pour le propriétaire qui l'a publié ;
