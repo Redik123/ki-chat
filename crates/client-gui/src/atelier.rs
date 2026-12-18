@@ -672,27 +672,9 @@ impl Atelier {
                 p.hauteur = image.height() as u32;
                 if p.format == Format::Telephone && p.cadre == Cadre::FondFlou {
                     let petite = reduire(&image, 24);
-                    match &mut p.flou {
-                        Some(t) => t.set(petite, egui::TextureOptions::LINEAR),
-                        None => {
-                            p.flou = Some(ctx.load_texture(
-                                "atelier-flou",
-                                petite,
-                                egui::TextureOptions::LINEAR,
-                            ))
-                        }
-                    }
+                    crate::images::poser_trame(ctx, &mut p.flou, "atelier-flou", petite);
                 }
-                match &mut p.texture {
-                    Some(t) => t.set(image, egui::TextureOptions::LINEAR),
-                    None => {
-                        p.texture = Some(ctx.load_texture(
-                            "atelier-image",
-                            image,
-                            egui::TextureOptions::LINEAR,
-                        ))
-                    }
-                }
+                crate::images::poser_trame(ctx, &mut p.texture, "atelier-image", image);
             }
             if l.prete() {
                 if p.duree_ms == 0 {

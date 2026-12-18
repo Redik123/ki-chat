@@ -494,6 +494,27 @@ fn limites() -> image::Limits {
     limits
 }
 
+/// Pose une image qui change à chaque trame : stream regardé, aperçu de sa
+/// propre diffusion, lecture d'un clip dans l'atelier.
+///
+/// À taille égale, la texture est mise à jour sur place. `set` la recréerait
+/// à chaque trame (un `glTexImage2D` au lieu d'un `glTexSubImage2D`), et le
+/// pilote OpenGL de NVIDIA garde la place de ces recréations : au banc, une
+/// image 1080p changée 60 fois par seconde réservait 152 à 163 Mo par `set`,
+/// 97 à 106 Mo sur place (18/12/2026, pilote 32.0.16.2140).
+pub(crate) fn poser_trame(
+    ctx: &egui::Context,
+    texture: &mut Option<egui::TextureHandle>,
+    nom: &str,
+    image: egui::ColorImage,
+) {
+    match texture {
+        Some(t) if t.size() == image.size => t.set_partial([0, 0], image, egui::TextureOptions::LINEAR),
+        Some(t) => t.set(image, egui::TextureOptions::LINEAR),
+        None => *texture = Some(ctx.load_texture(nom, image, egui::TextureOptions::LINEAR)),
+    }
+}
+
 /// Décode une image téléchargée, décodeur borné.
 ///
 /// Le format n'est pas imposé — le partage de fichiers accepte ce que

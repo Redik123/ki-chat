@@ -177,10 +177,7 @@ impl Etat {
     fn dessiner(&mut self, ui: &mut egui::Ui) {
         let ctx = &ui.ctx().clone();
         if let Some(image) = self.image.lock().unwrap().take() {
-            match &mut self.tex {
-                Some(tex) => tex.set(image, egui::TextureOptions::LINEAR),
-                None => self.tex = Some(ctx.load_texture("regard", image, egui::TextureOptions::LINEAR)),
-            }
+            crate::images::poser_trame(ctx, &mut self.tex, "regard", image);
         }
         self.cadence.relever(self.images.load(Ordering::Relaxed), 0);
         let etat = ligne_etat(

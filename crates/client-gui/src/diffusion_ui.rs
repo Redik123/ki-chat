@@ -576,16 +576,7 @@ impl KiApp {
         if let Some(g) = &self.diffusion.live {
             let frame = g.apercu.lock().unwrap().take();
             if let Some(image) = frame {
-                match &mut self.diffusion.texture {
-                    Some(tex) => tex.set(image, egui::TextureOptions::LINEAR),
-                    None => {
-                        self.diffusion.texture = Some(ctx.load_texture(
-                            "go-live-apercu",
-                            image,
-                            egui::TextureOptions::LINEAR,
-                        ))
-                    }
-                }
+                crate::images::poser_trame(ctx, &mut self.diffusion.texture, "go-live-apercu", image);
             }
             use std::sync::atomic::Ordering::Relaxed;
             self.diffusion.cadence.relever(
@@ -751,16 +742,7 @@ impl KiApp {
         let Some(r) = &self.regard.flux else { return };
         let frame = r.image.lock().unwrap().take();
         if let Some(image) = frame {
-            match &mut self.regard.texture {
-                Some(tex) => tex.set(image, egui::TextureOptions::LINEAR),
-                None => {
-                    self.regard.texture = Some(ctx.load_texture(
-                        "regard",
-                        image,
-                        egui::TextureOptions::LINEAR,
-                    ))
-                }
-            }
+            crate::images::poser_trame(ctx, &mut self.regard.texture, "regard", image);
         }
         self.regard.cadence
             .relever(r.images.load(std::sync::atomic::Ordering::Relaxed), 0);
