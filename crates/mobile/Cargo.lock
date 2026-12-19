@@ -2007,7 +2007,7 @@ dependencies = [
 
 [[package]]
 name = "ki-aec"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "cc",
  "flate2",
@@ -2018,7 +2018,7 @@ dependencies = [
 
 [[package]]
 name = "ki-client-quic"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2033,7 +2033,7 @@ dependencies = [
 
 [[package]]
 name = "ki-core"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2050,7 +2050,7 @@ dependencies = [
 
 [[package]]
 name = "ki-deep-filter"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2068,14 +2068,14 @@ dependencies = [
 
 [[package]]
 name = "ki-emoji-noms"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "emojis",
 ]
 
 [[package]]
 name = "ki-mobile"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "block2",
@@ -2108,7 +2108,7 @@ dependencies = [
 
 [[package]]
 name = "ki-opus"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "cmake",
  "flate2",
@@ -2119,7 +2119,7 @@ dependencies = [
 
 [[package]]
 name = "ki-protocol"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -2128,11 +2128,11 @@ dependencies = [
 
 [[package]]
 name = "ki-ui-base"
-version = "0.2.3"
+version = "0.2.4"
 
 [[package]]
 name = "ki-voice"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "bytes",

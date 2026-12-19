@@ -2709,7 +2709,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "ki-aec"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "cc",
  "flate2",
@@ -2720,7 +2720,7 @@ dependencies = [
 
 [[package]]
 name = "ki-client-cli"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2734,7 +2734,7 @@ dependencies = [
 
 [[package]]
 name = "ki-client-gui"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -2782,7 +2782,7 @@ dependencies = [
 
 [[package]]
 name = "ki-client-quic"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2798,7 +2798,7 @@ dependencies = [
 
 [[package]]
 name = "ki-core"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2816,7 +2816,7 @@ dependencies = [
 
 [[package]]
 name = "ki-deep-filter"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2834,14 +2834,14 @@ dependencies = [
 
 [[package]]
 name = "ki-emoji-noms"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "emojis",
 ]
 
 [[package]]
 name = "ki-load"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "chacha20poly1305",
@@ -2857,7 +2857,7 @@ dependencies = [
 
 [[package]]
 name = "ki-loupedeck"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "windows 0.62.2",
@@ -2865,14 +2865,14 @@ dependencies = [
 
 [[package]]
 name = "ki-mcp-relais"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "ki-media"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2884,7 +2884,7 @@ dependencies = [
 
 [[package]]
 name = "ki-modules"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "ed25519-dalek",
  "sha2",
@@ -2892,7 +2892,7 @@ dependencies = [
 
 [[package]]
 name = "ki-opus"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "cmake",
  "flate2",
@@ -2903,7 +2903,7 @@ dependencies = [
 
 [[package]]
 name = "ki-protocol"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base64 0.23.1",
  "criterion",
@@ -2913,7 +2913,7 @@ dependencies = [
 
 [[package]]
 name = "ki-server"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2947,7 +2947,7 @@ dependencies = [
 
 [[package]]
 name = "ki-signer"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "ed25519-dalek",
  "ki-modules",
@@ -2956,7 +2956,7 @@ dependencies = [
 
 [[package]]
 name = "ki-ui"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "eframe",
  "egui",
@@ -2978,11 +2978,11 @@ dependencies = [
 
 [[package]]
 name = "ki-ui-base"
-version = "0.2.3"
+version = "0.2.4"
 
 [[package]]
 name = "ki-video"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2995,7 +2995,7 @@ dependencies = [
 
 [[package]]
 name = "ki-voice"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "bytes",
