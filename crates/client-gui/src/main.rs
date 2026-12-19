@@ -3967,6 +3967,8 @@ impl<'a> MemberRow<'a> {
             rang_icone: None,
             glissable: false,
             spectateurs: 0,
+            prives: 0,
+            prive_ouvert: false,
         }
     }
 }

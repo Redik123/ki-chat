@@ -33,6 +33,12 @@ pub(crate) struct MemberRow<'a> {
     pub(crate) glissable: bool,
     /// Combien regardent son stream, s'il diffuse (0 : rien à afficher).
     pub(crate) spectateurs: usize,
+    /// Les messages privés de lui qu'on n'a pas lus : une pastille chiffrée
+    /// au bout de sa ligne (0 : rien).
+    pub(crate) prives: u32,
+    /// Sa conversation privée tient la place du chat : sa ligne reste
+    /// allumée.
+    pub(crate) prive_ouvert: bool,
 }
 
 /// Ce que l'on glisse d'un salon vocal à l'autre dans la barre des salons.
@@ -177,7 +183,7 @@ pub(crate) fn fantome_deplacement(ctx: &egui::Context) {
 }
 
 pub(crate) fn member_row(ui: &mut egui::Ui, row: MemberRow<'_>) -> (egui::Response, bool) {
-    let MemberRow { member, speaking, muted, is_me, photo, rang_icone, glissable, spectateurs } = row;
+    let MemberRow { member, speaking, muted, is_me, photo, rang_icone, glissable, spectateurs, prives, prive_ouvert } = row;
     let height = 38.0;
     // Un clic reste un clic (menu, fiche) : egui ne parle de glisser
     // qu'une fois la souris partie de quelques pixels.
@@ -187,7 +193,9 @@ pub(crate) fn member_row(ui: &mut egui::Ui, row: MemberRow<'_>) -> (egui::Respon
         return (response, false);
     }
     let painter = ui.painter();
-    if response.hovered() {
+    if prive_ouvert {
+        painter.rect_filled(rect, egui::CornerRadius::same(rayon::L), theme::alpha(ACCENT, 28));
+    } else if response.hovered() {
         painter.rect_filled(rect, egui::CornerRadius::same(rayon::L), theme::BG_HOVER);
     }
 
@@ -340,6 +348,18 @@ pub(crate) fn member_row(ui: &mut egui::Ui, row: MemberRow<'_>) -> (egui::Respon
     // parole. L'icône « muet » d'abord, la plus à droite : c'est elle qui
     // répond à « il est parti ou il s'est mute ? » d'un coup d'œil.
     let mut right = rect.right() - 10.0;
+
+    // Des messages privés de lui attendent : la pastille et leur nombre,
+    // tout au bout — c'est elle qu'on vient chercher.
+    if prives > 0 {
+        let texte = if prives > 99 { "99+".to_string() } else { prives.to_string() };
+        let galley = painter.layout_no_wrap(texte, egui::FontId::proportional(texte::MINUSCULE), theme::BG_DEEP);
+        let taille = Vec2::new((galley.size().x + 10.0).max(16.0), 16.0);
+        let pastille = egui::Rect::from_min_size(egui::pos2(right - taille.x, rect.center().y - taille.y / 2.0), taille);
+        painter.rect_filled(pastille, egui::CornerRadius::same(rayon::L), ACCENT);
+        painter.galley(pastille.center() - galley.size() / 2.0, galley, theme::BG_DEEP);
+        right = pastille.left() - 6.0;
+    }
 
     // Les sanctions d'abord, en ambre. Même forme que l'état volontaire,
     // couleur différente : c'est ce qui sépare « il s'est tu » de « on l'a
@@ -894,10 +914,15 @@ impl KiApp {
                         rang_icone,
                         glissable: false,
                         spectateurs: self.nb_spectateurs(m),
+                        prives: self.prives.non_lus(m.user_id),
+                        prive_ouvert: self.prives.ouvert == Some(m.user_id),
                     },
                 );
                 if regarder {
                     self.regarder(m);
+                } else if response.clicked() && !is_me {
+                    // Un clic sur quelqu'un : sa conversation privée.
+                    self.ouvrir_prive(m.user_id);
                 }
                 self.member_menu(response, m, is_me);
             }
@@ -933,6 +958,8 @@ impl KiApp {
                             rang_icone: None,
                             glissable: false,
                             spectateurs: 0,
+                            prives: 0,
+                            prive_ouvert: false,
                         },
                     );
                     self.member_menu(response, m, false);
@@ -958,7 +985,13 @@ impl KiApp {
                     let photo = self.avatar_of(m.user_id);
                     let mut ligne = MemberRow::offline(m, photo);
                     ligne.rang_icone = palier_de(m).and_then(|t| self.rangs.texture(t));
+                    ligne.prives = self.prives.non_lus(m.user_id);
+                    ligne.prive_ouvert = self.prives.ouvert == Some(m.user_id);
                     let (response, _) = member_row(ui, ligne);
+                    // Absent, il le lira à son retour, dans les 48 heures.
+                    if response.clicked() {
+                        self.ouvrir_prive(m.user_id);
+                    }
                     self.member_menu(response, m, false);
                 }
             }

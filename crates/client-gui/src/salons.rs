@@ -384,8 +384,8 @@ impl KiApp {
                                 self.ouvrir_claude();
                             }
                         }
-                        // Les conversations privées en cours, s'il y en a.
-                        self.lignes_prives(ui);
+                        // La conversation privée ouverte, s'il y en a une.
+                        self.ligne_du_prive_ouvert(ui);
 
                         // --- Salons temporaires des portes web : à part,
                         // avec ce qu'il leur reste à vivre. Un client
@@ -534,6 +534,8 @@ impl KiApp {
                     rang_icone: None,
                     glissable,
                     spectateurs: self.nb_spectateurs(m),
+                    prives: 0,
+                    prive_ouvert: false,
                 },
             );
             if glissable && response.drag_started_by(egui::PointerButton::Primary) {

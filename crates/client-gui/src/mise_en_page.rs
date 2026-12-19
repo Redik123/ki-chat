@@ -170,13 +170,13 @@ impl KiApp {
         };
         // Allumé quand on la voit : le bouton dit aussi où elle en est.
         let vue = tenue != Tenue::Rangee;
-        if ui::Bouton::icone_seule(icone)
-            .cote(24.0)
-            .couleur_si(vue.then_some(theme::TEXT))
-            .bulle(bulle)
-            .show(ui)
-            .clicked()
-        {
+        let bouton = ui::Bouton::icone_seule(icone).cote(24.0).couleur_si(vue.then_some(theme::TEXT)).bulle(bulle).show(ui);
+        // La liste des membres rangée cache les pastilles des messages
+        // privés : un point sur son bouton dit qu'il y en a.
+        if colonne == Colonne::Membres && tenue != Tenue::EnPlace && self.prives.a_lire() > 0 {
+            ui.painter().circle_filled(bouton.rect.right_top() + egui::vec2(-3.0, 3.0), 4.0, theme::ACCENT);
+        }
+        if bouton.clicked() {
             self.reglages.colonnes.basculer(colonne, self.rupture);
         }
     }

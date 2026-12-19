@@ -146,18 +146,21 @@ impl Prives {
         }
     }
 
-    /// Les conversations à montrer dans la colonne, la plus récente d'abord :
-    /// celles qui ont des messages en vie, et celle qui est ouverte.
-    pub(crate) fn liste(&mut self) -> Vec<(UserId, u32)> {
-        self.purger(maintenant_ms());
-        let mut liste: Vec<(UserId, u32, u64)> = self
-            .conversations
-            .iter()
-            .filter(|(id, c)| c.dernier_ts > 0 || Some(**id) == self.ouvert)
-            .map(|(id, c)| (*id, c.non_lus, c.dernier_ts))
-            .collect();
-        liste.sort_by_key(|&(id, _, ts)| (std::cmp::Reverse(ts), id));
-        liste.into_iter().map(|(id, non_lus, _)| (id, non_lus)).collect()
+    /// Ce qu'on n'a pas lu de ce membre : le chiffre de la pastille, sur sa
+    /// ligne dans la liste des membres. Rien pour des messages expirés.
+    pub(crate) fn non_lus(&self, avec: UserId) -> u32 {
+        let maintenant = maintenant_ms();
+        self.conversations.get(&avec).filter(|c| vivant(c.dernier_ts, maintenant)).map_or(0, |c| c.non_lus)
+    }
+
+    /// Ce qu'on n'a pas lu en tout : de quoi le signaler quand la liste des
+    /// membres est rangée.
+    pub(crate) fn a_lire(&self) -> u32 {
+        let maintenant = maintenant_ms();
+        self.conversations
+            .values()
+            .filter(|c| vivant(c.dernier_ts, maintenant))
+            .fold(0, |total, c| total.saturating_add(c.non_lus))
     }
 }
 
@@ -174,7 +177,7 @@ impl KiApp {
     /// Ouvre la conversation privée avec ce membre à la place du chat, et la
     /// demande au serveur la première fois.
     pub(crate) fn ouvrir_prive(&mut self, avec: UserId) {
-        if !self.prives.servi || Some(avec) == self.session.my_id {
+        if !self.prives.servi || Some(avec) == self.session.my_id || crate::membres::est_bot(avec) {
             return;
         }
         self.retour_au_chat();
@@ -186,29 +189,17 @@ impl KiApp {
         }
     }
 
-    /// Les conversations privées dans la colonne des salons, à la suite de
-    /// Claude. Rien tant qu'on n'en a aucune.
-    pub(crate) fn lignes_prives(&mut self, ui: &mut egui::Ui) {
-        if !self.prives.servi {
-            return;
-        }
-        let liste = self.prives.liste();
-        if liste.is_empty() {
-            return;
-        }
+    /// La conversation privée ouverte, dans la colonne des salons : elle dit
+    /// où l'on est, puisqu'aucun salon n'est alors « celui qu'on lit ». Les
+    /// autres conversations ne s'y listent pas — elles s'ouvrent depuis la
+    /// liste des membres, où leur pastille attend.
+    pub(crate) fn ligne_du_prive_ouvert(&mut self, ui: &mut egui::Ui) {
+        let Some(avec) = self.prives.ouvert.filter(|_| self.prives.servi) else { return };
         ui.add_space(espace::M);
-        ui::section_label(ui, "Messages privés");
-        for (avec, non_lus) in liste {
-            let pseudo = self.pseudo_de(avec);
-            let choisi = self.prives.ouvert == Some(avec);
-            let pastille = (non_lus > 0).then_some(crate::NonLu { nb: non_lus, mention: true, depuis: 0 });
-            let ligne = crate::salons::ligne_de_salon(ui, &pseudo, choisi, Icon::Chat, pastille, crate::salons::Marque::Aucune)
-                .on_hover_text("entre vous deux seulement — effacé au bout de 48 heures");
-            if ligne.clicked() && !choisi {
-                self.reglages.colonnes.fermer_le_tiroir();
-                self.ouvrir_prive(avec);
-            }
-        }
+        ui::section_label(ui, "Message privé");
+        let pseudo = self.pseudo_de(avec);
+        crate::salons::ligne_de_salon(ui, &pseudo, true, Icon::Chat, None, crate::salons::Marque::Aucune)
+            .on_hover_text("entre vous deux seulement — effacé au bout de 48 heures");
     }
 
     /// Une conversation privée : en-tête, messages, saisie.
@@ -467,11 +458,11 @@ mod tests {
         assert!(p.sur_message(Some(1), 2, message(2, maintenant), true));
         assert!(!p.sur_message(Some(1), 2, message(2, maintenant), true), "le même message deux fois");
         assert!(!p.sur_message(Some(1), 2, message(1, maintenant + 1), true), "le sien");
-        assert_eq!(p.liste(), vec![(2, 1)]);
+        assert_eq!((p.non_lus(2), p.a_lire()), (1, 1));
         p.ouvert = Some(2);
         assert!(!p.sur_message(Some(1), 2, message(2, maintenant + 2), true), "sous les yeux");
         assert!(p.sur_message(Some(1), 2, message(2, maintenant + 3), false), "fenêtre en arrière-plan");
-        assert_eq!(p.liste(), vec![(2, 2)]);
+        assert_eq!((p.non_lus(2), p.non_lus(3)), (2, 0));
     }
 
     /// Un message qui a fait son temps ne se montre plus, et sa conversation
@@ -482,10 +473,15 @@ mod tests {
         let mut p = Prives { servi: true, ..Prives::default() };
         p.sur_conversation(7, vec![message(7, maintenant - PRIVE_DUREE_MS - 1000), message(7, maintenant - 1000)]);
         p.sur_apercus(vec![ApercuPrive { avec: 7, dernier_ts: maintenant - 1000, non_lus: 1 }]);
-        assert_eq!(p.liste(), vec![(7, 1)]);
+        p.purger(maintenant);
+        assert_eq!(p.non_lus(7), 1);
         assert_eq!(p.conversations[&7].messages.len(), 1);
         p.sur_conversation(8, vec![message(8, maintenant - PRIVE_DUREE_MS - 1)]);
-        assert_eq!(p.liste(), vec![(7, 1)], "la conversation expirée ne se liste pas");
+        p.sur_apercus(vec![
+            ApercuPrive { avec: 7, dernier_ts: maintenant - 1000, non_lus: 1 },
+            ApercuPrive { avec: 8, dernier_ts: maintenant - PRIVE_DUREE_MS - 1, non_lus: 4 },
+        ]);
+        assert_eq!((p.non_lus(8), p.a_lire()), (0, 1), "une conversation expirée ne réclame rien");
     }
 
     #[test]
