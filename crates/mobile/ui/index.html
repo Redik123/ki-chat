@@ -161,6 +161,9 @@
   .reaction.moi { border-color: var(--accent); background: rgba(0,210,106,.12); }
   .separateur { display: flex; align-items: center; margin: 10px 14px; color: var(--danger); font-size: 11px; font-weight: 700; text-transform: uppercase; }
   .separateur::before, .separateur::after { content: ""; flex: 1; height: 1px; background: var(--danger); opacity: .5; }
+  .note-prive { color: var(--pale); font-size: 12px; line-height: 1.4; padding: 8px 14px; border-bottom: 1px solid var(--bord-doux); background: var(--cote); }
+  .msg .reste { color: var(--pale); font-size: 11px; margin-left: 8px; font-weight: 400; opacity: .8; }
+  .pastille.prive { background: var(--accent); color: var(--fond); }
   .plus-ancien { text-align: center; color: var(--pale); font-size: 12px; padding: 10px; }
   .vide { color: var(--pale); text-align: center; padding: 40px 20px; }
 
@@ -299,6 +302,7 @@
   <symbol id="i-telephone" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18h2"/></symbol>
   <symbol id="i-sortir" viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></symbol>
   <symbol id="i-repondre" viewBox="0 0 24 24"><path d="M10 7L4 12l6 5M4 12h10a6 6 0 0 1 6 6"/></symbol>
+  <symbol id="i-bulle" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-5 4v-4H4z"/></symbol>
   <symbol id="i-fermer" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-liste" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/></symbol>
   <symbol id="i-poke" viewBox="0 0 24 24"><path d="M21 3L3 10.5l7 2.5 2.5 7z"/><path d="M10 13l4.5-4.5"/></symbol>
@@ -366,7 +370,7 @@
   <div class="barre-vocale cache" data-barre-vocale></div>
   <nav class="onglets">
     <button class="actif" data-onglet="salons"><svg><use href="#i-salons"/></svg>Salons<span class="pastille total cache" id="total-non-lus"></span></button>
-    <button data-onglet="membres"><svg><use href="#i-membres"/></svg>Membres</button>
+    <button data-onglet="membres"><svg><use href="#i-membres"/></svg>Membres<span class="pastille prive total cache" id="total-prives"></span></button>
     <button data-onglet="reglages"><svg><use href="#i-reglages"/></svg>Réglages</button>
   </nav>
 </section>
@@ -375,8 +379,10 @@
 <section class="ecran cache" id="salon">
   <div class="entete">
     <button class="icone" id="btn-retour" aria-label="Retour"><svg><use href="#i-retour"/></svg></button>
-    <h1><span class="sous">#</span> <span id="nom-salon"></span></h1>
+    <h1><span class="sous" id="diese-salon">#</span> <span id="nom-salon"></span></h1>
+    <button class="icone cache" id="btn-effacer-prive" aria-label="Effacer la conversation"><svg><use href="#i-poubelle"/></svg></button>
   </div>
+  <div class="note-prive cache" id="note-prive"></div>
   <div class="defile" id="defile-fil"><div id="fil"></div></div>
   <div class="barre-tele cache" data-barre-tele></div>
   <div class="barre-vocale cache" data-barre-vocale></div>
@@ -712,12 +718,19 @@
     const total = $("total-non-lus");
     total.textContent = vue.total_non_lus > 99 ? "99+" : vue.total_non_lus;
     total.classList.toggle("cache", !vue.total_non_lus);
+    const prives = $("total-prives");
+    prives.textContent = vue.prives_non_lus > 99 ? "99+" : vue.prives_non_lus;
+    prives.classList.toggle("cache", !vue.prives_non_lus);
     dessinerSalons();
     dessinerMembres();
     dessinerBarreVocale();
     if (!$("salon").classList.contains("cache")) {
-      const s = vue.salons.find((s) => s.id === vue.courant);
-      $("nom-salon").textContent = s ? s.nom : "";
+      if (priveOuvert != null) {
+        dessinerEntetePrive();
+      } else {
+        const s = vue.salons.find((s) => s.id === vue.courant);
+        $("nom-salon").textContent = s ? s.nom : "";
+      }
     }
     if (feuilleVocale) dessinerFeuilleVocale();
   });
@@ -943,7 +956,15 @@
         if (ou) { const j = document.createElement("div"); j.className = "jeu"; j.textContent = ou; info.append(j); }
         l.append(info);
         if (m.mobile && m.en_ligne) l.append(icone("telephone", "petit"));
-        l.onclick = () => menuMembre(m.id);
+        // Ses messages privés qui attendent : la pastille, et toucher sa
+        // ligne ouvre la conversation plutôt que son menu.
+        if (m.prives) {
+          const p = document.createElement("span");
+          p.className = "pastille prive";
+          p.textContent = m.prives > 99 ? "99+" : m.prives;
+          l.append(p);
+        }
+        l.onclick = () => (m.prives ? ouvrirPrive(m.id) : menuMembre(m.id));
         racine.append(l);
       }
     }
@@ -1135,6 +1156,9 @@
       f.append(h);
       if (m.jeu) { const j = document.createElement("div"); j.className = "occupant"; j.style.padding = "0 18px 8px"; j.textContent = m.jeu; f.append(j); }
 
+      if (!moi && !m.bot && vue.prives) {
+        f.append(action("bulle", m.prives ? "Message privé (" + m.prives + " à lire)" : "Message privé", () => ouvrirPrive(id)));
+      }
       if (!moi) {
         // Son volume, chez moi seulement.
         const bloc = document.createElement("div");
@@ -1260,19 +1284,83 @@
   function ouvrirSalon(id) {
     reponseAnnulee();
     filCourant = null;
+    priveOuvert = null;
+    // Le salon est à nouveau ce qu'on regarde : à redire.
+    regardSignale = null;
     $("fil").replaceChildren();
     const s = vue?.salons.find((x) => x.id === id);
     $("nom-salon").textContent = s ? s.nom : "";
+    dessinerEntetePrive();
     invoke("ouvrir_salon", { salon: id });
     montrer("salon");
   }
-  $("btn-retour").onclick = () => montrer("accueil");
+  $("btn-retour").onclick = quitterSalon;
+
+  // ---------- une conversation privée ----------
+  // Elle prend l'écran d'un salon : le même fil, la même saisie, sans ce
+  // qu'un salon permet de faire d'un message (répondre, réagir, modifier).
+  // Le serveur ne la porte qu'à ses deux membres et l'efface en 48 heures.
+  let priveOuvert = null;   // l'identifiant du membre
+  async function ouvrirPrive(id) {
+    try {
+      await invoke("ouvrir_prive", { id });
+    } catch (err) { bandeau(String(err), true); return; }
+    reponseAnnulee();
+    filCourant = null;
+    priveOuvert = id;
+    regardSignale = null;
+    $("fil").replaceChildren();
+    dessinerEntetePrive();
+    montrer("salon");
+  }
+  function quitterSalon() {
+    if (priveOuvert != null) {
+      priveOuvert = null;
+      invoke("fermer_prive");
+      dessinerEntetePrive();
+    }
+    montrer("accueil");
+  }
+  function dessinerEntetePrive() {
+    const prive = priveOuvert != null;
+    const nom = prive ? (vue?.membres.find((m) => m.id === priveOuvert)?.nom || "membre parti") : "";
+    $("diese-salon").classList.toggle("cache", prive);
+    $("note-prive").classList.toggle("cache", !prive);
+    // La corbeille : seulement s'il y a quelque chose à effacer.
+    $("btn-effacer-prive").classList.toggle("cache", !prive || !filCourant?.messages.length);
+    saisie.placeholder = prive ? "Message privé à " + nom : "Écrire un message";
+    if (!prive) return;
+    $("nom-salon").textContent = nom;
+    $("note-prive").textContent = "Entre toi et " + nom + " seulement : ni les autres membres ni les administrateurs ne le lisent dans ki-chat. Chaque message s'efface tout seul 48 heures après son envoi.";
+  }
+  $("btn-effacer-prive").onclick = async () => {
+    const nom = vue?.membres.find((m) => m.id === priveOuvert)?.nom || "l'autre";
+    const ok = await demander({
+      question: "Effacer la conversation ? Tous vos messages disparaissent tout de suite, chez toi comme chez " + nom + ".",
+      bouton: "Effacer", danger: true,
+    });
+    if (ok) geste("effacer_prive");
+  };
+  // Les durées restantes avancent, et ce qui a fait son temps s'en va.
+  setInterval(() => { if (priveOuvert != null && !document.hidden) invoke("rafraichir_prive"); }, 60000);
+  listen("prive_recu", (e) => {
+    const [id, qui] = e.payload;
+    if (reglages.notifs === "rien") return;
+    // Jamais le texte dans la notification : c'est souvent un mot de passe,
+    // et l'écran verrouillé se lit par-dessus l'épaule.
+    if (document.hidden && android) { android.notifier(0, qui + " · message privé", "t'a écrit en privé", true); return; }
+    navigator.vibrate?.([60, 40, 60]);
+    if (priveOuvert !== id || $("salon").classList.contains("cache")) bandeau(qui + " t'a écrit en privé");
+  });
 
   listen("fil", (e) => {
     const nouveau = e.payload;
     const defile = $("defile-fil");
     const enBas = defile.scrollHeight - defile.scrollTop - defile.clientHeight < 80;
-    const memeSalon = filCourant && filCourant.salon === nouveau.salon;
+    // La page a déjà changé d'écran : un fil de l'ancien (salon ou
+    // conversation privée) arrivé en retard ne s'y dessine pas.
+    if ((nouveau.prive ?? null) !== priveOuvert) return;
+    const memeSalon = filCourant && filCourant.salon === nouveau.salon && filCourant.prive === nouveau.prive;
     const hauteurAvant = defile.scrollHeight;
     const premierAvant = filCourant?.messages[0]?.ts;
     filCourant = nouveau;
@@ -1284,6 +1372,7 @@
       defile.scrollTop = defile.scrollHeight;
     }
     chargementEnCours = false;
+    dessinerEntetePrive();
     signalerRegard();
   });
 
@@ -1300,19 +1389,21 @@
     return d;
   }
   const elVide = elementTexte("vide", "Pas encore de message ici. Lance la conversation !");
+  const elVidePrive = elementTexte("vide", "Un compte à partager, un mot à dire à part : personne d'autre ne le verra, et il s'effacera dans 48 heures.");
   const elPlusAncien = elementTexte("plus-ancien", "Remonte pour voir les messages plus anciens");
   const elSeparateur = elementTexte("separateur", "Nouveaux messages");
 
   function dessinerFil() {
     const racine = $("fil");
     const f = filCourant;
-    if (!f || f.salon !== dessinesSalon) {
+    const lieu = !f ? null : f.prive != null ? "prive:" + f.prive : f.salon;
+    if (lieu !== dessinesSalon) {
       dessines = new Map();
-      dessinesSalon = f ? f.salon : null;
+      dessinesSalon = lieu;
     }
     const noeuds = [];
     const gardes = new Map();
-    if (f && !f.messages.length) noeuds.push(elVide);
+    if (f && !f.messages.length) noeuds.push(f.prive != null ? elVidePrive : elVide);
     if (f && f.messages.length && f.suite) noeuds.push(elPlusAncien);
     let precedent = null;
     let separateurPose = false;
@@ -1387,6 +1478,7 @@
       const t = document.createElement("span");
       t.className = "quand"; t.textContent = heure(m.ts);
       q.append(t);
+      if (m.reste) { const r = document.createElement("span"); r.className = "reste"; r.textContent = "s'efface dans " + m.reste; q.append(r); }
       c.append(q);
     }
     if (m.reponse) {
@@ -1434,6 +1526,8 @@
       c.append(rs);
     }
     d.append(c);
+    // Un message privé ne se répond, ne se réagit ni ne se modifie.
+    if (m.reste) return d;
     // Toucher le texte ouvre le menu du message ; l'appui long aussi.
     t.onclick = (e) => { if (!e.target.closest("a")) menuMessage(m); };
     appuiLong(d, () => menuMessage(m));
@@ -1851,7 +1945,8 @@
     if (!texte) return;
     cacherPropositions();
     try {
-      if (!edition && texte.startsWith("/")) {
+      // En privé, tout part tel quel : une commande y agirait sur le salon.
+      if (!edition && priveOuvert == null && texte.startsWith("/")) {
         const suite = await commande(texte);
         if (suite === true) {
           saisie.value = "";
@@ -2240,7 +2335,7 @@
   history.pushState(null, "");
   window.addEventListener("popstate", () => {
     if ($("feuilles").childElementCount) fermerFeuille();
-    else if (!$("salon").classList.contains("cache")) montrer("accueil");
+    else if (!$("salon").classList.contains("cache")) quitterSalon();
     history.pushState(null, "");
   });
 
@@ -2282,7 +2377,7 @@
       android.notifier(salon, (mention ? "@ " : "") + auteur + " · #" + nomSalon, extrait, !!mention);
       return;
     }
-    const lu = !$("salon").classList.contains("cache") && vue?.courant === salon && document.visibilityState === "visible";
+    const lu = !$("salon").classList.contains("cache") && priveOuvert == null && vue?.courant === salon && document.visibilityState === "visible";
     if (mention || !lu) navigator.vibrate?.(mention ? [60, 40, 60] : 30);
   });
 </script>

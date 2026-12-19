@@ -23,6 +23,7 @@ use ki_core::apparence;
 use ki_core::debit::{PiloteDebit, DRED_AUTO};
 use ki_core::etat::{Effet, Etat};
 use ki_core::net::{self, Credentials, Event, NetHandle, VoiceLink, VoicePrefs};
+use ki_core::prives::{Prives, Suite};
 use ki_protocol::{Appareil, ChannelId, ChannelKind, ClientMsg, MsgRef, ServerMsg, UserId};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -182,6 +183,8 @@ struct Appli {
     sourd: bool,
     /// Ce qu'on a annoncé de sa parole, pour n'envoyer que les changements.
     parle_annonce: bool,
+    /// Les messages privés : à deux, effacés au bout de 48 heures.
+    prives: Prives,
     /// La vue et le fil ont changé depuis le dernier envoi à la page.
     vue_sale: bool,
     fil_sale: bool,
@@ -349,6 +352,8 @@ struct VueMembre {
     vocal: Option<ChannelId>,
     /// « en partie · Ascent · 7-5 », s'il partage son statut VALORANT.
     jeu: Option<String>,
+    /// Ses messages privés qu'on n'a pas lus : la pastille de sa ligne.
+    prives: u32,
 }
 
 #[derive(Clone, Serialize)]
@@ -371,6 +376,12 @@ struct Vue {
     sourd: bool,
     membres: Vec<VueMembre>,
     total_non_lus: u32,
+    /// Le serveur porte les messages privés.
+    prives: bool,
+    /// Le membre dont la conversation privée est ouverte.
+    prive: Option<IdPage>,
+    /// Les messages privés qu'on n'a pas lus, en tout.
+    prives_non_lus: u32,
     droits: Droits,
     /// Le stream qu'on regarde.
     regard: Option<u32>,
@@ -419,10 +430,15 @@ struct VueMessage {
     reactions: Vec<VueReaction>,
     modifie: bool,
     me_nomme: bool,
+    /// Un message privé : ce qu'il lui reste à vivre (« 47 h »). Ni
+    /// réponse, ni réaction, ni modification.
+    reste: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
 struct Fil {
+    /// Le membre dont c'est la conversation privée ; sinon, c'est un salon.
+    prive: Option<IdPage>,
     salon: Option<ChannelId>,
     messages: Vec<VueMessage>,
     suite: bool,
@@ -453,8 +469,16 @@ fn ligne_de_jeu(j: &ki_protocol::JeuStatut) -> String {
     j.ligne()
 }
 
+/// L'heure, en millisecondes depuis 1970 : celle des messages.
+fn maintenant_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
 fn vue(a: &Appli) -> Vue {
     let e = &a.etat;
+    let maintenant = maintenant_ms();
     let salons = e
         .salons
         .iter()
@@ -516,6 +540,7 @@ fn vue(a: &Appli) -> Vue {
             mobile: m.mobile,
             vocal: m.voice,
             jeu: m.jeu.as_ref().filter(|_| m.online).map(ligne_de_jeu),
+            prives: a.prives.non_lus(m.user_id, maintenant),
         })
         .collect();
     Vue {
@@ -532,6 +557,9 @@ fn vue(a: &Appli) -> Vue {
         sourd: a.sourd,
         membres,
         total_non_lus: e.total_non_lus(),
+        prives: a.prives.servi,
+        prive: a.prives.ouvert.filter(|_| a.prives.servi).map(id_page),
+        prives_non_lus: a.prives.a_lire(maintenant),
         droits: Droits {
             couper: e.peut(ki_protocol::perm::MUTE_MEMBERS),
             deplacer: e.peut(ki_protocol::perm::MOVE_MEMBERS),
@@ -557,7 +585,44 @@ fn fil(a: &Appli) -> Fil {
             .unwrap_or_else(|| apparence::couleur_pseudo(nom));
         apparence::hex(c)
     };
+    // Une conversation privée tient la place du salon : les mêmes messages,
+    // sans rien de ce qu'un salon permet d'en faire.
+    if let Some(avec) = a.prives.ouvert.filter(|_| a.prives.servi) {
+        let maintenant = maintenant_ms();
+        let nom_de = |id: UserId| {
+            e.membres.iter().find(|m| m.user_id == id).map_or_else(|| "membre parti".to_string(), |m| m.username.clone())
+        };
+        return Fil {
+            prive: Some(id_page(avec)),
+            salon: None,
+            messages: a
+                .prives
+                .messages(avec, maintenant)
+                .map(|m| {
+                    let auteur = nom_de(m.de);
+                    VueMessage {
+                        auteur_id: id_page(m.de),
+                        couleur: couleur_de(m.de, &auteur),
+                        auteur,
+                        bot: false,
+                        texte: m.texte.clone(),
+                        html: e.html(&m.texte),
+                        liens: ki_core::markup::liens(&m.texte).into_iter().map(str::to_string).collect(),
+                        ts: m.ts,
+                        reponse: None,
+                        reactions: Vec::new(),
+                        modifie: false,
+                        me_nomme: false,
+                        reste: Some(ki_core::prives::reste(m.ts, maintenant)),
+                    }
+                })
+                .collect(),
+            suite: false,
+            separateur: None,
+        };
+    }
     Fil {
+        prive: None,
         salon: e.courant,
         messages: e
             .messages
@@ -583,6 +648,7 @@ fn fil(a: &Appli) -> Fil {
                     .collect(),
                 modifie: m.edited,
                 me_nomme: e.me_nomme(m.user_id, &m.text),
+                reste: None,
             })
             .collect(),
         suite: e.historique_suite,
@@ -625,6 +691,7 @@ fn lancer(app: &AppHandle, partage: &Partage) {
     // Une connexion neuve repart d'un état vierge, mais garde le salon lu :
     // l'accueil le rouvrira.
     a.etat = Appli::etat_vierge(a.etat.courant);
+    a.prives = a.prives.pour_une_connexion();
     a.pokes_annonces = false;
     a.logo_envoye = None;
     a.dernier_signe = None;
@@ -694,6 +761,21 @@ fn lancer(app: &AppHandle, partage: &Partage) {
                         if a.debit.sur_rapport_reseau(0, DRED_AUTO, *loss_pct) {
                             a.regler_debit();
                         }
+                    }
+                    // Les messages privés, tenus à part des salons.
+                    let mut reponses = Vec::new();
+                    let moi = a.etat.moi;
+                    match a.prives.appliquer(&msg, moi, &mut reponses) {
+                        Suite::Rien => {}
+                        Suite::Change => a.fil_sale = true,
+                        Suite::Prevenir(avec) => {
+                            a.fil_sale = true;
+                            let qui = a.etat.membres.iter().find(|m| m.user_id == avec).map(|m| m.username.clone());
+                            let _ = app.emit("prive_recu", (id_page(avec), qui.unwrap_or_default()));
+                        }
+                    }
+                    for m in reponses {
+                        a.envoyer(m);
                     }
                     let vocal_avant = a.etat.vocal;
                     let effets = a.etat.appliquer(msg);
@@ -1179,11 +1261,63 @@ fn deconnecter(app: AppHandle, partage: State<'_, Partage>) {
 #[tauri::command]
 fn ouvrir_salon(partage: State<'_, Partage>, salon: ChannelId) {
     let mut a = partage.lock().unwrap();
+    a.prives.fermer();
     for m in a.etat.ouvrir_salon(salon) {
         a.envoyer(m);
     }
     a.vue_sale = true;
     a.fil_sale = true;
+}
+
+/// Ouvre la conversation privée avec ce membre, à la place du salon.
+#[tauri::command]
+fn ouvrir_prive(partage: State<'_, Partage>, id: IdPage) -> Result<(), String> {
+    let mut a = partage.lock().unwrap();
+    if !a.prives.servi {
+        return Err("ce serveur ne porte pas encore les messages privés".into());
+    }
+    let moi = a.etat.moi;
+    let envois = a.prives.ouvrir(id_rust(id), moi);
+    if a.prives.ouvert != Some(id_rust(id)) {
+        return Err("on ne peut pas lui écrire en privé".into());
+    }
+    // Le salon resté ouvert derrière n'est plus sous les yeux : ce qui y
+    // arrive n'est pas lu.
+    a.etat.regarde = false;
+    for m in envois {
+        a.envoyer(m);
+    }
+    a.vue_sale = true;
+    a.fil_sale = true;
+    Ok(())
+}
+
+/// Quitte la conversation privée : le salon d'avant reprend sa place.
+#[tauri::command]
+fn fermer_prive(partage: State<'_, Partage>) {
+    let mut a = partage.lock().unwrap();
+    a.prives.fermer();
+    a.vue_sale = true;
+    a.fil_sale = true;
+}
+
+/// Efface tout de suite la conversation privée ouverte, chez les deux.
+#[tauri::command]
+fn effacer_prive(partage: State<'_, Partage>) -> Result<(), String> {
+    let a = partage.lock().unwrap();
+    let avec = a.prives.ouvert.ok_or("aucune conversation privée ouverte")?;
+    a.envoyer_geste(ClientMsg::PriveEffacer { avec })
+}
+
+/// La page redessine la conversation privée de temps en temps : les durées
+/// restantes avancent, et ce qui a fait son temps s'en va.
+#[tauri::command]
+fn rafraichir_prive(partage: State<'_, Partage>) {
+    let mut a = partage.lock().unwrap();
+    if a.prives.ouvert.is_some() {
+        a.vue_sale = true;
+        a.fil_sale = true;
+    }
 }
 
 #[tauri::command]
@@ -1199,6 +1333,17 @@ fn remonter(partage: State<'_, Partage>) {
 #[tauri::command]
 fn regarde(partage: State<'_, Partage>, oui: bool) {
     let mut a = partage.lock().unwrap();
+    // Devant une conversation privée, c'est elle qu'on regarde, pas le
+    // salon resté ouvert derrière.
+    if a.prives.ouvert.is_some() {
+        a.etat.regarde = false;
+        if let Some(m) = a.prives.regarder(oui) {
+            a.envoyer(m);
+            a.vue_sale = true;
+        }
+        return;
+    }
+    a.prives.regarde = false;
     a.etat.regarde = oui;
     if oui {
         if let Some(c) = a.etat.courant {
@@ -1220,6 +1365,9 @@ fn envoyer(
     let texte = texte.trim().to_string();
     if texte.is_empty() {
         return Ok(());
+    }
+    if let Some(avec) = a.prives.ouvert {
+        return a.envoyer_geste(ClientMsg::PriveEnvoyer { a: avec, texte });
     }
     let salon = a.etat.courant.ok_or("aucun salon ouvert")?;
     // Sans connexion, le message reste dans la saisie : la page ne la vide
@@ -1829,6 +1977,10 @@ pub fn run() {
             connecter,
             deconnecter,
             ouvrir_salon,
+            ouvrir_prive,
+            fermer_prive,
+            effacer_prive,
+            rafraichir_prive,
             remonter,
             regarde,
             envoyer,
