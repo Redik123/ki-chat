@@ -415,6 +415,10 @@ struct MatchPresence {
 #[serde(rename_all = "camelCase", default)]
 struct PartyPresence {
     party_owner_match_map: String,
+    /// Le score, que les clients de décembre 2026 ne donnent plus qu'ici :
+    /// lu seulement à plat, il restait à « 0-0 » toute la partie.
+    party_owner_match_score_ally_team: u32,
+    party_owner_match_score_enemy_team: u32,
     /// `DEFAULT` au repos, `MATCHMAKING` en file d'attente.
     party_state: String,
     party_accessibility: String,
@@ -507,6 +511,11 @@ pub(crate) fn normaliser(p: &Prive) -> Option<JeuStatut> {
     } else {
         (p.party_size, p.max_party_size)
     };
+    let (allie, adverse) = if pa.party_owner_match_score_ally_team > 0 || pa.party_owner_match_score_enemy_team > 0 {
+        (pa.party_owner_match_score_ally_team, pa.party_owner_match_score_enemy_team)
+    } else {
+        (p.party_owner_match_score_ally_team, p.party_owner_match_score_enemy_team)
+    };
     let acces = premier(&[&pa.party_accessibility, &p.party_accessibility]);
     let (rang, niveau) = if pl.competitive_tier > 0 || pl.account_level > 0 {
         (pl.competitive_tier, pl.account_level)
@@ -518,8 +527,8 @@ pub(crate) fn normaliser(p: &Prive) -> Option<JeuStatut> {
             etat,
             file: if etat == JeuEtat::Menus && !en_file { String::new() } else { file.to_string() },
             carte: if etat == JeuEtat::Menus { String::new() } else { nom_de_carte(carte) },
-            score_allie: p.party_owner_match_score_ally_team.min(99) as u8,
-            score_adverse: p.party_owner_match_score_enemy_team.min(99) as u8,
+            score_allie: allie.min(99) as u8,
+            score_adverse: adverse.min(99) as u8,
             party_taille: taille.min(10) as u8,
             party_max: max.min(10) as u8,
             party_ouverte: acces == "OPEN" || pa.party_lfm,
@@ -747,6 +756,18 @@ mod tests {
         let json = json.replace("\"partyState\":\"DEFAULT\"", "\"partyState\":\"MATCHMAKING\"");
         let prive = decoder_prive(&base64::engine::general_purpose::STANDARD.encode(json)).unwrap();
         assert_eq!(normaliser(&prive).unwrap().ligne(), "Valorant · en file non classée");
+        // Décembre 2026, relevé sur un vrai client : plus rien à plat, le
+        // score a rejoint le bloc de la party.
+        let json = r#"{"isIdle":false,"isValid":true,
+            "matchPresenceData":{"gameScoreType":"Rounds","matchMap":"/Game/Maps/Jam/Jam",
+              "provisioningFlow":"Matchmaking","queueId":"competitive","sessionLoopState":"INGAME"},
+            "partyPresenceData":{"customGameName":"","isPartyOwner":false,"maxPartySize":5,
+              "partyAccessibility":"CLOSED","partyLFM":false,"partyOwnerMatchMap":"/Game/Maps/Jam/Jam",
+              "partyOwnerMatchScoreAllyTeam":4,"partyOwnerMatchScoreEnemyTeam":10,
+              "partyOwnerSessionLoopState":"INGAME","partySize":5,"partyState":"DEFAULT"},
+            "playerPresenceData":{"accountLevel":174,"competitiveTier":18,"platformOverride":"PC"}}"#;
+        let prive = decoder_prive(&base64::engine::general_purpose::STANDARD.encode(json)).unwrap();
+        assert_eq!(normaliser(&prive).unwrap().ligne(), "compétitive · Lotus · 4-10 · party 5/5");
         // Un état inconnu (le format a changé) : pas de statut, pas de bruit.
         let inconnu = Prive { session_loop_state: "AUTRE".into(), ..Default::default() };
         assert!(normaliser(&inconnu).is_none());

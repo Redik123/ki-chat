@@ -74,10 +74,36 @@ pub fn list_windows() -> Vec<WindowInfo> {
             {
                 return None;
             }
-            let process = w.process_name().unwrap_or_default();
+            let process = w.process_id().ok().and_then(nom_du_processus).unwrap_or_default();
             Some(WindowInfo { title, process, handle: w.as_raw_hwnd() as isize })
         })
         .collect()
+}
+
+/// Le nom de l'exécutable d'un processus (« VALORANT-Win64-Shipping.exe »).
+///
+/// Avec le droit le plus étroit qui soit : `process_name` de windows-capture
+/// demande à lire la mémoire du processus, ce que les anti-triche (Vanguard,
+/// EAC…) et les jeux lancés en administrateur refusent — VALORANT n'avait
+/// alors pas de nom, et n'était jamais reconnu.
+fn nom_du_processus(pid: u32) -> Option<String> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let mut tampon = [0u16; 1024];
+    let mut taille = tampon.len() as u32;
+    let lu = unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let lu = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(tampon.as_mut_ptr()), &mut taille);
+        let _ = CloseHandle(p);
+        lu
+    };
+    lu.ok()?;
+    let chemin = String::from_utf16_lossy(&tampon[..taille as usize]);
+    let nom = chemin.rsplit(['\\', '/']).next().unwrap_or("");
+    (!nom.is_empty()).then(|| nom.to_string())
 }
 
 

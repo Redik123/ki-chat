@@ -45,6 +45,8 @@ windows = { version = "0.62", features = [
     "Graphics_DirectX_Direct3D11",
     "Win32_Graphics_Gdi",
     "Win32_System_Performance",
+    # Le nom du processus derrière une fenêtre (capture/wgc.rs).
+    "Win32_System_Threading",
     "Win32_System_WinRT",
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
