@@ -5,7 +5,7 @@ ki-chat-modules 1
 #
 # La série ne fait que monter : chaque publication en prend une nouvelle, et
 # le tag qui la signe s'appelle modules-<série>.
-serie 2
+serie 3
 
 # RustDesk 1.5.3, sorti le 9 novembre 2026. L'exécutable officiel, tel que
 # publié par RustDesk : c'est l'empreinte qui fait foi, pas l'adresse.
@@ -39,7 +39,7 @@ sha256 e3c9f54973c51862ca34244ea419f7b80d552a5187601cd304640310a40be82b
 # (git.baws.fun/Drion/ki-pack-horizon), fabriqué par pack-horizon.py.
 module horizon-ki
 plateforme windows
-version 2026.12.6
-url https://git.baws.fun/Drion/ki-pack-horizon/raw/tag/2026.12.6/pack-ki.txt
-taille 997
-sha256 06a993cacd99150a0fd9edb19554a89202d84a2600f99c15bb5eb7026add95f0
+version 2026.12.21
+url https://git.baws.fun/Drion/ki-pack-horizon/raw/tag/2026.12.21/pack-ki.txt
+taille 1177
+sha256 a7d95c9891a433a4a60a3bca03b73fb637d5fd98e0c9a92d932b37e0474930c3
