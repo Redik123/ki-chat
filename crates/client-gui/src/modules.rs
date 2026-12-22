@@ -2,8 +2,8 @@
 //! et désinstaller les programmes que le catalogue signé de son serveur
 //! propose (PLAN.md, « Le gestionnaire de modules ») : RustDesk pour l'aide
 //! à distance, KI Studio, et Horizon avec le pack KI du serveur Minecraft
-//! du groupe (`horizon.rs`). Chacun a son [`Genre`], qui dit ce que ki-chat
-//! en fait.
+//! du groupe (`horizon.rs`), et VB-CABLE, le câble audio virtuel
+//! (`cable.rs`). Chacun a son [`Genre`], qui dit ce que ki-chat en fait.
 //!
 //! # Sur le disque
 //!
@@ -16,7 +16,9 @@
 //!     precedente    « 1.5.3 »
 //! ```
 //!
-//! Dans le profil, sans droits d'administrateur, comme ki-chat lui-même. Une
+//! Dans le profil, sans droits d'administrateur, comme ki-chat lui-même —
+//! sauf le pilote de VB-CABLE, que son propre programme installe avec
+//! l'accord que Windows demande. Une
 //! version s'installe dans son propre dossier, puis `actuelle` bascule d'un
 //! coup : un téléchargement raté ou refusé ne touche jamais à ce qui marche,
 //! et la version d'avant reste là pour revenir en arrière.
@@ -71,6 +73,10 @@ pub(crate) enum Genre {
     /// Le pack KI d'Horizon : une liste de mods ([`crate::horizon`]),
     /// téléchargés avec lui puis posés dans une instance du lanceur.
     PackHorizon,
+    /// Un pilote de Windows, dans son paquet officiel : VB-CABLE
+    /// ([`crate::cable`]). Le paquet est gardé et déballé ici ; c'est son
+    /// propre programme, ouvert d'ici, qui installe et désinstalle.
+    Pilote,
 }
 
 pub(crate) const CONNUS: &[ModuleConnu] = &[
@@ -105,6 +111,15 @@ pub(crate) const CONNUS: &[ModuleConnu] = &[
                       dans ta liste : dans une instance à part, tes autres mondes ne bougent pas.",
         fichier: crate::horizon::FICHIER_PACK,
         genre: Genre::PackHorizon,
+    },
+    ModuleConnu {
+        id: crate::cable::MODULE,
+        nom: "VB-CABLE",
+        description: "Un câble audio virtuel : ce que ki-chat y envoie, un jeu le reçoit comme un micro \
+                      (page Casque). Un pilote de VB-Audio (www.vb-cable.com), un « donationware » : \
+                      il est gratuit, et toute participation est la bienvenue chez eux.",
+        fichier: crate::cable::FICHIER,
+        genre: Genre::Pilote,
     },
 ];
 
@@ -307,6 +322,10 @@ fn verifier_fichier(chemin: &Path, entree: &Entree, genre: Genre) -> anyhow::Res
             #[cfg(windows)]
             anyhow::ensure!(debut.starts_with(b"MZ"), "le fichier n'est pas un exécutable Windows — refusé");
         }
+        Genre::Pilote => anyhow::ensure!(
+            debut.starts_with(b"PK\x03\x04"),
+            "le fichier n'est pas le paquet d'un pilote — refusé"
+        ),
     }
     Ok(())
 }
@@ -450,6 +469,7 @@ fn installer(racine: &Path, module: &ModuleConnu, entree: &Entree, suivi: &Suivi
     let dest = telecharger_entree(racine, module, entree, suivi)?;
     match module.genre {
         Genre::PackHorizon => poser(racine, module, entree, &dest, &|dossier| crate::horizon::telecharger_mods(dossier, suivi)),
+        Genre::Pilote => poser(racine, module, entree, &dest, &crate::cable::deballer),
         _ => poser(racine, module, entree, &dest, &rien_a_completer),
     }
 }
@@ -600,6 +620,9 @@ pub(crate) struct Gestionnaire {
     horizon_lu: Option<std::time::Instant>,
     /// Ce que le pack KI a posé dans Horizon.
     pack_applique: Option<crate::horizon::Applique>,
+    /// Le pilote de VB-CABLE est installé sur ce PC (par ki-chat ou non),
+    /// relu avec Horizon.
+    cable: bool,
 }
 
 impl Gestionnaire {
@@ -639,6 +662,7 @@ impl Gestionnaire {
             horizon: None,
             horizon_lu: None,
             pack_applique: None,
+            cable: false,
         }
     }
 
@@ -664,6 +688,7 @@ impl Gestionnaire {
 
     fn relire_horizon(&mut self) {
         self.horizon = crate::horizon::lanceur_installe();
+        self.cable = crate::cable::present();
         self.horizon_lu = Some(std::time::Instant::now());
     }
 
@@ -678,6 +703,11 @@ impl Gestionnaire {
     /// Le lanceur d'Horizon est-il installé sur ce PC ?
     pub(crate) fn horizon_present(&self) -> bool {
         self.horizon.is_some()
+    }
+
+    /// Le pilote de VB-CABLE est-il installé sur ce PC ?
+    pub(crate) fn cable_present(&self) -> bool {
+        self.cable
     }
 
     /// Ce que le pack KI a posé dans Horizon.
@@ -900,6 +930,22 @@ impl Gestionnaire {
                     Ok(format!("{} {} installé", module.nom, entree.version))
                 });
             }
+            Genre::Pilote => {
+                self.lancer(module, quoi, entree.taille, ctx, move |racine, suivi| {
+                    installer(racine, module, &entree, suivi)?;
+                    let dossier = racine.join(module.id).join(&entree.version);
+                    // Depuis le paquet que le catalogue vient de vérifier,
+                    // pas depuis ce qui traîne à côté.
+                    crate::cable::deballer(&dossier)?;
+                    suivi.etape("Le programme de VB-Audio est ouvert : clique sur « Install Driver », puis ferme-le.", 0);
+                    crate::cable::ouvrir_programme(&dossier)?;
+                    anyhow::ensure!(
+                        crate::cable::present(),
+                        "le programme de VB-Audio s'est fermé sans installer le pilote : rouvre-le d'ici quand tu veux"
+                    );
+                    Ok(format!("{} est installé : redémarre le PC, la page Casque le trouvera toute seule", module.nom))
+                });
+            }
         }
     }
 
@@ -926,6 +972,10 @@ impl Gestionnaire {
     /// catalogue propose (après un retour en arrière), c'est « Passer à »
     /// qui y mène, et la version d'avant ne se refuse pas en y allant.
     pub(crate) fn retour_possible(&self, id: &str) -> Option<String> {
+        // Un pilote ne revient pas en arrière en changeant de dossier.
+        if connu(id)?.genre == Genre::Pilote {
+            return None;
+        }
         let precedente = self.installes.get(id)?.precedente.clone()?;
         let proposee = self.propose(id).map(|e| e.version.as_str());
         (proposee != Some(precedente.as_str())).then_some(precedente)
@@ -964,6 +1014,25 @@ impl Gestionnaire {
                 None => Err("Horizon n'est pas installé".into()),
             };
             *self.travail.lock().unwrap() = Travail::Fini { module: module.id, resultat };
+            return;
+        }
+        if module.genre == Genre::Pilote {
+            let Some(version) = self.installes.get(id).map(|i| i.version.clone()) else { return };
+            self.lancer(module, format!("Désinstallation de {}", module.nom), 0, ctx, move |racine, suivi| {
+                if crate::cable::present() {
+                    let dossier = racine.join(module.id).join(&version);
+                    crate::cable::deballer(&dossier)?;
+                    suivi.etape("Le programme de VB-Audio est ouvert : clique sur « Remove Driver », puis ferme-le.", 0);
+                    crate::cable::ouvrir_programme(&dossier)?;
+                    anyhow::ensure!(
+                        !crate::cable::present(),
+                        "Windows voit encore le pilote. Si tu as cliqué sur « Remove Driver », redémarre le PC puis \
+                         recommence ici ; sinon, rouvre le programme."
+                    );
+                }
+                desinstaller(racine, module)?;
+                Ok(format!("{} est désinstallé : redémarre le PC pour finir", module.nom))
+            });
             return;
         }
         self.lancer(module, format!("Désinstallation de {}", module.nom), 0, ctx, move |racine, _| {
@@ -1186,6 +1255,13 @@ mod tests {
         assert!(verifier_fichier(&exe, &e_exe, Genre::Installateur).is_ok());
         #[cfg(windows)]
         assert!(verifier_fichier(&pack, &e_pack, Genre::Application).is_err());
+        // Le paquet d'un pilote est une archive, pas un programme.
+        let paquet = r.0.join("paquet.zip");
+        let e_paquet = annonce(&paquet, b"PK\x03\x04 une archive");
+        assert!(verifier_fichier(&paquet, &e_paquet, Genre::Pilote).is_ok());
+        assert!(verifier_fichier(&exe, &e_exe, Genre::Pilote).is_err());
+        #[cfg(windows)]
+        assert!(verifier_fichier(&paquet, &e_paquet, Genre::Outil).is_err());
     }
 
     /// `actuelle` qui pointe vers un dossier vide, ou une valeur qui

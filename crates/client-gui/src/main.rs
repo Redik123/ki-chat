@@ -32,6 +32,7 @@ mod mcp;
 mod modules;
 mod modules_ui;
 mod horizon;
+mod cable;
 mod rustdesk;
 // L'aide à distance : la mécanique, puis ses fenêtres.
 mod aide;

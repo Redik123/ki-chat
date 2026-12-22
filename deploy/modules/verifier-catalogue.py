@@ -139,8 +139,8 @@ def main():
         if bloc.get("sha256") != empreinte:
             print(f"  ERREUR : le catalogue annonce sha256 {bloc.get('sha256')}")
             fautes += 1
-        if bloc.get("plateforme") == "windows" and not pack and not url.endswith(".exe"):
-            print("  attention : un module Windows qui n'est pas un .exe")
+        if bloc.get("plateforme") == "windows" and not pack and not url.endswith((".exe", ".zip")):
+            print("  attention : un module Windows qui n'est ni un .exe ni le paquet d'un pilote")
 
     # En remplissant aussi : les mods d'un pack ne se remplissent pas ici,
     # un pack qui ne correspond pas à ses mods se refait (pack-horizon.py).

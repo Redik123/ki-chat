@@ -75,6 +75,7 @@ impl KiApp {
         let travail = self.modules.travail();
         let occupe = self.modules.occupe();
         let horizon = self.modules.horizon_present();
+        let cable = self.modules.cable_present();
         for module in self.modules.a_montrer() {
             let installe = self.modules.installe(module.id).cloned();
             let propose = self.modules.propose(module.id).cloned();
@@ -82,11 +83,16 @@ impl KiApp {
                 Genre::Application => Icon::Headphones,
                 Genre::Installateur => Icon::Play,
                 Genre::Outil | Genre::PackHorizon => Icon::Download,
+                Genre::Pilote => Icon::Mic,
             };
             ui::section(ui, icone, module.nom, Some(module.description), |ui| {
                 // Où en est-on.
                 let etat = match (module.genre, &installe, &propose) {
                     (Genre::Installateur, ..) if horizon => "Installé sur ce PC : il se met à jour tout seul.".into(),
+                    (Genre::Pilote, None, _) if cable => "Déjà installé sur ce PC, sans ki-chat : rien à faire.".into(),
+                    (Genre::Pilote, Some(i), _) if !cable => {
+                        format!("Paquet {} téléchargé, mais le pilote n'est pas installé.", i.version)
+                    }
                     (_, Some(i), Some(p)) if i.version == p.version => format!("Installé : {} (à jour)", i.version),
                     (_, Some(i), Some(p)) => format!("Installé : {} — le serveur propose la {}", i.version, p.version),
                     (_, Some(i), None) => format!("Installé : {} — ce serveur ne le propose plus", i.version),
@@ -113,6 +119,13 @@ impl KiApp {
                         ui.add_space(espace::S);
                         ui::bandeau(ui, Ton::Discret, "Installe d'abord Horizon : le pack se pose dans son lanceur.");
                     }
+                }
+                if module.genre == Genre::Pilote && !(cable && installe.is_none()) {
+                    ui::hint(
+                        ui,
+                        "C'est un pilote : ki-chat ouvre le programme de VB-Audio, Windows te demande ton \
+                         accord, et il faut redémarrer le PC après l'installation comme après la désinstallation.",
+                    );
                 }
                 if module.genre == Genre::Installateur && horizon {
                     ui::hint(
@@ -155,6 +168,15 @@ impl KiApp {
                     // Le pack ne s'installe que dans un Horizon déjà là.
                     let possible = !occupe && (module.genre != Genre::PackHorizon || horizon);
                     match (&installe, &propose) {
+                        // Déjà là sans nous : rien à installer.
+                        (None, Some(_)) if module.genre == Genre::Pilote && cable => {}
+                        // Le paquet est là, pas le pilote : rouvrir le
+                        // programme de VB-Audio, sans retélécharger.
+                        (Some(i), Some(p)) if module.genre == Genre::Pilote && !cable && i.version == p.version => {
+                            if ui::Bouton::new("Installer le pilote").icone(Icon::Download).principal().actif(possible).show(ui).clicked() {
+                                self.modules.installer(module.id, &ctx);
+                            }
+                        }
                         (None, Some(p)) => {
                             let libelle = format!("Installer {}", p.version);
                             if ui::Bouton::new(&libelle).icone(Icon::Download).principal().actif(possible).show(ui).clicked() {

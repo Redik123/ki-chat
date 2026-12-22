@@ -103,6 +103,9 @@ sha2 = "0.11"
 # eframe ne le réexporte pas ; même version 0.6 que la sienne, déjà dans
 # l'arbre.
 raw-window-handle = "0.6"
+# Déballer le paquet d'un module (zip_liste::extraire) et, sur macOS, la
+# mise à jour archivée. Déjà dans l'arbre : rien de plus à auditer.
+flate2 = "1"
 
 # Le banc de la table de cartes (examples/banc_cartes.rs) écrit ses scènes en
 # PNG — la même version que le script de build, rien de neuf dans l'arbre.
@@ -116,10 +119,9 @@ winresource = "0.1"
 png = "0.18"
 
 # macOS : la mise à jour remplace le paquet `.app` entier, livré archivé.
-# flate2 et tar sont déjà dans l'arbre (scripts de build de ki-opus) :
-# rien de plus à télécharger ni à auditer.
+# tar est déjà dans l'arbre (scripts de build de ki-opus), comme flate2
+# (dans les dépendances de tous) : rien de plus à télécharger ni à auditer.
 [target.'cfg(target_os = "macos")'.dependencies]
-flate2 = "1"
 tar = "0.4"
 # Le Trousseau (Security.framework) : il garde la clé du coffre à secrets.
 security-framework = "3"

@@ -7,6 +7,9 @@
 //! du fichier — le serveur sert des tranches (`Range`) — pour montrer ce
 //! qu'il y a dedans. Rien n'est extrait : on montre, on n'ouvre pas.
 //!
+//! Une seule exception, [`extraire`] : le paquet d'un module, déjà vérifié
+//! contre le catalogue signé, que l'on déballe à plat et sous plafonds.
+//!
 //! Les archives de plus de 4 Go ou de plus de 65 535 fichiers (ZIP64) sont
 //! comprises, tant que leurs enregistrements tiennent dans la fin lue.
 
@@ -25,6 +28,12 @@ const SIG_EOCD: u32 = 0x0605_4b50;
 const SIG_LOCATEUR_64: u32 = 0x0706_4b50;
 const SIG_EOCD_64: u32 = 0x0606_4b50;
 const SIG_ENTREE: u32 = 0x0201_4b50;
+const SIG_LOCALE: u32 = 0x0403_4b50;
+
+/// Les plafonds d'une archive que l'on déballe : le paquet d'un pilote,
+/// c'est quelques dizaines de fichiers et quelques Mo.
+const EXTRAIT_FICHIERS_MAX: usize = 200;
+const EXTRAIT_OCTETS_MAX: u64 = 64 * 1024 * 1024;
 
 /// Où est le répertoire central, et combien il a d'entrées.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,9 +169,183 @@ pub(crate) fn entrees(repertoire: &[u8]) -> Result<Vec<Entree>, String> {
     Ok(out)
 }
 
+/// Un nom de fichier que l'on accepte de poser : à plat, sans rien qui
+/// sorte du dossier ni qui désigne un périphérique ou un flux de Windows.
+fn nom_a_plat(nom: &str) -> bool {
+    !nom.is_empty()
+        && nom.len() <= 120
+        && nom != "."
+        && nom != ".."
+        && !nom.ends_with(['.', ' '])
+        && !["con", "prn", "aux", "nul"].contains(&nom.split('.').next().unwrap_or("").to_ascii_lowercase().as_str())
+        && nom.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ' ' | '(' | ')' | '+'))
+}
+
+/// Déballe dans `dest` une archive tenue en mémoire, et rend les noms posés.
+///
+/// Pour un paquet dont l'empreinte a déjà été vérifiée — et malgré ça sans
+/// confiance : fichiers à plat seulement (un nom avec un dossier, `..` ou
+/// un caractère douteux fait tout refuser), ni chiffrés ni ZIP64, stockés
+/// ou compressés en « deflate », tailles et sommes de contrôle tenues,
+/// nombre et poids plafonnés. Rien ne s'écrit avant que tout soit vérifié :
+/// une archive refusée ne laisse aucun fichier.
+pub(crate) fn extraire(archive: &[u8], dest: &std::path::Path) -> Result<Vec<String>, String> {
+    use std::io::Read as _;
+    let abime = || "cette archive est abîmée".to_string();
+    let fin = &archive[archive.len().saturating_sub(FIN_A_LIRE as usize)..];
+    let rep = repertoire(fin, archive.len() as u64)?;
+    let central = archive.get(rep.debut as usize..(rep.debut + rep.taille) as usize).ok_or_else(abime)?;
+    let (mut fichiers, mut total, mut i) = (Vec::<(String, Vec<u8>)>::new(), 0u64, 0usize);
+    while i + 46 <= central.len() {
+        if u32_a(central, i) != Some(SIG_ENTREE) {
+            return Err(abime());
+        }
+        let drapeaux = u16_a(central, i + 8).ok_or_else(abime)?;
+        let methode = u16_a(central, i + 10).ok_or_else(abime)?;
+        let somme = u32_a(central, i + 16).ok_or_else(abime)?;
+        let compresse = u32_a(central, i + 20).ok_or_else(abime)?;
+        let taille = u32_a(central, i + 24).ok_or_else(abime)?;
+        let n_nom = u16_a(central, i + 28).ok_or_else(abime)? as usize;
+        let n_extra = u16_a(central, i + 30).ok_or_else(abime)? as usize;
+        let n_comm = u16_a(central, i + 32).ok_or_else(abime)? as usize;
+        let locale = u32_a(central, i + 42).ok_or_else(abime)?;
+        let nom = central.get(i + 46..i + 46 + n_nom).ok_or_else(abime)?;
+        let nom = std::str::from_utf8(nom).map_err(|_| abime())?.to_string();
+        i += 46 + n_nom + n_extra + n_comm;
+
+        // Windows ne distingue pas les majuscules : « A.txt » écraserait « a.txt ».
+        if !nom_a_plat(&nom) || fichiers.iter().any(|(n, _)| n.eq_ignore_ascii_case(&nom)) {
+            return Err(format!("un fichier de l'archive porte un nom refusé (« {nom} »)"));
+        }
+        if drapeaux & 1 == 1 || [compresse, taille, locale].contains(&0xFFFF_FFFF) || !matches!(methode, 0 | 8) {
+            return Err(format!("« {nom} » est rangé d'une façon que ki-chat ne déballe pas"));
+        }
+        total += taille as u64;
+        if fichiers.len() >= EXTRAIT_FICHIERS_MAX || total > EXTRAIT_OCTETS_MAX {
+            return Err("cette archive est trop grosse pour être déballée ici".into());
+        }
+        // L'en-tête local : sa signature, puis son nom et son extra, de
+        // longueurs propres ; les données suivent.
+        let l = locale as usize;
+        if u32_a(archive, l) != Some(SIG_LOCALE) {
+            return Err(abime());
+        }
+        let depart = l + 30 + u16_a(archive, l + 26).ok_or_else(abime)? as usize + u16_a(archive, l + 28).ok_or_else(abime)? as usize;
+        let donnees = archive.get(depart..depart + compresse as usize).ok_or_else(abime)?;
+        let contenu = if methode == 0 {
+            donnees.to_vec()
+        } else {
+            let mut sortie = Vec::with_capacity(taille as usize);
+            flate2::read::DeflateDecoder::new(donnees)
+                .take(taille as u64 + 1)
+                .read_to_end(&mut sortie)
+                .map_err(|_| abime())?;
+            sortie
+        };
+        let mut crc = flate2::Crc::new();
+        crc.update(&contenu);
+        if contenu.len() != taille as usize || crc.sum() != somme {
+            return Err(format!("« {nom} » ne correspond pas à ce que l'archive annonce"));
+        }
+        fichiers.push((nom, contenu));
+    }
+    if fichiers.len() as u64 != rep.entrees {
+        return Err(abime());
+    }
+    for (nom, contenu) in &fichiers {
+        std::fs::write(dest.join(nom), contenu).map_err(|e| format!("« {nom} » ne s'écrit pas : {e}"))?;
+    }
+    Ok(fichiers.into_iter().map(|(nom, _)| nom).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une vraie petite archive : chaque fichier avec son en-tête local, puis
+    /// le répertoire central et l'EOCD. `deflate` choisit la méthode.
+    fn vraie_archive(fichiers: &[(&str, &[u8], bool)]) -> Vec<u8> {
+        use std::io::Write as _;
+        let (mut a, mut rep) = (Vec::new(), Vec::new());
+        for (nom, contenu, deflate) in fichiers {
+            let donnees = if *deflate {
+                let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+                z.write_all(contenu).unwrap();
+                z.finish().unwrap()
+            } else {
+                contenu.to_vec()
+            };
+            let mut crc = flate2::Crc::new();
+            crc.update(contenu);
+            let methode: u16 = if *deflate { 8 } else { 0 };
+            let locale = a.len() as u32;
+            a.extend(SIG_LOCALE.to_le_bytes());
+            a.extend([20, 0, 0, 0]);
+            a.extend(methode.to_le_bytes());
+            a.extend([0, 0, 0, 0]);
+            a.extend(crc.sum().to_le_bytes());
+            a.extend((donnees.len() as u32).to_le_bytes());
+            a.extend((contenu.len() as u32).to_le_bytes());
+            a.extend((nom.len() as u16).to_le_bytes());
+            a.extend([0, 0]);
+            a.extend(nom.as_bytes());
+            a.extend(&donnees);
+            rep.extend(SIG_ENTREE.to_le_bytes());
+            rep.extend([20, 0, 20, 0, 0, 0]);
+            rep.extend(methode.to_le_bytes());
+            rep.extend([0, 0, 0, 0]);
+            rep.extend(crc.sum().to_le_bytes());
+            rep.extend((donnees.len() as u32).to_le_bytes());
+            rep.extend((contenu.len() as u32).to_le_bytes());
+            rep.extend((nom.len() as u16).to_le_bytes());
+            rep.extend([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            rep.extend(locale.to_le_bytes());
+            rep.extend(nom.as_bytes());
+        }
+        let debut = a.len() as u32;
+        a.extend(&rep);
+        a.extend(eocd(fichiers.len() as u16, rep.len() as u32, debut, b""));
+        a
+    }
+
+    fn dossier_d_essai(nom: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("ki-zip-{nom}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Un paquet à plat se déballe, compressé ou non, et chaque fichier
+    /// retrouve son contenu.
+    #[test]
+    fn un_paquet_a_plat_se_deballe() {
+        let long = b"un pilote, ".repeat(400);
+        let a = vraie_archive(&[("readme.txt", b"bonjour", false), ("pilote64_win10.sys", &long, true)]);
+        let d = dossier_d_essai("plat");
+        assert_eq!(extraire(&a, &d).unwrap(), ["readme.txt", "pilote64_win10.sys"]);
+        assert_eq!(std::fs::read(d.join("readme.txt")).unwrap(), b"bonjour");
+        assert_eq!(std::fs::read(d.join("pilote64_win10.sys")).unwrap(), long);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Un nom qui sortirait du dossier, un contenu qui ne correspond pas à
+    /// sa somme, un fichier en double : tout est refusé.
+    #[test]
+    fn un_paquet_piege_est_refuse() {
+        let d = dossier_d_essai("piege");
+        for nom in ["../dehors.exe", "sous/dossier.txt", "C:evil.exe", "flux.txt:cache", "nul.", "NUL.txt", ""] {
+            let a = vraie_archive(&[(nom, b"x", false)]);
+            assert!(extraire(&a, &d).is_err(), "{nom:?} aurait dû être refusé");
+        }
+        assert!(extraire(&vraie_archive(&[("a.txt", b"1", false), ("A.txt", b"2", false)]), &d).is_err());
+        // Un octet du contenu changé après coup : la somme ne tient plus.
+        let mut a = vraie_archive(&[("a.txt", b"contenu attendu", false)]);
+        a[30 + "a.txt".len()] ^= 0xFF;
+        assert!(extraire(&a, &d).is_err());
+        assert!(extraire(b"pas une archive du tout, mais assez longue pour chercher", &d).is_err());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0, "rien n'a été posé");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// Une entrée du répertoire central, comme un ZIP l'écrit.
     fn entree(nom: &str, compresse: u32, taille: u32, drapeaux: u16, extra: &[u8]) -> Vec<u8> {
