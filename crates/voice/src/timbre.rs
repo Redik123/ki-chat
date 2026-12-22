@@ -174,8 +174,10 @@ pub fn yin(x: &[f32], taux: f32, f_min: f32, f_max: f32) -> Option<(f32, f32)> {
     // L'erreur d'octave : quand un formant bas renforce le deuxième
     // harmonique (le « i », formant à 270 Hz sur une voix à 120), le signal
     // se répète presque à la demi-période. S'il se répète nettement mieux au
-    // double, c'est le double la vraie période.
-    if 2 * tau + 2 <= tau_max {
+    // double, c'est le double la vraie période. Quand il se répète déjà
+    // presque parfaitement, il n'y a pas d'erreur à corriger : comparer deux
+    // creux quasi nuls ferait descendre d'une octave au hasard du bruit.
+    if dn[tau] > 0.02 && 2 * tau + 2 <= tau_max {
         let double = (2 * tau - 2..=2 * tau + 2).min_by(|&a, &b| dn[a].total_cmp(&dn[b])).unwrap_or(2 * tau);
         if dn[double] < 0.5 * dn[tau] {
             tau = double;

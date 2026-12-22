@@ -12,6 +12,7 @@ pub mod changeur;
 pub mod docteur;
 pub mod dynamique;
 pub mod egaliseur;
+pub mod hauteur;
 pub mod imitation;
 pub mod effects;
 // `jitter` et `resample` sont l'intérieur du moteur, et le resteraient

@@ -9,21 +9,19 @@
 //! où part la voix changée — ki-chat, les jeux, ou les deux. Un limiteur à
 //! lui borne ce que distorsion et réverbération ajoutent.
 //!
-//! La hauteur : deux têtes de lecture relisent la voix plus vite ou plus
-//! lentement qu'elle n'arrive, chacune en fondu, et se relaient. À chaque
-//! relais, la tête qui revient est **calée sur la forme d'onde** de celle qui
-//! joue (recherche de corrélation sur ±5 ms) : le raccord tombe en phase, au
-//! lieu du « bouillonnement » des décaleurs naïfs. ~25 ms de retard quand la
-//! hauteur change ; aucun quand elle ne change pas.
+//! La hauteur et la bouche (`hauteur`) : la voix est découpée battement par
+//! battement, et les battements reposés plus serrés ou plus espacés — une
+//! voix plus grave mais humaine, une voix d'homme ou de femme crédible —,
+//! relus plus vite ou plus lentement pour rapetisser ou agrandir la bouche.
+//! Les consonnes n'ont pas de hauteur : elles passent telles quelles. 28 à
+//! 41 ms de retard quand il sert ; aucun quand rien ne change.
 //!
-//! Le timbre, ensuite (`timbre`) : le décaleur déplace les formants avec la
-//! hauteur — la voix d'écureuil, le ralenti —, l'étage de timbre les remet
-//! où l'on veut. C'est lui qui fait une voix plus grave mais humaine, une
-//! voix d'homme ou de femme crédible ; lui aussi qui souffle le chuchotement
-//! et fait parler le vocodeur. 21 ms de plus, seulement quand il sert.
+//! Le timbre, ensuite (`timbre`) : il souffle le chuchotement et fait parler
+//! le vocodeur. 21 ms de plus, seulement quand il sert.
 
 use crate::dynamique::Limiteur;
 use crate::egaliseur::{Bande, Egaliseur, Forme, Q_NEUTRE};
+use crate::hauteur::Hauteur;
 use crate::timbre::{ReglagesTimbre, Timbre};
 use crate::SAMPLE_RATE;
 
@@ -125,9 +123,9 @@ impl ReglagesChangeur {
 
     /// Ce que l'étage de timbre doit faire pour ces réglages.
     pub fn timbre(&self) -> ReglagesTimbre {
-        let rapport = 2f32.powf(self.hauteur / 12.0);
         ReglagesTimbre {
-            etirement: rapport / self.formants,
+            // La bouche est déjà à sa place en sortant de l'étage de hauteur.
+            etirement: 1.0,
             chuchotement: self.chuchotement,
             vocodeur: self.vocodeur,
             vocodeur_note: (!self.vocodeur_suit).then_some(self.vocodeur_hz),
@@ -219,129 +217,6 @@ pub const PERSONNAGES: [Personnage; 12] = [
         ..Default::default()
     }),
 ];
-
-// ---------------------------------------------------------------------------
-// Hauteur
-// ---------------------------------------------------------------------------
-
-/// Le tampon circulaire du décaleur : 170 ms.
-const TAILLE: usize = 8192;
-/// La course d'une tête, du début à la fin de son fondu : 40 ms.
-const FENETRE: f32 = 1920.0;
-/// La recherche du raccord, de part et d'autre de la position prévue : 5 ms
-/// — de quoi couvrir une période de voix grave.
-const RECHERCHE: usize = 240;
-/// La longueur comparée pour caler le raccord.
-const COMPARAISON: usize = 256;
-/// La marge minimale derrière la tête d'écriture.
-const RETARD_MIN: f32 = 64.0;
-
-#[derive(Clone, Copy, Debug)]
-struct Tete {
-    retard: f32,
-    phase: f32,
-}
-
-/// Le décaleur de hauteur à deux têtes calées.
-#[derive(Clone, Debug)]
-struct Decaleur {
-    tampon: Vec<f32>,
-    ecriture: usize,
-    /// De combien le retard d'une tête change à chaque échantillon : 1 − ratio.
-    pente: f32,
-    pas_phase: f32,
-    tetes: [Tete; 2],
-}
-
-impl Decaleur {
-    fn new(demi_tons: f32) -> Self {
-        let ratio = 2f32.powf(demi_tons / 12.0);
-        let pente = 1.0 - ratio;
-        let base = RETARD_MIN + RECHERCHE as f32;
-        // Chaque tête parcourt la fenêtre : vers le bas en montant la voix,
-        // vers le haut en la descendant.
-        let depart = |phase: f32| {
-            if pente < 0.0 {
-                base + FENETRE * (1.0 - phase)
-            } else {
-                base + FENETRE * phase
-            }
-        };
-        Self {
-            tampon: vec![0.0; TAILLE],
-            ecriture: 0,
-            pente,
-            pas_phase: pente.abs() / FENETRE,
-            tetes: [Tete { retard: depart(0.0), phase: 0.0 }, Tete { retard: depart(0.5), phase: 0.5 }],
-        }
-    }
-
-    #[inline]
-    fn lire(&self, retard: f32) -> f32 {
-        let pos = (self.ecriture as f32 - retard).rem_euclid(TAILLE as f32);
-        let i = pos as usize;
-        let frac = pos - i as f32;
-        let a = self.tampon[i % TAILLE];
-        let b = self.tampon[(i + 1) % TAILLE];
-        a + (b - a) * frac
-    }
-
-    #[inline]
-    fn a(&self, retard_entier: usize) -> f32 {
-        self.tampon[(self.ecriture + TAILLE - retard_entier % TAILLE) % TAILLE]
-    }
-
-    /// Le retard où reprendre une tête : à l'opposé de l'autre dans la
-    /// fenêtre, calé sur sa forme d'onde.
-    fn raccord(&self, autre: f32) -> f32 {
-        let prevu = if self.pente < 0.0 { autre + FENETRE / 2.0 } else { autre - FENETRE / 2.0 };
-        let bas = RETARD_MIN as usize + 1;
-        let haut = TAILLE - COMPARAISON - 2;
-        let autre_i = autre.round() as usize;
-        let mut meilleur = prevu;
-        let mut score_max = f32::MIN;
-        let centre = prevu.round() as isize;
-        for decalage in -(RECHERCHE as isize)..=(RECHERCHE as isize) {
-            let d = centre + decalage;
-            if d < bas as isize || d > haut as isize {
-                continue;
-            }
-            let d = d as usize;
-            let (mut produit, mut energie) = (0f32, 1e-9f32);
-            for k in 0..COMPARAISON {
-                let x = self.a(d + k);
-                produit += x * self.a(autre_i + k);
-                energie += x * x;
-            }
-            let score = produit / energie.sqrt();
-            if score > score_max {
-                score_max = score;
-                meilleur = d as f32 + (autre - autre_i as f32);
-            }
-        }
-        meilleur.clamp(RETARD_MIN, (TAILLE - 2) as f32)
-    }
-
-    #[inline]
-    fn traiter(&mut self, x: f32) -> f32 {
-        self.tampon[self.ecriture] = x;
-        let mut y = 0.0;
-        for t in &self.tetes {
-            let w = (std::f32::consts::PI * t.phase).sin();
-            y += self.lire(t.retard) * w * w;
-        }
-        for k in 0..2 {
-            self.tetes[k].retard += self.pente;
-            self.tetes[k].phase += self.pas_phase;
-            if self.tetes[k].phase >= 1.0 {
-                self.tetes[k].phase -= 1.0;
-                self.tetes[k].retard = self.raccord(self.tetes[1 - k].retard);
-            }
-        }
-        self.ecriture = (self.ecriture + 1) % TAILLE;
-        y
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Effets
@@ -447,8 +322,7 @@ impl Reverb {
 #[derive(Clone, Debug)]
 pub struct Changeur {
     r: ReglagesChangeur,
-    hauteur: Option<Decaleur>,
-    sous_octave: Option<Decaleur>,
+    hauteur: Option<Hauteur>,
     timbre: Option<Timbre>,
     filtres: Egaliseur,
     phase_robot: f32,
@@ -463,7 +337,6 @@ impl Changeur {
         let mut c = Self {
             r: ReglagesChangeur::default(),
             hauteur: None,
-            sous_octave: None,
             timbre: None,
             filtres: Egaliseur::default(),
             phase_robot: 0.0,
@@ -476,16 +349,20 @@ impl Changeur {
         c
     }
 
-    /// Change les réglages. Les têtes de lecture ne sont refaites que si la
-    /// hauteur change — glisser la réverbération ne fait pas sauter la voix.
+    /// Change les réglages. L'étage de hauteur n'est jamais refait tant
+    /// qu'il sert : glisser un réglage ne fait pas sauter la voix.
     pub fn regler(&mut self, r: ReglagesChangeur) {
         let r = r.bornes();
-        if r.hauteur != self.r.hauteur || self.hauteur.is_none() != (r.hauteur.abs() < 0.01) {
-            self.hauteur = (r.hauteur.abs() >= 0.01).then(|| Decaleur::new(r.hauteur));
-        }
+        let rapport = 2f32.powf(r.hauteur / 12.0);
         let veut_sous = r.sous_octave > 0.005;
-        if r.hauteur != self.r.hauteur || self.sous_octave.is_some() != veut_sous {
-            self.sous_octave = veut_sous.then(|| Decaleur::new(r.hauteur - 12.0));
+        let somme = 1.0 + 0.5 * r.sous_octave;
+        let deux = [(rapport, 1.0 / somme), (rapport / 2.0, r.sous_octave / somme)];
+        let couches: &[(f32, f32)] = if veut_sous { &deux } else { &[(rapport, 1.0)] };
+        let sert = r.hauteur.abs() >= 0.01 || (r.formants - 1.0).abs() >= 0.002 || veut_sous;
+        match (sert, self.hauteur.as_mut()) {
+            (false, _) => self.hauteur = None,
+            (true, Some(h)) => h.regler(r.formants, couches),
+            (true, None) => self.hauteur = Some(Hauteur::new(r.formants, couches)),
         }
         // L'étage de timbre ne sert que s'il a quelque chose à faire ; glisser
         // un de ses réglages le règle sans le refaire.
@@ -516,16 +393,10 @@ impl Changeur {
         let r = self.r;
         let pousse = 1.0 + 20.0 * r.distorsion;
         let pas_robot = r.robot_hz / SAMPLE_RATE as f32;
-        for s in trame.iter_mut() {
-            let x = *s;
-            let mut y = match self.hauteur.as_mut() {
-                Some(d) => d.traiter(x),
-                None => x,
-            };
-            if let Some(d) = self.sous_octave.as_mut() {
-                y = (y + r.sous_octave * d.traiter(x)) / (1.0 + 0.5 * r.sous_octave);
+        if let Some(h) = self.hauteur.as_mut() {
+            for s in trame.iter_mut() {
+                *s = h.traiter(*s);
             }
-            *s = y;
         }
         // Le timbre, avant la distorsion : ce qu'elle ajoute brouillerait
         // l'enveloppe à mesurer.
@@ -592,7 +463,7 @@ mod tests {
     #[test]
     fn la_hauteur_change_de_ce_qu_on_demande() {
         for (demi_tons, attendu) in [(12.0, 400.0), (-12.0, 100.0), (7.0, 200.0 * 2f32.powf(7.0 / 12.0))] {
-            // Formants qui suivent : le décaleur seul, sans l'étage de timbre.
+            // Formants qui suivent : la bande accélérée.
             let formants = 2f32.powf(demi_tons / 12.0);
             let mut c = Changeur::new(ReglagesChangeur { hauteur: demi_tons, formants, ..Default::default() });
             let mut x = sinus(200.0, 0.3, SAMPLE_RATE as usize);
@@ -690,7 +561,7 @@ mod tests {
             .traiter_trame(&mut bande);
         let (avant, apres_garde, apres_bande) =
             (centre(&x, 400.0, 3_000.0), centre(&garde, 400.0, 3_000.0), centre(&bande, 400.0, 3_000.0));
-        // L'ancien décaleur emporte la bosse une quinte plus haut…
+        // La bande accélérée emporte la bosse une quinte plus haut…
         assert!(apres_bande / avant > 1.3, "bande accélérée : {avant:.0} → {apres_bande:.0} Hz");
         // … le timbre la garde à sa place.
         assert!((apres_garde / avant - 1.0).abs() < 0.12, "formants gardés : {avant:.0} → {apres_garde:.0} Hz");
