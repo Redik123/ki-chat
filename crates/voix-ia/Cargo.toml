@@ -1,0 +1,18 @@
+[package]
+name = "ki-voix-ia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Le changeur de voix par réseau de neurones, en Rust pur : l'exécution au fil
+# de l'eau du modèle de Beatrice (Project Beatrice, licence MIT). Les poids ne
+# sont pas dans ki-chat : ils se téléchargent, pour qui les veut.
+
+[dependencies]
+realfft = "3.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+hound = "3.5"

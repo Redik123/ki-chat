@@ -2144,6 +2144,7 @@ dependencies = [
  "ki-deep-filter",
  "ki-opus",
  "ki-protocol",
+ "ki-voix-ia",
  "libc",
  "ndarray",
  "ndk-sys",
@@ -2154,6 +2155,15 @@ dependencies = [
  "tract-onnx",
  "windows",
  "windows-core",
+]
+
+[[package]]
+name = "ki-voix-ia"
+version = "0.2.5"
+dependencies = [
+ "realfft",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

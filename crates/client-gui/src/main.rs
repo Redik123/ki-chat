@@ -60,6 +60,7 @@ mod reglages_casque;
 mod egaliseur_ui;
 mod studio_ui;
 mod changeur_ui;
+mod voix_ia;
 mod voisine_ui;
 mod raccourci;
 mod rangs;
@@ -4219,6 +4220,8 @@ impl KiApp {
                 self.info = Some(avertissement);
             }
         }
+
+        self.suivre_voix_ia(ctx);
 
         // La surveillance du clavier démarre à la première image : elle a
         // besoin du contexte pour réveiller la fenêtre, et lui seul sait

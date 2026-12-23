@@ -84,6 +84,7 @@ impl KiApp {
                 Genre::Installateur => Icon::Play,
                 Genre::Outil | Genre::PackHorizon => Icon::Download,
                 Genre::Pilote => Icon::Mic,
+                Genre::Donnees => Icon::Star,
             };
             ui::section(ui, icone, module.nom, Some(module.description), |ui| {
                 // Où en est-on.

@@ -248,6 +248,8 @@ pub struct VoiceConfig {
     /// (`changeur::VERS_*`).
     pub changeur: Option<changeur::ReglagesChangeur>,
     pub changeur_vers: u8,
+    /// La voix IA qui passe devant le changeur, chargée.
+    pub voix_ia: Option<changeur::VoixIa>,
     /// Le micro pour les jeux : la sortie (un câble virtuel, VB-Cable) où
     /// part la voix traitée, pour qu'un jeu la prenne comme micro. `None` :
     /// désactivé.
@@ -300,6 +302,7 @@ impl VoiceConfig {
             studio: dynamique::ReglagesStudio::default(),
             changeur: None,
             changeur_vers: changeur::VERS_TOUT,
+            voix_ia: None,
             micro_jeux: None,
             jitter_frames: 0,
             tone: false,
@@ -841,6 +844,12 @@ struct Shared {
     /// Le changeur de voix, sa génération, et où part la voix changée.
     changeur: Mutex<Option<changeur::ReglagesChangeur>>,
     changeur_gen: AtomicU64,
+    /// La voix IA choisie : même génération que le changeur.
+    voix_ia: Mutex<Option<changeur::VoixIa>>,
+    /// La part du temps réel qu'elle prend, et si elle a été lâchée parce
+    /// que l'ordinateur ne suivait plus.
+    voix_ia_charge: AtomicU32,
+    voix_ia_lachee: AtomicBool,
     changeur_vers: std::sync::atomic::AtomicU8,
     /// La chaîne studio de sa voix, et sa génération (relue par la capture
     /// quand elle bouge).
@@ -992,6 +1001,9 @@ impl VoiceEngine {
             egaliseur_micro_gen: AtomicU64::new(1),
             changeur: Mutex::new(cfg.changeur),
             changeur_gen: AtomicU64::new(1),
+            voix_ia: Mutex::new(cfg.voix_ia.clone()),
+            voix_ia_charge: AtomicU32::new(0),
+            voix_ia_lachee: AtomicBool::new(false),
             changeur_vers: std::sync::atomic::AtomicU8::new(cfg.changeur_vers),
             studio: Mutex::new(cfg.studio),
             studio_gen: AtomicU64::new(1),
@@ -1181,6 +1193,23 @@ impl VoiceEngine {
             *actuels = reglages;
             self.shared.changeur_gen.fetch_add(1, Ordering::Relaxed);
         }
+    }
+
+    /// La voix IA devant le changeur (`None` : aucune), à chaud. En choisir
+    /// une redonne sa chance à l'ordinateur.
+    pub fn set_voix_ia(&self, voix: Option<changeur::VoixIa>) {
+        let mut actuelle = self.shared.voix_ia.lock().unwrap();
+        if *actuelle != voix {
+            *actuelle = voix;
+            self.shared.voix_ia_lachee.store(false, Ordering::Relaxed);
+            self.shared.changeur_gen.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// La part du temps réel que prend la voix IA (0 : elle ne sert pas), et
+    /// si elle a été lâchée parce que l'ordinateur ne suivait plus.
+    pub fn voix_ia_etat(&self) -> (f32, bool) {
+        (load_f32(&self.shared.voix_ia_charge), self.shared.voix_ia_lachee.load(Ordering::Relaxed))
     }
 
     /// La chaîne studio de sa voix, à chaud.
@@ -2070,8 +2099,15 @@ fn capture_loop(
     let mut deep = LazyDeep::default();
     let mut agc = Agc::new();
     // Le changeur de voix, refait quand l'interface le change.
-    let mut changeur_voix = (*sh.changeur.lock().unwrap()).map(changeur::Changeur::new);
+    // Une voix IA lâchée (l'ordinateur ne suivait plus) ne revient pas avec
+    // le micro rouvert : il faut la rechoisir.
+    let voix_ia_choisie = || {
+        let lachee = sh.voix_ia_lachee.load(Ordering::Relaxed);
+        if lachee { None } else { sh.voix_ia.lock().unwrap().clone() }
+    };
     let mut changeur_gen = sh.changeur_gen.load(Ordering::Relaxed);
+    let mut changeur_voix =
+        (*sh.changeur.lock().unwrap()).map(|r| changeur::Chaine::new(r, voix_ia_choisie().as_ref()));
     // La chaîne studio : relue quand l'interface la change.
     let mut studio = *sh.studio.lock().unwrap();
     let mut studio_gen = sh.studio_gen.load(Ordering::Relaxed);
@@ -2719,14 +2755,22 @@ fn capture_loop(
                 changeur_gen = gen;
                 let reglages = *sh.changeur.lock().unwrap();
                 match (reglages, changeur_voix.as_mut()) {
-                    (Some(r), Some(c)) => c.regler(r),
-                    (Some(r), None) => changeur_voix = Some(changeur::Changeur::new(r)),
-                    (None, _) => changeur_voix = None,
+                    (Some(r), Some(c)) => c.regler(r, voix_ia_choisie().as_ref()),
+                    (Some(r), None) => changeur_voix = Some(changeur::Chaine::new(r, voix_ia_choisie().as_ref())),
+                    (None, _) => {
+                        changeur_voix = None;
+                        store_f32(&sh.voix_ia_charge, 0.0);
+                    }
                 }
             }
             let changee = changeur_voix.as_mut().map(|c| {
                 let mut copie = frame;
-                c.traiter_trame(&mut copie);
+                let (charge, lachee) = c.traiter_trame(&mut copie);
+                store_f32(&sh.voix_ia_charge, charge);
+                if lachee {
+                    sh.voix_ia_lachee.store(true, Ordering::Relaxed);
+                    tracing::warn!("voix IA coupée : {:.0} % du temps réel, l'ordinateur ne suit plus", charge * 100.0);
+                }
                 copie
             });
             let vers = sh.changeur_vers.load(Ordering::Relaxed);

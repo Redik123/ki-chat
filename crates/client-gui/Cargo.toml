@@ -19,6 +19,7 @@ mesures = []
 [dependencies]
 ki-protocol = { path = "../protocol" }
 ki-voice = { path = "../voice" }
+ki-voix-ia = { path = "../voix-ia" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -77,6 +77,9 @@ pub(crate) enum Genre {
     /// ([`crate::cable`]). Le paquet est gardé et déballé ici ; c'est son
     /// propre programme, ouvert d'ici, qui installe et désinstalle.
     Pilote,
+    /// Des données qu'une partie de ki-chat lit : les voix IA, chargées par
+    /// le changeur ([`crate::voix_ia`]).
+    Donnees,
 }
 
 pub(crate) const CONNUS: &[ModuleConnu] = &[
@@ -120,6 +123,16 @@ pub(crate) const CONNUS: &[ModuleConnu] = &[
                       il est gratuit, et toute participation est la bienvenue chez eux.",
         fichier: crate::cable::FICHIER,
         genre: Genre::Pilote,
+    },
+    ModuleConnu {
+        id: crate::voix_ia::MODULE,
+        nom: "Voix IA",
+        description: "D'autres voix pour le changeur, refaites par un réseau de neurones sur ton PC. Ça \
+                      demande du processeur : ki-chat mesure le tien et te le dit. Une fois installé, \
+                      choisis ta voix dans la page Casque. Modèle Beatrice (Project Beatrice, licence \
+                      MIT), appris sur des livres audio lus par des bénévoles (LibriVox).",
+        fichier: crate::voix_ia::FICHIER,
+        genre: Genre::Donnees,
     },
 ];
 
@@ -325,6 +338,10 @@ fn verifier_fichier(chemin: &Path, entree: &Entree, genre: Genre) -> anyhow::Res
         Genre::Pilote => anyhow::ensure!(
             debut.starts_with(b"PK\x03\x04"),
             "le fichier n'est pas le paquet d'un pilote — refusé"
+        ),
+        Genre::Donnees => anyhow::ensure!(
+            debut.starts_with(crate::voix_ia::ENTETE),
+            "le fichier n'est pas un fichier de voix — refusé"
         ),
     }
     Ok(())
@@ -924,7 +941,7 @@ impl Gestionnaire {
                     })
                 });
             }
-            Genre::Outil | Genre::Application => {
+            Genre::Outil | Genre::Application | Genre::Donnees => {
                 self.lancer(module, quoi, entree.taille, ctx, move |racine, suivi| {
                     installer(racine, module, &entree, suivi)?;
                     Ok(format!("{} {} installé", module.nom, entree.version))

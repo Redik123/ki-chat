@@ -117,7 +117,12 @@ impl KiApp {
                         *apply = true;
                     }
                     if self.audio.changeur_actif {
-                        let nom = personnage_de(&self.audio.changeur).map(|i| PERSONNAGES[i].0).unwrap_or("réglage perso");
+                        let nom = personnage_de(&self.audio.changeur).map(|i| PERSONNAGES[i].0);
+                        let nom = match (self.voix_ia_effective(), nom) {
+                            (Some(v), Some(p)) => format!("{} (IA), effets de {p}", v.nom),
+                            (Some(v), None) => format!("{} (IA)", v.nom),
+                            (None, p) => p.unwrap_or("réglage perso").to_string(),
+                        };
                         ui.add_space(espace::XS);
                         ui.horizontal(|ui| ui::status_dot(ui, SPEAK, &format!("allumé : {nom}"), 10.0));
                     }
@@ -140,6 +145,7 @@ impl KiApp {
                         .unwrap_or("Ton propre mélange — il se règle en mode studio.");
                     ui::precision(ui, description);
                 });
+                self.voix_ia_ui(ui, apply);
                 self.imitation_ui(ui, apply);
                 ui::ligne(ui, "Où", |ui| {
                     if ui::segmente(

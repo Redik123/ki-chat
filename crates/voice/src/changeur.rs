@@ -95,7 +95,38 @@ impl Default for ReglagesChangeur {
     }
 }
 
+/// Une voix IA, chargée et prête à servir (le module « Voix IA »).
+#[derive(Clone)]
+pub struct VoixIa {
+    pub nom: String,
+    pub modele: std::sync::Arc<ki_voix_ia::Modele>,
+    pub voix: std::sync::Arc<ki_voix_ia::Voix>,
+}
+
+impl std::fmt::Debug for VoixIa {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "VoixIa({})", self.nom)
+    }
+}
+
+impl PartialEq for VoixIa {
+    fn eq(&self, autre: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.voix, &autre.voix)
+    }
+}
+
 impl ReglagesChangeur {
+    /// Ce qui reste au changeur quand une voix IA passe devant : elle a déjà
+    /// placé la hauteur et la bouche, les effets s'ajoutent.
+    pub fn apres_ia(self) -> Self {
+        Self { hauteur: 0.0, formants: 1.0, ..self }
+    }
+
+    /// Les formants dans l'échelle des voix IA : -2 (massif) à +2 (fin).
+    fn formants_ia(&self) -> f32 {
+        (12.0 * self.formants.max(0.1).log2()).clamp(-2.0, 2.0)
+    }
+
     /// Ramenés dans leurs plages (une préférence abîmée ne casse rien).
     pub fn bornes(self) -> Self {
         let ok = |v: f32, min: f32, max: f32, d: f32| if v.is_finite() { v.clamp(min, max) } else { d };
@@ -436,9 +467,84 @@ impl Changeur {
     }
 }
 
+/// Le changeur au complet : une voix IA devant, si elle est choisie et que
+/// l'ordinateur suit, puis les effets.
+pub struct Chaine {
+    r: ReglagesChangeur,
+    ia: Option<ki_voix_ia::Conduit>,
+    effets: Changeur,
+}
+
+impl Chaine {
+    pub fn new(r: ReglagesChangeur, ia: Option<&VoixIa>) -> Self {
+        let mut c = Self { r, ia: None, effets: Changeur::new(r) };
+        c.regler(r, ia);
+        c
+    }
+
+    pub fn regler(&mut self, r: ReglagesChangeur, ia: Option<&VoixIa>) {
+        let r = r.bornes();
+        match (ia, self.ia.as_mut()) {
+            (Some(v), Some(c)) => c.viser(v.voix.clone()),
+            (Some(v), None) => self.ia = Some(ki_voix_ia::Conduit::new(v.modele.clone(), v.voix.clone())),
+            (None, _) => self.ia = None,
+        }
+        if let Some(c) = self.ia.as_mut() {
+            c.hauteur = r.hauteur;
+            c.formants(r.formants_ia());
+        }
+        self.effets.regler(if self.ia.is_some() { r.apres_ia() } else { r });
+        self.r = r;
+    }
+
+    /// Change une trame. Rend la part du temps réel que prend la voix IA, et
+    /// `true` la fois où l'ordinateur ne suit plus : elle est alors lâchée,
+    /// et la voix continue sans elle.
+    pub fn traiter_trame(&mut self, trame: &mut [f32]) -> (f32, bool) {
+        let mut etat = (0.0, false);
+        if let Some(c) = self.ia.as_mut() {
+            for bloc in trame.as_chunks_mut::<{ ki_voix_ia::BLOC }>().0 {
+                c.bloc(bloc);
+            }
+            etat = (c.charge(), c.trop_lent());
+        }
+        if etat.1 {
+            // Sans elle, les réglages reprennent la main en entier.
+            self.ia = None;
+            self.effets.regler(self.r);
+        }
+        self.effets.traiter_trame(trame);
+        etat
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sans_voix_ia_la_chaine_est_le_changeur() {
+        let r = ReglagesChangeur { hauteur: -4.0, formants: 0.9, echo: 0.3, ..Default::default() };
+        let (mut seul, mut chaine) = (Changeur::new(r), Chaine::new(r, None));
+        for t in 0..20 {
+            let mut a: Vec<f32> = (0..960).map(|i| 0.2 * ((t * 960 + i) as f32 * 0.02).sin()).collect();
+            let mut b = a.clone();
+            seul.traiter_trame(&mut a);
+            assert_eq!(chaine.traiter_trame(&mut b), (0.0, false));
+            assert_eq!(a, b);
+        }
+    }
+
+    #[test]
+    fn apres_la_voix_ia_restent_les_effets() {
+        let r = ReglagesChangeur { hauteur: 5.0, formants: 1.2, echo: 0.3, robot: 0.5, ..Default::default() };
+        let apres = r.apres_ia();
+        assert_eq!((apres.hauteur, apres.formants, apres.echo, apres.robot), (0.0, 1.0, 0.3, 0.5));
+        // +20 % de formants : trois demi-tons, ramenés à l'échelle du modèle.
+        assert_eq!(r.formants_ia(), 2.0);
+        assert_eq!(ReglagesChangeur::default().formants_ia(), 0.0);
+        assert!((ReglagesChangeur { formants: 0.94, ..r }.formants_ia() + 1.07).abs() < 0.01);
+    }
 
     fn sinus(frequence: f32, amplitude: f32, n: usize) -> Vec<f32> {
         (0..n)

@@ -2760,6 +2760,7 @@ dependencies = [
  "ki-ui",
  "ki-video",
  "ki-voice",
+ "ki-voix-ia",
  "png",
  "qrcode",
  "raw-window-handle",
@@ -3008,6 +3009,7 @@ dependencies = [
  "ki-deep-filter",
  "ki-opus",
  "ki-protocol",
+ "ki-voix-ia",
  "libc",
  "ndarray",
  "ndk-sys",
@@ -3019,6 +3021,16 @@ dependencies = [
  "tract-onnx",
  "windows 0.62.2",
  "windows-core",
+]
+
+[[package]]
+name = "ki-voix-ia"
+version = "0.2.5"
+dependencies = [
+ "hound",
+ "realfft",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

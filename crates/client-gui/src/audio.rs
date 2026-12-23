@@ -91,6 +91,8 @@ pub(crate) struct ReglagesAudio {
     pub(crate) changeur: ki_voice::changeur::ReglagesChangeur,
     pub(crate) changeur_vers: u8,
     pub(crate) hotkey_changeur: Option<PttKey>,
+    /// La voix IA choisie, par son nom (vide : aucune).
+    pub(crate) voix_ia: String,
     /// Le micro pour les jeux : la voix traitée envoyée dans un câble
     /// virtuel, et le câble choisi (`None` : détecté d'office).
     pub(crate) micro_jeux: bool,
@@ -173,6 +175,7 @@ impl ReglagesAudio {
             changeur: changeur_ui::lire_changeur(&get("changeur", "")),
             changeur_vers: get("changeur_vers", "0").parse::<u8>().unwrap_or(0).min(ki_voice::changeur::VERS_KICHAT),
             hotkey_changeur: PttKey::from_id(&get("hotkey_changeur", "")),
+            voix_ia: get("voix_ia", ""),
             micro_jeux: get("micro_jeux", "off") == "on",
             micro_jeux_sortie: Some(get("micro_jeux_sortie", "")).filter(|s| !s.is_empty()),
             jitter_frames: get("jitter_frames", "0").parse().unwrap_or(0),
@@ -242,6 +245,7 @@ impl ReglagesAudio {
         storage.set_string("changeur", changeur_ui::ecrire_changeur(&self.changeur));
         storage.set_string("changeur_vers", self.changeur_vers.to_string());
         storage.set_string("hotkey_changeur", touche(self.hotkey_changeur));
+        storage.set_string("voix_ia", self.voix_ia.clone());
         storage.set_string("micro_jeux", on_off(self.micro_jeux));
         storage.set_string("micro_jeux_sortie", self.micro_jeux_sortie.clone().unwrap_or_default());
         storage.set_string("jitter_frames", self.jitter_frames.to_string());
@@ -281,6 +285,8 @@ pub(crate) struct Vocal {
     pub(crate) analyse_actuelle: u8,
     pub(crate) profil_nom: String,
     pub(crate) hotkey_changeur_vues: u32,
+    /// Les voix IA : chargées, en route, ou illisibles.
+    pub(crate) voix_ia: crate::voix_ia::EtatVoixIa,
     /// Le calibrage des gains du micro en cours (page Casque), et son
     /// dernier verdict, affiché un moment.
     pub(crate) calibrage_micro: Option<reglages_casque::Calibrage>,
@@ -332,6 +338,7 @@ impl Vocal {
             analyse_actuelle: ki_voice::ANALYSE_AUCUNE,
             profil_nom: String::new(),
             hotkey_changeur_vues: 0,
+            voix_ia: Default::default(),
             calibrage_micro: None,
             calibrage_verdict: None,
             materiel_suivi: None,
@@ -466,6 +473,7 @@ impl KiApp {
             engine.set_egaliseur(&ecoute);
             engine.set_egaliseur_micro(&voix);
             engine.set_studio(self.audio.studio);
+            engine.set_voix_ia(self.voix_ia_effective());
             engine.set_changeur(self.audio.changeur_actif.then_some(self.audio.changeur), self.audio.changeur_vers);
             engine.set_jitter_frames(self.audio.jitter_frames);
             engine.set_dred(self.vocal.dred_effectif(&self.audio));
@@ -511,6 +519,7 @@ impl KiApp {
             studio: self.audio.studio,
             changeur: self.audio.changeur_actif.then_some(self.audio.changeur),
             changeur_vers: self.audio.changeur_vers,
+            voix_ia: self.voix_ia_effective(),
             micro_jeux: self.micro_jeux_resolu(),
             jitter_frames: self.audio.jitter_frames,
             dred: self.vocal.dred_effectif(&self.audio),
@@ -601,6 +610,7 @@ mod tests {
         r.changeur_actif = !r.changeur_actif;
         r.changeur.hauteur = 3.0;
         r.changeur_vers = ki_voice::changeur::VERS_KICHAT;
+        r.voix_ia = "Nora".into();
         r.hotkey_changeur = PttKey::from_id("f7");
         r.micro_jeux = !r.micro_jeux;
         r.micro_jeux_sortie = Some("Câble d'essai".into());
@@ -632,7 +642,7 @@ mod tests {
         for (cle, valeur) in &range.0 {
             assert_ne!(d_origine.0.get(cle), Some(valeur), "« {cle} » garde sa valeur d'origine dans ce test");
         }
-        assert_eq!(range.0.len(), 46, "une clé de plus ou de moins : mettre ce test à jour avec elle");
+        assert_eq!(range.0.len(), 47, "une clé de plus ou de moins : mettre ce test à jour avec elle");
     }
 
     #[test]

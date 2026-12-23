@@ -160,6 +160,8 @@ pub struct VoicePrefs {
     /// Le changeur de voix (`None` : coupé), et où part la voix changée.
     pub changeur: Option<ki_voice::changeur::ReglagesChangeur>,
     pub changeur_vers: u8,
+    /// La voix IA devant le changeur, chargée.
+    pub voix_ia: Option<ki_voice::changeur::VoixIa>,
     /// Le câble virtuel où envoyer la voix pour les jeux (`None` : non).
     pub micro_jeux: Option<String>,
     /// Tampon de gigue imposé en trames (0 = adaptatif).
@@ -211,6 +213,7 @@ impl VoicePrefs {
             studio: c.studio,
             changeur: c.changeur,
             changeur_vers: c.changeur_vers,
+            voix_ia: c.voix_ia,
             micro_jeux: c.micro_jeux,
             jitter_frames: c.jitter_frames,
             dred: ki_voice::DRED_DEFAULT,
@@ -553,6 +556,7 @@ fn start_engine(
     cfg.studio = prefs.studio;
     cfg.changeur = prefs.changeur;
     cfg.changeur_vers = prefs.changeur_vers;
+    cfg.voix_ia = prefs.voix_ia.clone();
     cfg.micro_jeux = prefs.micro_jeux.clone();
     cfg.jitter_frames = prefs.jitter_frames;
     cfg.medias = Some(prefs.medias.clone());

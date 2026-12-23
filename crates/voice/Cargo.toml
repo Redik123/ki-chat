@@ -34,6 +34,9 @@ realfft = "3.5"
 ki-deep-filter = { path = "../deep-filter" }
 tract-onnx = "0.23"
 ndarray = "0.17"
+# Le changeur de voix par réseau de neurones : le calcul seul, les poids se
+# téléchargent à part.
+ki-voix-ia = { path = "../voix-ia" }
 # Bindings maison libopus 1.6 : DRED + Deep PLC (le crate `opus` public
 # est figé sur libopus 1.3.1, sans les fonctions neuronales).
 ki-opus = { path = "../ki-opus" }
