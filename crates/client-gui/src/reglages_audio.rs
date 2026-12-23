@@ -34,23 +34,27 @@ const GRONDEMENT_DB: f32 = 6.0;
 /// Au-delà de ce seuil (-30 dBFS), la porte mord sur une voix douce : à
 /// -24 dBFS, elle fermait sur une trame parlée sur six.
 const PORTE_HAUTE: f32 = 0.0316;
+/// Où le réglage conseillé ramène une porte trop haute (-36 dBFS).
+const PORTE_DOUCE: f32 = 0.016;
 
 /// Combien de temps l'alerte de saturation reste affichée après la dernière
 /// trame saturée : assez pour la lire, et qu'elle ne clignote pas entre deux
 /// phrases.
 const ALERTE_SATURATION: Duration = Duration::from_secs(12);
 
-/// Les mêmes réglages, le micro mis comme on le conseille.
+/// Les mêmes réglages, le micro mis comme on le conseille. « Légère » suffit :
+/// un clavier ou des mains qui claquent n'ouvrent pas le micro, et elle ne
+/// retarde presque pas la voix. Qui a choisi Studio le garde.
 fn conseil(r: &ReglagesAudio) -> ReglagesAudio {
     ReglagesAudio {
-        noise_mode: ki_voice::NOISE_DEEP,
+        noise_mode: r.noise_mode.max(ki_voice::NOISE_RNNOISE),
         agc: true,
         agc_target: ki_voice::agc::CIBLE,
         input_gain: 1.0,
-        gate_threshold: 0.0,
+        gate_threshold: if r.gate_threshold > PORTE_HAUTE { PORTE_DOUCE } else { r.gate_threshold },
         compression: COMPRESSION_DOUCE,
         vad_neural: true,
-        vad_hangover_ms: r.vad_hangover_ms.max(300),
+        vad_sens: r.vad_sens.max(0.5),
         ..r.clone()
     }
 }
@@ -64,7 +68,7 @@ fn poser_le_micro(r: &mut ReglagesAudio, de: &ReglagesAudio) {
     r.gate_threshold = de.gate_threshold;
     r.compression = de.compression;
     r.vad_neural = de.vad_neural;
-    r.vad_hangover_ms = de.vad_hangover_ms;
+    r.vad_sens = de.vad_sens;
 }
 
 /// Ce que le réglage conseillé changerait, en mots. « Ton volume » à
@@ -72,14 +76,14 @@ fn poser_le_micro(r: &mut ReglagesAudio, de: &ReglagesAudio) {
 fn ecarts_au_conseil(r: &ReglagesAudio) -> Vec<&'static str> {
     let c = conseil(r);
     [
-        (r.noise_mode != c.noise_mode, "la suppression de bruit passe en Studio"),
+        (r.noise_mode != c.noise_mode, "la suppression de bruit passe en Légère"),
         (!r.agc, "le gain automatique s'allume"),
         ((r.agc_target - c.agc_target).abs() > 0.05, "« Ton volume » revient à 30 %"),
         ((r.input_gain - 1.0).abs() > 0.1, "le pré-ampli revient à 100 %"),
-        (r.gate_threshold > 0.0, "la porte de bruit s'éteint"),
+        (r.gate_threshold != c.gate_threshold, "la porte de bruit baisse"),
         (r.compression != c.compression, "la compression passe en Douce"),
         (r.mode == MicMode::Vad && !r.vad_neural, "la détection de la voix devient neuronale"),
-        (r.mode == MicMode::Vad && r.vad_hangover_ms < c.vad_hangover_ms, "le micro se referme moins vite"),
+        (r.mode == MicMode::Vad && r.vad_sens < c.vad_sens, "le micro s'ouvre moins facilement au bruit"),
     ]
     .into_iter()
     .filter_map(|(ecart, mots)| ecart.then_some(mots))
@@ -436,9 +440,10 @@ impl KiApp {
                             }
                             ki_voice::NOISE_OFF => "Ta voix telle que le micro la capte.",
                             _ => {
-                                "RNNoise : le souffle et les bruits continus, pour presque rien. \
-                                 Un clavier passe encore : prends Studio. Les voix autour de \
-                                 toi ne sont pas retirées : c'est « Voix d'à côté », plus haut."
+                                "RNNoise : sans retard ni charge. En mode « À la voix », un \
+                                 clavier seul n'ouvre pas le micro. S'il s'entend pendant que \
+                                 tu parles, essaie Studio. Les voix autour de toi ne sont pas \
+                                 retirées : c'est « Voix d'à côté », plus haut."
                             }
                         },
                     );
@@ -519,7 +524,7 @@ impl KiApp {
                             ui,
                             Ton::Alerte,
                             "Ta porte est réglée haut : quand tu parles doucement, elle coupe aussi ta \
-                             voix. Baisse-la, ou mets-la à 0 % et laisse faire la suppression de bruit.",
+                             voix. Vise 1 à 2 %.",
                         );
                     }
                     ui.add_space(espace::XS);
@@ -1153,16 +1158,17 @@ mod tests {
     #[test]
     fn le_conseil_corrige_le_micro_et_se_defait() {
         let mut r = ReglagesAudio::load(|_, defaut| defaut.to_string());
-        assert_eq!(ecarts_au_conseil(&r), ["la suppression de bruit passe en Studio"]);
+        assert!(ecarts_au_conseil(&r).is_empty(), "les réglages d'origine sont le conseil");
         // Les réglages de drion du 23/12.
         r.mode = MicMode::Vad;
         r.agc_target = 0.32;
         r.input_gain = 1.06;
         r.gate_threshold = 0.063;
         r.compression = COMPRESSION_AUCUNE;
-        r.vad_hangover_ms = 150;
+        r.vad_sens = 0.31;
         r.egaliseur_micro = egaliseur::lire("0,3,0,0,0");
-        assert_eq!(ecarts_au_conseil(&r).len(), 4);
+        assert_eq!(ecarts_au_conseil(&r).len(), 3);
+        assert_eq!(conseil(&r).noise_mode, ki_voice::NOISE_RNNOISE);
 
         let avant = r.clone();
         let voulu = conseil(&r);
