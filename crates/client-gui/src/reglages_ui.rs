@@ -22,8 +22,12 @@ use crate::ui::Ton;
 /// moitié n'avait plus rien d'audio, et la diffusion se trouvait tout en bas.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Onglet {
-    Audio,
+    /// Ce qu'on envoie.
+    Micro,
+    /// Ce qu'on entend.
     Casque,
+    /// Ce qui change sa voix, et la porte dans les jeux.
+    MaVoix,
     Reseau,
     Diffusion,
     Jeu,
@@ -39,14 +43,15 @@ pub(crate) enum Onglet {
 impl Onglet {
     /// Les onglets par familles : la colonne de la page.
     const FAMILLES: [(&'static str, &'static [Onglet]); 3] = [
-        ("La voix", &[Onglet::Audio, Onglet::Casque, Onglet::Reseau]),
+        ("La voix", &[Onglet::Micro, Onglet::Casque, Onglet::MaVoix, Onglet::Reseau]),
         ("Partager", &[Onglet::Diffusion, Onglet::Clips]),
         ("ki-chat", &[Onglet::Jeu, Onglet::Sons, Onglet::Modules, Onglet::Beta, Onglet::Aide]),
     ];
 
-    const TOUS: [Onglet; 10] = [
-        Onglet::Audio,
+    const TOUS: [Onglet; 11] = [
+        Onglet::Micro,
         Onglet::Casque,
+        Onglet::MaVoix,
         Onglet::Reseau,
         Onglet::Diffusion,
         Onglet::Jeu,
@@ -60,8 +65,9 @@ impl Onglet {
     /// Son icône, dans la colonne de la page.
     fn icone(self) -> Icon {
         match self {
-            Onglet::Audio => Icon::Mic,
+            Onglet::Micro => Icon::Mic,
             Onglet::Casque => Icon::Headphones,
+            Onglet::MaVoix => Icon::Chat,
             Onglet::Reseau => Icon::Sliders,
             Onglet::Diffusion => Icon::Screen,
             Onglet::Jeu => Icon::Target,
@@ -75,8 +81,9 @@ impl Onglet {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Onglet::Audio => "Audio",
-            Onglet::Casque => "Casque",
+            Onglet::Micro => "Micro",
+            Onglet::Casque => "Casque & volumes",
+            Onglet::MaVoix => "Ma voix",
             Onglet::Reseau => "Réseau & qualité",
             Onglet::Diffusion => "Diffusion d'écran",
             Onglet::Jeu => "Jeu",
@@ -92,8 +99,10 @@ impl Onglet {
     /// qui règle sa diffusion retombe dessus.
     pub(crate) fn cle(self) -> &'static str {
         match self {
-            Onglet::Audio => "audio",
+            // La clé d'avant le partage de la page « Audio ».
+            Onglet::Micro => "audio",
             Onglet::Casque => "casque",
+            Onglet::MaVoix => "ma-voix",
             Onglet::Reseau => "reseau",
             Onglet::Diffusion => "diffusion",
             Onglet::Jeu => "jeu",
@@ -110,7 +119,7 @@ impl Onglet {
         if cle == "overlay" {
             return Onglet::Beta;
         }
-        Self::TOUS.into_iter().find(|o| o.cle() == cle).unwrap_or(Onglet::Audio)
+        Self::TOUS.into_iter().find(|o| o.cle() == cle).unwrap_or(Onglet::Micro)
     }
 }
 
@@ -247,6 +256,7 @@ impl KiApp {
         let ctx = ui.ctx().clone();
         let mut fermer = false;
         let mut ouvrir = None;
+        let mut change = false;
         let (mut apply, mut restart) = (false, false);
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE)).show(ui, |ui| {
             // Une page étroite — demi-écran de portable — garde la place pour
@@ -270,6 +280,7 @@ impl KiApp {
                         }
                         for onglet in onglets.iter() {
                             if ligne_d_onglet(ui, onglet.icone(), onglet.label(), self.reglages_onglet == *onglet, rail).clicked() {
+                                change = self.reglages_onglet != *onglet;
                                 self.reglages_onglet = *onglet;
                             }
                         }
@@ -299,7 +310,12 @@ impl KiApp {
                         });
                     });
                     ui.add_space(espace::L);
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    // En changer ouvre la page suivante en haut.
+                    let mut page = egui::ScrollArea::vertical().id_salt(self.reglages_onglet.cle());
+                    if change {
+                        page = page.vertical_scroll_offset(0.0);
+                    }
+                    page.auto_shrink([false, false]).show(ui, |ui| {
                         (apply, restart) = self.corps_des_reglages(ui, voice);
                     });
                 });
@@ -325,11 +341,14 @@ impl KiApp {
         let onglet = self.reglages_onglet;
         let engine_up = voice.engine_up;
         let stats = &voice.stats;
-        if onglet == Onglet::Audio {
-            self.onglet_audio(ui, voice, &mut apply, &mut restart);
+        if onglet == Onglet::Micro {
+            self.onglet_micro(ui, voice, &mut apply, &mut restart);
         }
         if onglet == Onglet::Casque {
             self.onglet_casque(ui, voice, &mut apply, &mut restart);
+        }
+        if onglet == Onglet::MaVoix {
+            self.onglet_ma_voix(ui, voice, &mut apply, &mut restart);
         }
         if onglet == Onglet::Modules {
             self.onglet_modules(ui);

@@ -230,6 +230,8 @@ pub struct VoiceConfig {
     pub compression: u8,
     /// Adoucir les cris des autres : un compresseur par personne entendue.
     pub adoucir_cris: bool,
+    /// Ramener les voix des autres au même volume, une par une.
+    pub voix_egales: bool,
     /// Retour de sa voix dans le casque (« sidetone ») : le micro brut,
     /// joué au plus court, pour s'entendre parler sous un casque fermé.
     pub retour_voix: bool,
@@ -291,10 +293,11 @@ impl VoiceConfig {
             vad_sensitivity: 0.5,
             vad_garde: false,
             agc: true,
-            agc_target: 0.30,
+            agc_target: agc::CIBLE,
             gate_threshold: 0.0,
             compression: dynamique::COMPRESSION_DOUCE,
             adoucir_cris: true,
+            voix_egales: true,
             retour_voix: false,
             retour_voix_gain: 0.5,
             egaliseur: Vec::new(),
@@ -787,6 +790,7 @@ struct Shared {
     compression: std::sync::atomic::AtomicU8,
     /// Un compresseur par personne entendue (sauf le bot musique).
     adoucir_cris: AtomicBool,
+    voix_egales: AtomicBool,
     /// L'origine des horodatages du moteur (dernière saturation du micro).
     depart: Instant,
     /// Maintien VAD en ms.
@@ -975,6 +979,7 @@ impl VoiceEngine {
             gate_threshold: AtomicU32::new(cfg.gate_threshold.to_bits()),
             compression: std::sync::atomic::AtomicU8::new(cfg.compression),
             adoucir_cris: AtomicBool::new(cfg.adoucir_cris),
+            voix_egales: AtomicBool::new(cfg.voix_egales),
             depart: Instant::now(),
             vad_hangover_ms: AtomicU32::new(cfg.vad_hangover_ms.clamp(50, 2000)),
             vad_neural: AtomicBool::new(cfg.vad_neural),
@@ -1224,6 +1229,11 @@ impl VoiceEngine {
     /// Adoucir les cris des autres, à chaud.
     pub fn set_adoucir_cris(&self, on: bool) {
         self.shared.adoucir_cris.store(on, Ordering::Relaxed);
+    }
+
+    /// Mettre les voix des autres au même volume, à chaud.
+    pub fn set_voix_egales(&self, on: bool) {
+        self.shared.voix_egales.store(on, Ordering::Relaxed);
     }
 
     /// Le retour de sa voix dans le casque, et son volume, à chaud.
@@ -4192,18 +4202,21 @@ fn output_writer(
                 // des échantillons — jamais derrière un décodage.
                 let volumes = sh_cb.volumes.lock().unwrap();
                 let playouts = sh_cb.playouts.lock().unwrap();
-                // Adoucir les cris : un compresseur par voix — jamais sur le
-                // bot musique, dont un compresseur de voix écraserait la
-                // musique.
-                let adoucir = sh_cb.adoucir_cris.load(Ordering::Relaxed);
+                // Le même volume pour tous, les cris adoucis : voix par voix
+                // — jamais sur le bot musique, dont un traitement de voix
+                // écraserait la musique.
+                let voix = jitter::Ecoute {
+                    egaliser: sh_cb.voix_egales.load(Ordering::Relaxed),
+                    adoucir: sh_cb.adoucir_cris.load(Ordering::Relaxed),
+                };
                 for (id, playout) in playouts.iter() {
                     let gain = volumes.get(id).copied().unwrap_or(1.0);
-                    let adoucir = adoucir && *id != ki_protocol::MUSIQUE_ID;
+                    let ecoute = if *id == ki_protocol::MUSIQUE_ID { Default::default() } else { voix };
                     // Le verrou est déjà tenu pour mixer : on relève les
                     // trous dans la foulée, sans second verrouillage sur le
                     // chemin temps réel.
                     let mut p = playout.lock().unwrap();
-                    any |= p.mix_into(&mut mix, gain, adoucir);
+                    any |= p.mix_into(&mut mix, gain, ecoute);
                     trous += p.take_starvations();
                 }
             }
@@ -4691,15 +4704,22 @@ mod tests {
         assert_eq!(snap.last().unwrap().1, format!("évt {}", JOURNAL_CAP + 49));
     }
 
+    /// Une trame bâtie comme une voix : sa crête 10 dB au-dessus de son
+    /// énergie. Un signal constant n'a pas cet écart, et passerait pour bien
+    /// plus fort qu'une voix de même crête.
+    fn trame_de_voix(crete: f32) -> [f32; FRAME_SAMPLES] {
+        std::array::from_fn(|i| if i % 10 == 9 { crete } else { 0.0 })
+    }
+
     #[test]
     fn agc_tames_loud_and_boosts_quiet() {
         let mut agc = Agc::new();
         // Signal fort : le gain doit descendre vite sous 1.
         for _ in 0..10 {
-            let mut frame = [0.9f32; FRAME_SAMPLES];
+            let mut frame = trame_de_voix(0.9);
             agc.process(&mut frame, 0.30, agc::Adaptation::Sure);
         }
-        let mut frame = [0.9f32; FRAME_SAMPLES];
+        let mut frame = trame_de_voix(0.9);
         agc.process(&mut frame, 0.30, agc::Adaptation::Sure);
         let peak = frame.iter().fold(0f32, |m, s| m.max(s.abs()));
         assert!(peak < 0.5, "voix forte non atténuée : {peak}");
@@ -4712,15 +4732,15 @@ mod tests {
         let mut agc = Agc::new();
         for _ in 0..12 {
             for _ in 0..20 {
-                let mut frame = [0.05f32; FRAME_SAMPLES];
+                let mut frame = trame_de_voix(0.05);
                 agc.process(&mut frame, 0.30, agc::Adaptation::Sure);
             }
             for _ in 0..5 {
-                let mut frame = [0.001f32; FRAME_SAMPLES];
+                let mut frame = trame_de_voix(0.001);
                 agc.process(&mut frame, 0.30, agc::Adaptation::Sure);
             }
         }
-        let mut frame = [0.05f32; FRAME_SAMPLES];
+        let mut frame = trame_de_voix(0.05);
         agc.process(&mut frame, 0.30, agc::Adaptation::Sure);
         let peak = frame.iter().fold(0f32, |m, s| m.max(s.abs()));
         assert!(peak > 0.15, "voix faible non amplifiée : {peak}");
@@ -4728,7 +4748,7 @@ mod tests {
         // Silence : le gain ne doit pas pomper le bruit.
         let mut agc = Agc::new();
         for _ in 0..300 {
-            let mut frame = [0.001f32; FRAME_SAMPLES];
+            let mut frame = trame_de_voix(0.001);
             agc.process(&mut frame, 0.30, agc::Adaptation::Sure);
         }
         assert!((agc.gain() - 1.0).abs() < 0.01, "l'AGC a pompé le silence");
@@ -4742,16 +4762,16 @@ mod tests {
     fn agc_stops_pumping_steady_noise() {
         let mut agc = Agc::new();
         for _ in 0..800 {
-            let mut frame = [0.03f32; FRAME_SAMPLES];
+            let mut frame = trame_de_voix(0.03);
             agc.process(&mut frame, 0.30, agc::Adaptation::Sure);
         }
         assert!(agc.gain() < 2.0, "l'AGC pompe encore le bruit : gain {}", agc.gain());
         // La voix qui suit domine le plancher : elle est bien normalisée.
         for _ in 0..20 {
-            let mut frame = [0.3f32; FRAME_SAMPLES];
+            let mut frame = trame_de_voix(0.3);
             agc.process(&mut frame, 0.30, agc::Adaptation::Sure);
         }
-        let mut frame = [0.3f32; FRAME_SAMPLES];
+        let mut frame = trame_de_voix(0.3);
         agc.process(&mut frame, 0.30, agc::Adaptation::Sure);
         let peak = frame.iter().fold(0f32, |m, s| m.max(s.abs()));
         assert!((0.2..=0.5).contains(&peak), "voix mal normalisée après bruit : {peak}");

@@ -148,6 +148,7 @@ pub struct VoicePrefs {
     pub compression: u8,
     /// Adoucir les cris des autres.
     pub adoucir_cris: bool,
+    pub voix_egales: bool,
     /// Retour de sa voix dans le casque, et son volume.
     pub retour_voix: bool,
     pub retour_voix_gain: f32,
@@ -206,6 +207,7 @@ impl VoicePrefs {
             proximite: c.proximite,
             compression: c.compression,
             adoucir_cris: c.adoucir_cris,
+            voix_egales: c.voix_egales,
             retour_voix: c.retour_voix,
             retour_voix_gain: c.retour_voix_gain,
             egaliseur: c.egaliseur,
@@ -549,6 +551,7 @@ fn start_engine(
     cfg.proximite = prefs.proximite;
     cfg.compression = prefs.compression;
     cfg.adoucir_cris = prefs.adoucir_cris;
+    cfg.voix_egales = prefs.voix_egales;
     cfg.retour_voix = prefs.retour_voix;
     cfg.retour_voix_gain = prefs.retour_voix_gain;
     cfg.egaliseur = prefs.egaliseur.clone();

@@ -1,35 +1,45 @@
 //! Le gain automatique de sa voix : une crête de parole constante, et une
 //! adaptation qui ne se fait que sur **sa** voix (verdict de proximité).
 
-/// Gain automatique : vise une crête de parole constante — et ne s'ajuste
-/// que sur la **voix**. L'ancien seuil absolu prenait le bruit de fond d'un
-/// micro un peu chargé (clavier, souffle que RNNoise laisse passer) pour de
-/// la parole et le gonflait ×8 entre les phrases : le « souffle montant »
-/// entendu sur le terrain. Un plancher de bruit glissant sépare désormais
-/// les deux : il suit la crête vers le bas sans délai (une respiration
-/// suffit), remonte lentement, et la voix doit le dominer nettement.
+/// Gain automatique : ramène la voix à un volume constant — et ne s'ajuste
+/// que sur la **voix**. Un plancher de bruit glissant sépare les deux : il
+/// suit la crête vers le bas sans délai (une respiration suffit), remonte
+/// lentement, et la voix doit le dominer nettement. Le bruit stable n'est
+/// donc jamais amplifié.
 ///
-/// Trois conséquences voulues : le bruit stable n'est plus jamais amplifié ;
-/// pendant les silences le gain reflue vers le neutre au lieu de rester
-/// gonflé (le premier mot n'écrête plus) ; et la remontée est d'autant plus
-/// vive que le gain est loin du compte — après un cri, une phrase douce
-/// retrouve son niveau en quelques trames, pas en une demi-seconde.
+/// Il visait la crête de chaque trame. Deux voix à la même crête ne
+/// s'entendent pas au même volume : sur huit voix captées de -35 à -14 dBFS,
+/// il restait 4,5 dB d'écart de l'une à l'autre, et jusqu'à 6,7 dB entre deux
+/// phrases de la même. Désormais il suit l'énergie des syllabes portées, qui
+/// fait le volume perçu (2,7 et 3,1 dB), et retient le niveau de la voix
+/// pendant les silences : le gain appliqué redescend au neutre — la pièce
+/// n'est pas remontée — et revient à sa place dès la première trame parlée.
 ///
 /// Le gain glisse d'un bout à l'autre de la trame au lieu de sauter d'une
 /// trame à la suivante : ces marches de 20 ms s'entendaient comme un grain.
-/// Et il n'écrête plus lui-même : une attaque sur-amplifiée (une phrase forte
-/// après une douce, le gain encore haut) passait par un écrêtage doux jusqu'à
-/// ce que le gain redescende — 60 à 80 ms de saturation à chaque éclat. Le
-/// compresseur et le limiteur de fin de chaîne (`dynamique`) la prennent
-/// désormais, à l'échantillon près.
+/// Et il n'écrête pas lui-même : le compresseur et le limiteur de fin de
+/// chaîne (`dynamique`) prennent les attaques, à l'échantillon près.
 pub struct Agc {
+    /// Le gain appliqué à la fin de la dernière trame.
     gain: f32,
     /// Plancher de bruit estimé (crête des moments les plus calmes).
     floor: f32,
-    /// Le gain atteint sur la dernière trame **sûre** (sa voix, à coup sûr) :
+    /// Le niveau de la voix (énergie de ses syllabes fortes, dBFS), une fois
+    /// entendu.
+    voix_db: Option<f32>,
+    /// Combien de trames parlées ont fait ce niveau : les premières pèsent
+    /// plus, pour que le gain soit juste dès la première phrase.
+    entendues: u32,
+    /// Le gain visé sur la dernière trame **sûre** (sa voix, à coup sûr) :
     /// une trame seulement proche ne peut pas monter plus de 6 dB au-dessus.
     gain_sur: f32,
+    /// De combien le gain peut s'écarter du neutre, vers le bas et le haut.
+    bornes: (f32, f32),
 }
+
+/// La crête visée tant que personne n'a réglé la sienne — et celle où l'on
+/// ramène les voix reçues.
+pub const CIBLE: f32 = 0.30;
 
 /// Sur quoi le gain peut s'adapter pour la trame en cours — le verdict de
 /// proximité, traduit.
@@ -59,13 +69,57 @@ impl Agc {
     /// Crête qu'aucune trame ne dépasse à la sortie du gain automatique.
     const CRETE_MAX: f32 = 0.9;
 
+    /// Ce qui sépare la crête d'une voix du volume de ses syllabes : la cible
+    /// reste donnée en crête, comme le réglage « Ton volume » l'a toujours
+    /// été.
+    const CRETE_SUR_VOLUME_DB: f32 = 10.0;
+    /// Une trame plus basse que la voix de tout cela est une fin de syllabe
+    /// ou une consonne : elle compte moins.
+    const SOUS_LA_VOIX_DB: f32 = 9.0;
+    /// Les trames de la mise en route (0,8 s de parole).
+    const MISE_EN_ROUTE: u32 = 40;
+
     pub fn new() -> Self {
-        Self { gain: 1.0, floor: Self::FLOOR_MIN, gain_sur: 1.0 }
+        Self::entre(0.2, 8.0)
+    }
+
+    /// Pour une voix reçue : elle est déjà passée par le gain de celui qui
+    /// parle, il ne reste qu'à rattraper ce qui dépasse — 9 dB au plus.
+    pub fn ecoute() -> Self {
+        Self::entre(0.35, 2.8)
+    }
+
+    fn entre(bas: f32, haut: f32) -> Self {
+        Self { gain: 1.0, floor: Self::FLOOR_MIN, voix_db: None, entendues: 0, gain_sur: 1.0, bornes: (bas, haut) }
     }
 
     /// Le gain en vigueur (1 : neutre).
     pub fn gain(&self) -> f32 {
         self.gain
+    }
+
+    /// Le niveau de la voix, `db` venant de s'entendre dans une trame parlée.
+    fn suivre(&mut self, db: f32) -> f32 {
+        let debut = self.entendues < Self::MISE_EN_ROUTE;
+        self.entendues = self.entendues.saturating_add(1);
+        let voix = match self.voix_db {
+            None => db,
+            Some(v) => {
+                // Monte vite (un éclat de voix baisse tout de suite), descend
+                // lentement : on se cale sur les syllabes fortes, celles qui
+                // font le volume.
+                let pas = if db > v {
+                    if debut { 0.4 } else { 0.3 }
+                } else if db > v - Self::SOUS_LA_VOIX_DB {
+                    0.08
+                } else {
+                    0.03
+                };
+                v + (db - v) * pas
+            }
+        };
+        self.voix_db = Some(voix);
+        voix
     }
 
     /// `adapter` : la trame est bien SA voix (verdict de proximité) ; sinon
@@ -84,25 +138,21 @@ impl Agc {
         let voiced =
             adaptation != Adaptation::Non && peak >= Self::GATE && peak >= self.floor * Self::VOICE_OVER_FLOOR;
         if voiced {
-            let mut desired = (target / peak).clamp(0.2, 8.0);
+            let energie = frame.iter().map(|s| s * s).sum::<f32>() / frame.len().max(1) as f32;
+            let voix = self.suivre(10.0 * energie.max(1e-12).log10());
+            let volume_db = 20.0 * target.max(1e-3).log10() - Self::CRETE_SUR_VOLUME_DB;
+            let mut desired = 10f32.powf((volume_db - voix) / 20.0).clamp(self.bornes.0, self.bornes.1);
             if adaptation == Adaptation::Proche {
                 desired = desired.min(self.gain_sur * 2.0);
-            }
-            // Baisse vite (anti-saturation) ; monte vite quand on est loin
-            // du compte, doucement près de lui (anti-pompage).
-            let rate = if desired < self.gain {
-                0.5
-            } else if desired > self.gain * 2.0 {
-                0.2
             } else {
-                0.02
-            };
-            self.gain += (desired - self.gain) * rate;
-            if adaptation == Adaptation::Sure {
-                self.gain_sur = self.gain;
+                self.gain_sur = desired;
             }
+            // Le niveau suivi est déjà lissé : le gain y va presque droit,
+            // pour être à sa place dès la première syllabe après un silence.
+            self.gain += (desired - self.gain) * 0.6;
         } else {
-            // Bruit ou silence : retour progressif au neutre.
+            // Bruit ou silence : retour progressif au neutre. Le niveau de
+            // la voix, lui, reste en mémoire.
             self.gain += (1.0 - self.gain) * 0.005;
         }
         // Attaque instantanée contre la saturation : la trame entière est là,
@@ -162,11 +212,53 @@ mod tests {
         let gain_voix = agc.gain();
         let faible = 0.3 * 10f32.powf(-25.0 / 20.0);
         let crete = salves(&mut agc, faible, Adaptation::Proche);
-        assert!(agc.gain() <= gain_voix * 2.0 + 1e-3, "gain {} pour une voix sûre à {gain_voix}", agc.gain());
+        // La marge : le retour au neutre des trames entre deux salves.
+        assert!(agc.gain() <= gain_voix * 2.0 + 0.01, "gain {} pour une voix sûre à {gain_voix}", agc.gain());
         assert!(crete <= faible * gain_voix * 2.0 + 1e-3, "crête {crete}");
         // La même voix tenue pour sûre : remontée bien plus haut.
         let mut agc2 = Agc::new();
         let crete2 = salves(&mut agc2, faible, Adaptation::Sure);
         assert!(crete2 > crete * 2.0, "sûre {crete2} contre proche {crete}");
+    }
+
+    /// Des syllabes de 200 ms à l'amplitude donnée, puis un silence.
+    fn parler(agc: &mut Agc, amplitude: f32, syllabes: usize, silence: usize) -> f32 {
+        let mut energie = 0.0;
+        for s in 0..syllabes {
+            for t in 0..14 {
+                let a = if t < 10 { amplitude } else { 0.0 };
+                let mut f = [0f32; FRAME_SAMPLES];
+                for (i, x) in f.iter_mut().enumerate() {
+                    *x = a * (0.03 * (t * FRAME_SAMPLES + i) as f32).sin();
+                }
+                agc.process(&mut f, CIBLE, Adaptation::Sure);
+                if s + 1 == syllabes && t < 10 {
+                    energie += f.iter().map(|x| x * x).sum::<f32>() / (10 * FRAME_SAMPLES) as f32;
+                }
+            }
+        }
+        for _ in 0..silence {
+            agc.process(&mut [0f32; FRAME_SAMPLES], CIBLE, Adaptation::Sure);
+        }
+        10.0 * energie.log10()
+    }
+
+    #[test]
+    fn un_micro_faible_et_un_micro_fort_finissent_pareil() {
+        let (faible, fort) = (parler(&mut Agc::new(), 0.05, 8, 0), parler(&mut Agc::new(), 0.6, 8, 0));
+        assert!((faible - fort).abs() < 1.0, "{faible:.1} et {fort:.1} dB");
+        // À l'écoute, seulement ce qui dépasse : 9 dB au plus.
+        let mut ecoute = Agc::ecoute();
+        parler(&mut ecoute, 0.02, 8, 0);
+        assert!(ecoute.gain() <= 2.8);
+    }
+
+    #[test]
+    fn le_niveau_tient_pendant_un_silence() {
+        let mut agc = Agc::new();
+        let avant = parler(&mut agc, 0.06, 10, 1000);
+        assert!((agc.gain() - 1.0).abs() < 0.1, "la pièce reste remontée : {}", agc.gain());
+        let apres = parler(&mut agc, 0.06, 1, 0);
+        assert!((avant - apres).abs() < 1.5, "{avant:.1} puis {apres:.1} dB");
     }
 }

@@ -1,10 +1,9 @@
-//! L'onglet Audio des réglages.
+//! La page Micro des réglages : ce que les autres reçoivent de toi.
 //!
-//! Rangé comme le son circule : ton micro, quand il s'ouvre, ce que ta voix
-//! traverse avant de partir, puis ce que tu entends. Chaque section dit en une
-//! phrase à quoi elle sert ; ce qui ne sert qu'au dépannage attend, replié, en
-//! bas. Les choix courts se font en pastilles (tout se voit d'un coup), les
-//! marches/arrêts par interrupteur.
+//! Rangée comme le son circule : ton micro, son niveau, quand il s'ouvre, ce
+//! que ta voix traverse avant de partir. En tête, le réglage conseillé, d'un
+//! geste ; ce qui ne sert qu'au dépannage attend, replié, en bas. Ce qu'on
+//! entend vit dans la page Casque, ce qui change la voix dans « Ma voix ».
 
 use ki_ui::typo::Texte;
 use ki_ui::jetons::{espace, texte};
@@ -13,6 +12,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Color32, Pos2, RichText, Stroke, Vec2};
 
 use crate::icons::Icon;
+use crate::audio::ReglagesAudio;
 use crate::ptt::PttKey;
 use crate::theme::{self, ACCENT, DANGER, INFO, SPEAK, TEXT, TEXT_DIM, TEXT_FAINT, WARN};
 use crate::ui::{self, Ton};
@@ -31,15 +31,65 @@ const CLAIRE_DB: f32 = -5.0;
 const SOURDE_DB: f32 = -10.0;
 const GRONDEMENT_DB: f32 = 6.0;
 
+/// Au-delà de ce seuil (-30 dBFS), la porte mord sur une voix douce : à
+/// -24 dBFS, elle fermait sur une trame parlée sur six.
+const PORTE_HAUTE: f32 = 0.0316;
+
 /// Combien de temps l'alerte de saturation reste affichée après la dernière
 /// trame saturée : assez pour la lire, et qu'elle ne clignote pas entre deux
 /// phrases.
 const ALERTE_SATURATION: Duration = Duration::from_secs(12);
 
+/// Les mêmes réglages, le micro mis comme on le conseille.
+fn conseil(r: &ReglagesAudio) -> ReglagesAudio {
+    ReglagesAudio {
+        noise_mode: ki_voice::NOISE_DEEP,
+        agc: true,
+        agc_target: ki_voice::agc::CIBLE,
+        input_gain: 1.0,
+        gate_threshold: 0.0,
+        compression: COMPRESSION_DOUCE,
+        vad_neural: true,
+        vad_hangover_ms: r.vad_hangover_ms.max(300),
+        ..r.clone()
+    }
+}
+
+/// Reprend de `de` ce que le conseil touche, et rien d'autre.
+fn poser_le_micro(r: &mut ReglagesAudio, de: &ReglagesAudio) {
+    r.noise_mode = de.noise_mode;
+    r.agc = de.agc;
+    r.agc_target = de.agc_target;
+    r.input_gain = de.input_gain;
+    r.gate_threshold = de.gate_threshold;
+    r.compression = de.compression;
+    r.vad_neural = de.vad_neural;
+    r.vad_hangover_ms = de.vad_hangover_ms;
+}
+
+/// Ce que le réglage conseillé changerait, en mots. « Ton volume » à
+/// quelques points près n'en est pas un écart : c'est un goût.
+fn ecarts_au_conseil(r: &ReglagesAudio) -> Vec<&'static str> {
+    let c = conseil(r);
+    [
+        (r.noise_mode != c.noise_mode, "la suppression de bruit passe en Studio"),
+        (!r.agc, "le gain automatique s'allume"),
+        ((r.agc_target - c.agc_target).abs() > 0.05, "« Ton volume » revient à 30 %"),
+        ((r.input_gain - 1.0).abs() > 0.1, "le pré-ampli revient à 100 %"),
+        (r.gate_threshold > 0.0, "la porte de bruit s'éteint"),
+        (r.compression != c.compression, "la compression passe en Douce"),
+        (r.mode == MicMode::Vad && !r.vad_neural, "la détection de la voix devient neuronale"),
+        (r.mode == MicMode::Vad && r.vad_hangover_ms < c.vad_hangover_ms, "le micro se referme moins vite"),
+    ]
+    .into_iter()
+    .filter_map(|(ecart, mots)| ecart.then_some(mots))
+    .collect()
+}
+
 impl KiApp {
     /// Le contenu de l'onglet. `apply` : un réglage du moteur a changé ;
     /// `restart` : il faut rouvrir les périphériques.
-    pub(crate) fn onglet_audio(
+    pub(crate) fn onglet_micro(
         &mut self,
         ui: &mut egui::Ui,
         voice: &VoiceSnapshot,
@@ -51,6 +101,8 @@ impl KiApp {
         if stats.micro_sature {
             self.vocal.alerte_saturation = Some(Instant::now());
         }
+
+        self.conseil_ui(ui, apply);
 
         // --- Micro ----------------------------------------------------
         ui::section(
@@ -169,6 +221,8 @@ impl KiApp {
                 });
             },
         );
+
+        self.niveau_du_micro(ui, voice, apply);
 
         // --- Prise de parole ------------------------------------------
         ui::section(
@@ -376,14 +430,15 @@ impl KiApp {
                         match self.audio.noise_mode {
                             ki_voice::NOISE_DEEP => {
                                 "DeepFilterNet3 : clavier, ventilo et bruits de fond effacés, \
-                                 100 % local, 30 ms de plus. Les voix autour de toi ne sont pas \
-                                 retirées : c'est « Voix d'à côté », plus haut."
+                                 100 % local, 30 ms de plus et environ 10 % d'un cœur du \
+                                 processeur. Les voix autour de toi ne sont pas retirées : \
+                                 c'est « Voix d'à côté », plus haut."
                             }
                             ki_voice::NOISE_OFF => "Ta voix telle que le micro la capte.",
                             _ => {
                                 "RNNoise : le souffle et les bruits continus, pour presque rien. \
-                                 Les voix autour de toi ne sont pas retirées : c'est « Voix d'à \
-                                 côté », plus haut."
+                                 Un clavier passe encore : prends Studio. Les voix autour de \
+                                 toi ne sont pas retirées : c'est « Voix d'à côté », plus haut."
                             }
                         },
                     );
@@ -409,7 +464,7 @@ impl KiApp {
                                 "Tient toute ta voix : pour qui parle fort ou crie souvent."
                             }
                             COMPRESSION_PERSO => {
-                                "Réglée au chiffre près dans l'onglet Casque, mode studio."
+                                "Réglée au chiffre près dans la page Ma voix, mode studio."
                             }
                             COMPRESSION_AUCUNE => {
                                 "Ta voix garde toute sa dynamique ; le limiteur empêche quand \
@@ -424,26 +479,14 @@ impl KiApp {
                 });
 
                 ui::ligne(ui, "Gain automatique", |ui| {
-                    if ui::interrupteur(ui, &mut self.audio.agc, "Normaliser ma voix").changed() {
+                    if ui::interrupteur(ui, &mut self.audio.agc, "Garder ma voix au même volume").changed() {
                         *apply = true;
                     }
-                    if self.audio.agc {
-                        ui.add_space(espace::S);
-                        let mut pct = self.audio.agc_target * 100.0;
-                        if curseur(ui, &mut pct, 15.0..=50.0, " %", Some(1.0)) {
-                            self.audio.agc_target = pct / 100.0;
-                            *apply = true;
-                        }
-                        ui::precision(ui, "Le niveau que vise ta voix, qu'elle soit douce ou forte.");
-                    }
-                });
-
-                ui::ligne(ui, if self.audio.agc { "Pré-ampli" } else { "Gain d'entrée" }, |ui| {
-                    let mut pct = self.audio.input_gain * 100.0;
-                    if curseur(ui, &mut pct, 0.0..=200.0, " %", Some(1.0)) {
-                        self.audio.input_gain = pct / 100.0;
-                        *apply = true;
-                    }
+                    ui::precision(
+                        ui,
+                        "Que tu parles doucement ou fort, les autres t'entendent pareil — au volume \
+                         choisi dans « Ton volume », plus haut.",
+                    );
                 });
 
                 ui::ligne(ui, "Porte de bruit", |ui| {
@@ -458,7 +501,7 @@ impl KiApp {
                             ui,
                             &format!(
                                 "Sous ce niveau, le son baisse de {:.0} dB (profondeur réglée en mode \
-                                 Studio, page Casque) ; 0 % la désactive. Mesuré avant le gain \
+                                 Studio, page Ma voix) ; 0 % la désactive. Mesuré avant le gain \
                                  automatique.",
                                 -profondeur
                             ),
@@ -468,6 +511,15 @@ impl KiApp {
                             ui,
                             "Coupe ce qui reste sous ce niveau, mesuré avant le gain automatique ; \
                              0 % la désactive.",
+                        );
+                    }
+                    if self.audio.gate_threshold > PORTE_HAUTE {
+                        ui.add_space(espace::XS);
+                        ui::bandeau(
+                            ui,
+                            Ton::Alerte,
+                            "Ta porte est réglée haut : quand tu parles doucement, elle coupe aussi ta \
+                             voix. Baisse-la, ou mets-la à 0 % et laisse faire la suppression de bruit.",
                         );
                     }
                     ui.add_space(espace::XS);
@@ -483,49 +535,6 @@ impl KiApp {
                         "Indispensable sur haut-parleurs : les autres ne s'entendent plus \
                          revenir. Sans effet notable au casque.",
                     );
-                });
-            },
-        );
-
-        // --- Ce que tu entends ----------------------------------------
-        ui::section(
-            ui,
-            Icon::Headphones,
-            "Ce que tu entends",
-            Some("La voix des autres, et tout ce que ki-chat te joue."),
-            |ui| {
-                ui::ligne(ui, "Périphérique", |ui| {
-                    ui.horizontal(|ui| {
-                        let devices = self.output_devices.clone();
-                        *restart |= combo_peripherique(ui, "output_dev", &devices, &mut self.audio.pref_output);
-                        self.bouton_actualiser(ui);
-                    });
-                });
-                ui::ligne(ui, "Volume", |ui| {
-                    let mut pct = self.audio.output_gain * 100.0;
-                    if curseur(ui, &mut pct, 0.0..=200.0, " %", Some(1.0)) {
-                        self.audio.output_gain = pct / 100.0;
-                        *apply = true;
-                    }
-                });
-                ui::ligne(ui, "Cris", |ui| {
-                    if ui::interrupteur(ui, &mut self.audio.adoucir_cris, "Adoucir les cris des autres")
-                        .changed()
-                    {
-                        *apply = true;
-                    }
-                    ui::precision(
-                        ui,
-                        "Celui qui hurle dans son micro redescend, les autres ne bougent pas. \
-                         La musique du bot n'est pas touchée.",
-                    );
-                });
-                ui::ligne(ui, "Tester", |ui| {
-                    if ui::Bouton::new("Jouer un son de test").icone(Icon::Play).show(ui).clicked() {
-                        if let Some(engine) = self.link.engine.lock().unwrap().as_ref() {
-                            engine.play_test_tone();
-                        }
-                    }
                 });
             },
         );
@@ -604,8 +613,50 @@ impl KiApp {
         });
     }
 
+    /// Le réglage conseillé : ce qui s'en écarte, et de quoi y revenir — ou
+    /// en repartir.
+    fn conseil_ui(&mut self, ui: &mut egui::Ui, apply: &mut bool) {
+        let ecarts = ecarts_au_conseil(&self.audio);
+        if ecarts.is_empty() && self.vocal.avant_conseil.is_none() {
+            return;
+        }
+        ui::section(
+            ui,
+            Icon::Check,
+            "Réglage conseillé",
+            Some("Celui qui va à presque tous les micros, d'un seul geste."),
+            |ui| {
+                if ecarts.is_empty() {
+                    ui.label(Texte::Libelle.riche_ton(ui, Ton::Accent, "Ton micro est au réglage conseillé."));
+                    ui.add_space(espace::S);
+                    if ui::Bouton::new("Reprendre mes réglages d'avant").icone(Icon::Refresh).show(ui).clicked() {
+                        if let Some(avant) = self.vocal.avant_conseil.take() {
+                            poser_le_micro(&mut self.audio, &avant);
+                            *apply = true;
+                        }
+                    }
+                    return;
+                }
+                if ui::Bouton::new("Mettre le réglage conseillé").icone(Icon::Check).principal().show(ui).clicked() {
+                    self.vocal.avant_conseil = Some(Box::new(self.audio.clone()));
+                    let conseil = conseil(&self.audio);
+                    poser_le_micro(&mut self.audio, &conseil);
+                    *apply = true;
+                }
+                ui::precision(
+                    ui,
+                    &format!(
+                        "Ce qui changerait : {}. Ton égaliseur et ton changeur de voix ne bougent \
+                         pas, et tu pourras revenir en arrière.",
+                        ecarts.join(", ")
+                    ),
+                );
+            },
+        );
+    }
+
     /// Le bouton qui relit la liste des périphériques.
-    fn bouton_actualiser(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn bouton_actualiser(&mut self, ui: &mut egui::Ui) {
         if ui::Bouton::icone_seule(Icon::Refresh).bulle("Actualiser la liste des périphériques").show(ui).clicked() {
             let (inputs, outputs) = ki_voice::list_devices();
             self.input_devices = inputs;
@@ -980,7 +1031,7 @@ impl KiApp {
             Some(Some(cible)) if cible >= defaut - 0.005 => ui::precision(
                 ui,
                 "Même le gain automatique ne te remonte pas assez : ton micro livre trop \
-                 peu. Monte son niveau dans la page Casque (« Régler mon micro »).",
+                 peu. Monte son niveau avec « Régler mon micro ».",
             ),
             _ if regle => ui::precision(
                 ui,
@@ -1045,13 +1096,13 @@ fn volume_en_mots(ui: &mut egui::Ui, ecart_db: f32) {
              « Périphérique » juste au-dessus.",
         );
     } else if ecart_db > 4.0 {
-        ui::precision(ui, "Baisse « Ton volume » (page Casque, section Micro).");
+        ui::precision(ui, "Baisse « Ton volume ».");
     }
 }
 
 /// Le choix d'un périphérique : « défaut du système » ou un nom. Rend vrai
 /// au changement.
-fn combo_peripherique(
+pub(crate) fn combo_peripherique(
     ui: &mut egui::Ui,
     id: &str,
     devices: &[String],
@@ -1092,5 +1143,34 @@ fn ouvrir_reglage_micro_windows() {
         let _ = std::process::Command::new("rundll32.exe")
             .args(["shell32.dll,Control_RunDLL", "mmsys.cpl,,1"])
             .spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn le_conseil_corrige_le_micro_et_se_defait() {
+        let mut r = ReglagesAudio::load(|_, defaut| defaut.to_string());
+        assert_eq!(ecarts_au_conseil(&r), ["la suppression de bruit passe en Studio"]);
+        // Les réglages de drion du 23/12.
+        r.mode = MicMode::Vad;
+        r.agc_target = 0.32;
+        r.input_gain = 1.06;
+        r.gate_threshold = 0.063;
+        r.compression = COMPRESSION_AUCUNE;
+        r.vad_hangover_ms = 150;
+        r.egaliseur_micro = egaliseur::lire("0,3,0,0,0");
+        assert_eq!(ecarts_au_conseil(&r).len(), 4);
+
+        let avant = r.clone();
+        let voulu = conseil(&r);
+        poser_le_micro(&mut r, &voulu);
+        assert!(ecarts_au_conseil(&r).is_empty());
+        assert_eq!(r, voulu, "tout ce que le conseil change est posé");
+        assert_eq!(r.egaliseur_micro, avant.egaliseur_micro);
+        poser_le_micro(&mut r, &avant);
+        assert_eq!(r, avant);
     }
 }

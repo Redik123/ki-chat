@@ -109,7 +109,7 @@ impl KiApp {
             "Changeur de voix",
             Some(
                 "Un personnage pour ta voix, dans ki-chat, dans les jeux, ou les deux. \
-                 Écoute-le avec l'essai de 5 s (onglet Audio, ou « T'écouter » plus bas).",
+                 Écoute-le avec l'essai de 5 s (« T'écouter », plus haut).",
             ),
             |ui| {
                 ui::ligne(ui, "Changeur", |ui| {
@@ -157,7 +157,7 @@ impl KiApp {
                     }
                     ui::precision(
                         ui,
-                        "Les jeux le reçoivent par le micro pour les jeux (plus haut). « M'écouter » \
+                        "Les jeux le reçoivent par le micro pour les jeux (plus bas). « M'écouter » \
                          le fait entendre dans tous les cas.",
                     );
                 });

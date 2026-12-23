@@ -50,6 +50,14 @@ const SATURATION_SOUTENUE: u64 = 5;
 /// La jauge « Marge » retient sa crête ce temps-là.
 const RETENUE_MARGE: Duration = Duration::from_millis(300);
 
+/// Le volume que l'on donne le plus souvent aux gens : la médiane de ceux
+/// qu'on a réglés.
+fn volume_commun(regles: &[(u64, f32)]) -> f32 {
+    let mut v: Vec<f32> = regles.iter().map(|r| r.1).collect();
+    v.sort_by(f32::total_cmp);
+    v.get(v.len() / 2).copied().unwrap_or(1.0)
+}
+
 /// Un calibrage en cours : depuis quand, la plus haute crête brute relevée,
 /// et le compteur de saturations au départ.
 pub(crate) struct Calibrage {
@@ -188,9 +196,8 @@ impl KiApp {
         }
     }
 
-    /// Le contenu de l'onglet. `apply` : un réglage du moteur a changé ;
-    /// `restart` : il faut relancer le moteur (le micro pour les jeux ouvre
-    /// sa sortie au démarrage).
+    /// La page Casque : ce que tu entends, et où. `apply` : un réglage du
+    /// moteur a changé ; `restart` : il faut relancer le moteur.
     pub(crate) fn onglet_casque(
         &mut self,
         ui: &mut egui::Ui,
@@ -198,6 +205,54 @@ impl KiApp {
         apply: &mut bool,
         restart: &mut bool,
     ) {
+        let etat = self.materiel_de_la_page(ui, voice);
+        self.carte_casque(ui, voice, &etat);
+        self.section_sortie(ui, voice, &etat, apply, restart);
+        self.section_autres(ui, apply);
+        self.choix_du_mode(ui);
+        self.section_egaliseur(ui, voice, false, apply);
+    }
+
+    /// La page « Ma voix » : ce qui la change — l'égaliseur, la chaîne
+    /// studio, le changeur — et le micro pour les jeux.
+    pub(crate) fn onglet_ma_voix(
+        &mut self,
+        ui: &mut egui::Ui,
+        voice: &VoiceSnapshot,
+        apply: &mut bool,
+        restart: &mut bool,
+    ) {
+        ui.ctx().request_repaint_after(Duration::from_millis(33));
+        self.choix_du_mode(ui);
+        self.section_egaliseur(ui, voice, true, apply);
+        if self.audio.mode_studio {
+            self.chaine_studio_ui(ui, voice, apply);
+        }
+        self.changeur_ui(ui, apply);
+        self.section_micro_jeux(ui, voice, restart);
+    }
+
+    /// Le niveau du micro, pour la page Micro.
+    pub(crate) fn niveau_du_micro(&mut self, ui: &mut egui::Ui, voice: &VoiceSnapshot, apply: &mut bool) {
+        let etat = self.materiel_de_la_page(ui, voice);
+        self.section_niveau(ui, voice, &etat, apply);
+    }
+
+    /// Les volumes réglés à la main pour quelqu'un, le bot musique à part.
+    fn volumes_a_la_main(&self) -> Vec<(u64, f32)> {
+        self.audio
+            .all_volumes
+            .get(self.username.trim())
+            .into_iter()
+            .flatten()
+            .filter(|(id, v)| **id != ki_protocol::MUSIQUE_ID && **v > 0.0)
+            .map(|(id, v)| (*id, *v))
+            .collect()
+    }
+
+    /// Le matériel suivi pour la page : la carte son du micro et de la
+    /// sortie réglés, relue tant que la page est ouverte.
+    fn materiel_de_la_page(&mut self, ui: &egui::Ui, voice: &VoiceSnapshot) -> EtatMateriel {
         let materiel = Materiel::global();
         let suivi = (self.audio.pref_input.clone(), self.audio.pref_output.clone());
         if self.vocal.materiel_suivi.as_ref() != Some(&suivi) {
@@ -211,8 +266,14 @@ impl KiApp {
         ui.ctx().request_repaint_after(Duration::from_millis(33));
         self.avancer_calibrage(voice, &etat);
         self.suivre_gain_carte(&etat);
-        let engine_up = voice.engine_up;
+        etat
+    }
 
+    /// Simple ou Studio.
+    fn choix_du_mode(
+        &mut self,
+        ui: &mut egui::Ui,
+    ) {
         // Deux façons de régler : l'essentiel, ou toute la chaîne. Les deux
         // règlent les mêmes choses — ce qu'on fait en studio reste actif en
         // simple, seulement plus affiché.
@@ -227,19 +288,52 @@ impl KiApp {
             );
         });
         ui.add_space(espace::L);
+    }
 
-        self.carte_casque(ui, voice, &etat);
-
+    /// Son volume chez les autres, et les gains de la carte son.
+    fn section_niveau(
+        &mut self,
+        ui: &mut egui::Ui,
+        voice: &VoiceSnapshot,
+        etat: &EtatMateriel,
+        apply: &mut bool,
+    ) {
+        let materiel = Materiel::global();
+        let engine_up = voice.engine_up;
         // --- Micro ----------------------------------------------------
         ui::section(
             ui,
-            Icon::Mic,
-            "Micro",
-            Some(
-                "Les gains de la carte son, avant ki-chat. Trop hauts, ta voix sature quand tu \
-                 parles fort — et rien ne répare ensuite ce qui a été coupé.",
-            ),
+            Icon::Volume,
+            "Ton niveau",
+            Some("Ton volume chez les autres, et le gain de ta carte son."),
             |ui| {
+                // Le vrai bouton du volume chez les autres.
+                ui::ligne(ui, "Ton volume", |ui| {
+                    if self.audio.agc {
+                        let mut pct = self.audio.agc_target * 100.0;
+                        if curseur(ui, &mut pct, 15.0..=50.0, " %", Some(1.0)) {
+                            self.audio.agc_target = pct / 100.0;
+                            *apply = true;
+                        }
+                        ui::precision(
+                            ui,
+                            "Ce que les autres entendent de toi. Pour être plus fort, c'est ici — \
+                             pas dans les gains de la carte : le gain automatique les compense, et \
+                             les monter ne fait que remonter le fond et la voix d'à côté.",
+                        );
+                    } else {
+                        let mut pct = self.audio.input_gain * 100.0;
+                        if curseur(ui, &mut pct, 0.0..=200.0, " %", Some(1.0)) {
+                            self.audio.input_gain = pct / 100.0;
+                            *apply = true;
+                        }
+                        ui::precision(
+                            ui,
+                            "Le gain automatique est coupé : ton volume chez les autres suit ce \
+                             gain, et ceux de la carte.",
+                        );
+                    }
+                });
                 ui::ligne(ui, "Marge", |ui| {
                     // La page dessine toutes les 33 ms, le moteur mesure toutes
                     // les 20 ms : sans retenue, un cri court échappait à la
@@ -321,7 +415,11 @@ impl KiApp {
                 } else {
                     0.0
                 };
-                ui::ligne(ui, "Niveau", |ui| {
+                let total = niveau.db + etat.amplis.iter().map(|g| g.db).sum::<f32>();
+                ui::ligne(ui, "Calibrer", |ui| {
+                    self.calibrage_ui(ui, voice, total, etat.topologie_lue);
+                });
+                ui::ligne(ui, "Gain du micro", |ui| {
                     let mut pct = niveau.scalaire * 100.0;
                     if curseur(ui, &mut pct, 0.0..=100.0, " %", Some(1.0)) {
                         materiel.ordonner(Ordre::NiveauMicro(pct / 100.0));
@@ -374,7 +472,6 @@ impl KiApp {
                     });
                 }
                 let amplis_db: f32 = etat.amplis.iter().map(|g| g.db).sum();
-                let total = niveau.db + amplis_db;
                 // Le piège : monter ces gains pour « parler plus fort ». Vu
                 // chez drion le 29/09 : +32 dB, une voix « caverneuse » et pas
                 // plus forte pour autant. Et le 02/10 sur la G8 : niveau à
@@ -389,13 +486,10 @@ impl KiApp {
                     ui::bandeau(
                         ui,
                         Ton::Alerte,
-                        &format!( "{constat} : ta voix sature dès que tu hausses le ton, et le fond de la pièce — la personne à côté comprise — monte avec elle. Ça ne te rend pas plus fort chez les autres : le gain automatique te ramène toujours au même niveau. Clique « Régler mon micro », puis règle « Ton volume » juste en dessous." ),
+                        &format!( "{constat} : ta voix sature dès que tu hausses le ton, et le fond de la pièce — la personne à côté comprise — monte avec elle. Ça ne te rend pas plus fort chez les autres : le gain automatique te ramène toujours au même niveau. Clique « Régler mon micro », puis règle « Ton volume » juste au-dessus." ),
                     );
                     ui.add_space(espace::M);
                 }
-                ui::ligne(ui, "Calibrer", |ui| {
-                    self.calibrage_ui(ui, voice, total, etat.topologie_lue);
-                });
                 // Le pré-ampli de ki-chat s'ajoute au gain de la carte avant la
                 // porte et les seuils ; caché quand le gain automatique est
                 // allumé, il n'en agissait pas moins.
@@ -416,36 +510,18 @@ impl KiApp {
                         );
                     });
                 }
-                // Le vrai bouton du volume chez les autres.
-                ui::ligne(ui, "Ton volume", |ui| {
-                    if self.audio.agc {
-                        let mut pct = self.audio.agc_target * 100.0;
-                        if curseur(ui, &mut pct, 15.0..=50.0, " %", Some(1.0)) {
-                            self.audio.agc_target = pct / 100.0;
-                            *apply = true;
-                        }
-                        ui::precision(
-                            ui,
-                            "Ce que les autres entendent de toi. Pour être plus fort, c'est ici — \
-                             pas dans les gains de la carte : le gain automatique les compense, et \
-                             les monter ne fait que remonter le fond et la voix d'à côté.",
-                        );
-                    } else {
-                        let mut pct = self.audio.input_gain * 100.0;
-                        if curseur(ui, &mut pct, 0.0..=200.0, " %", Some(1.0)) {
-                            self.audio.input_gain = pct / 100.0;
-                            *apply = true;
-                        }
-                        ui::precision(
-                            ui,
-                            "Le gain automatique est coupé : ton volume chez les autres suit ce \
-                             gain, et ceux de la carte.",
-                        );
-                    }
-                });
             },
         );
+    }
 
+    /// Sa voix traitée, comme micro dans les jeux.
+    fn section_micro_jeux(
+        &mut self,
+        ui: &mut egui::Ui,
+        voice: &VoiceSnapshot,
+        restart: &mut bool,
+    ) {
+        let engine_up = voice.engine_up;
         // --- Micro pour les jeux ---------------------------------------
         ui::section(
             ui,
@@ -557,20 +633,36 @@ impl KiApp {
                 });
             },
         );
+    }
 
-        // --- Changeur de voix ---------------------------------------------
-        self.changeur_ui(ui, apply);
-
+    /// La sortie : où, à quel volume, et le retour de sa voix.
+    fn section_sortie(
+        &mut self,
+        ui: &mut egui::Ui,
+        voice: &VoiceSnapshot,
+        etat: &EtatMateriel,
+        apply: &mut bool,
+        restart: &mut bool,
+    ) {
+        let materiel = Materiel::global();
+        let engine_up = voice.engine_up;
         // --- Casque ---------------------------------------------------
         ui::section(
             ui,
             Icon::Headphones,
             "Casque",
-            Some("Le volume de la sortie, et ta propre voix dedans."),
+            Some("Où sort le son, à quel volume, et ta propre voix dedans."),
             |ui| {
+                ui::ligne(ui, "Périphérique", |ui| {
+                    ui.horizontal(|ui| {
+                        let devices = self.output_devices.clone();
+                        *restart |= crate::reglages_audio::combo_peripherique(ui, "output_dev", &devices, &mut self.audio.pref_output);
+                        self.bouton_actualiser(ui);
+                    });
+                });
                 match etat.sortie.clone().filter(|_| etat.disponible) {
                     Some(v) => {
-                        ui::ligne(ui, "Volume", |ui| {
+                        ui::ligne(ui, "Volume de Windows", |ui| {
                             let mut pct = v.scalaire * 100.0;
                             if curseur(ui, &mut pct, 0.0..=100.0, " %", Some(1.0)) {
                                 materiel.ordonner(Ordre::VolumeSortie(pct / 100.0));
@@ -609,6 +701,20 @@ impl KiApp {
                     }
                     None => {}
                 }
+                ui::ligne(ui, "Volume de ki-chat", |ui| {
+                    let mut pct = self.audio.output_gain * 100.0;
+                    if curseur(ui, &mut pct, 0.0..=200.0, " %", Some(1.0)) {
+                        self.audio.output_gain = pct / 100.0;
+                        *apply = true;
+                    }
+                });
+                ui::ligne(ui, "Tester", |ui| {
+                    if ui::Bouton::new("Jouer un son de test").icone(Icon::Play).show(ui).clicked() {
+                        if let Some(engine) = self.link.engine.lock().unwrap().as_ref() {
+                            engine.play_test_tone();
+                        }
+                    }
+                });
                 ui::ligne(ui, "Ta voix", |ui| {
                     if ui::interrupteur(ui, &mut self.audio.retour_voix, "T'entendre dans le casque").changed() {
                         *apply = true;
@@ -633,52 +739,112 @@ impl KiApp {
                          doser ta voix — au casque seulement : sur haut-parleurs, il \
                          sifflerait. Changeur de voix allumé, c'est ta voix changée que tu \
                          entends, avec un peu plus de retard. Pour entendre ce que reçoivent les \
-                         autres, c'est « M'écouter » (onglet Audio).",
+                         autres, c'est « M'écouter » (page Micro).",
                     );
                 });
             },
         );
+    }
 
+    /// Les voix des autres, au même volume.
+    fn section_autres(
+        &mut self,
+        ui: &mut egui::Ui,
+        apply: &mut bool,
+    ) {
+        // --- Les voix des autres ----------------------------------------
+        ui::section(
+            ui,
+            Icon::Membres,
+            "Les voix des autres",
+            Some("Pour ne plus avoir à baisser l'un et monter l'autre."),
+            |ui| {
+                ui::ligne(ui, "Volume", |ui| {
+                    if ui::interrupteur(ui, &mut self.audio.voix_egales, "Tout le monde au même volume").changed() {
+                        *apply = true;
+                    }
+                    ui::precision(
+                        ui,
+                        "Celui dont le micro est faible monte, celui qui sature descend. Le volume \
+                         choisi pour quelqu'un (clic droit sur son nom) s'ajoute par-dessus.",
+                    );
+                    let regles = self.volumes_a_la_main();
+                    if !regles.is_empty() {
+                        ui.add_space(espace::S);
+                        let commun = volume_commun(&regles);
+                        let n = regles.len();
+                        let texte = format!("Mettre tout le monde à {:.0} %", commun * 100.0);
+                        if ui::Bouton::new(&texte).icone(Icon::Refresh).show(ui).clicked() {
+                            for (id, _) in &regles {
+                                self.set_volume(*id, commun);
+                            }
+                            self.audio.voix_egales = true;
+                            *apply = true;
+                        }
+                        ui::precision(
+                            ui,
+                            &format!(
+                                "Tu as réglé {n} {} à la main. Ces réglages rattrapaient les écarts : \
+                                 avec le même volume pour tous, ils en recréent. Ce bouton les met \
+                                 tous à ton volume habituel.",
+                                if n == 1 { "volume" } else { "volumes" }
+                            ),
+                        );
+                    }
+                });
+                ui::ligne(ui, "Cris", |ui| {
+                    if ui::interrupteur(ui, &mut self.audio.adoucir_cris, "Adoucir les cris des autres")
+                        .changed()
+                    {
+                        *apply = true;
+                    }
+                    ui::precision(
+                        ui,
+                        "Celui qui hurle dans son micro redescend, les autres ne bougent pas. \
+                         La musique du bot n'est pas touchée.",
+                    );
+                });
+            },
+        );
+    }
+
+    /// L'égaliseur de sa voix, ou celui des voix reçues.
+    fn section_egaliseur(
+        &mut self,
+        ui: &mut egui::Ui,
+        voice: &VoiceSnapshot,
+        ta_voix: bool,
+        apply: &mut bool,
+    ) {
         // --- Égaliseurs -----------------------------------------------
         ui::section(
             ui,
             Icon::Sliders,
             "Égaliseur",
-            Some("Ta voix telle qu'elle part, ou les voix que tu entends — réglées comme en studio."),
+            Some(if ta_voix {
+                "Ta voix telle qu'elle part, dans ki-chat comme dans les jeux."
+            } else {
+                "Les voix que tu entends dans ki-chat."
+            }),
             |ui| {
-                ui::ligne(ui, "Pour", |ui| {
-                    if ui::segmente(
-                        ui,
-                        &mut self.vocal.egaliseur_vue,
-                        &[(VUE_TA_VOIX, "Ta voix"), (VUE_LES_AUTRES, "Ce que tu entends")],
-                    ) {
-                        self.vocal.eq_editeur.selection = None;
-                        if self.vocal.eq_editeur.comparer {
-                            self.vocal.eq_editeur.comparer = false;
-                            *apply = true;
-                        }
-                    }
+                self.vocal.egaliseur_vue = if ta_voix { VUE_TA_VOIX } else { VUE_LES_AUTRES };
+                if ta_voix {
                     ui::precision(
                         ui,
-                        if self.vocal.egaliseur_vue == VUE_TA_VOIX && !self.audio.mode_studio {
-                            "Ce que les autres entendent de toi, dans ki-chat comme dans les \
-                             jeux. « Micro-casque » coupe sous la voix — le grondement, l'effet \
-                             de proximité — sans toucher à son corps : la « cave » sans le « nez \
-                             bouché ». Enregistre-toi juste en dessous pour l'entendre."
-                        } else if self.vocal.egaliseur_vue == VUE_TA_VOIX {
-                            "Ce que les autres entendent de toi, dans ki-chat comme dans les \
-                             jeux. Derrière la courbe, ta voix en direct : parle, et regarde où \
-                             elle gonfle. « Micro-casque » coupe sous la voix — le grondement, \
-                             l'effet de proximité — sans toucher à son corps : la « cave » sans \
-                             le « nez bouché ». Enregistre-toi juste en dessous — avec « Comparer \
-                             » allumé puis éteint pour entendre la différence."
+                        if self.audio.mode_studio {
+                            "Derrière la courbe, ta voix en direct : parle, et regarde où elle \
+                             gonfle. « Micro-casque » coupe sous la voix — le grondement, l'effet \
+                             de proximité — sans toucher à son corps. « Comparer », allumé puis \
+                             éteint, fait entendre la différence."
                         } else {
-                            "Les voix que tu entends dans ki-chat — ni les jeux, ni tes \
-                             notifications. Derrière la courbe, les voix reçues en direct."
+                            "« Micro-casque » coupe sous la voix — le grondement, l'effet de \
+                             proximité — sans toucher à son corps. Enregistre-toi juste en \
+                             dessous pour l'entendre."
                         },
                     );
-                });
-                let ta_voix = self.vocal.egaliseur_vue == VUE_TA_VOIX;
+                } else {
+                    ui::precision(ui, "Ni les jeux, ni tes notifications : les voix seulement.");
+                }
                 if ta_voix {
                     ui::ligne(ui, "T'écouter", |ui| self.essai_voix_ui(ui, voice.engine_up));
                 }
@@ -725,11 +891,6 @@ impl KiApp {
                 }
             },
         );
-
-        // --- La chaîne studio ------------------------------------------
-        if self.audio.mode_studio {
-            self.chaine_studio_ui(ui, voice, apply);
-        }
     }
 
     /// Les égaliseurs tels que le moteur doit les jouer : (écoute, sa voix).
@@ -928,7 +1089,7 @@ impl KiApp {
     fn conclure_calibrage(&self, crete: f32, sature: bool, ecretees: u64, etat: &EtatMateriel) -> String {
         if crete < 0.003 {
             return "Rien entendu. Ton micro est-il coupé (bouton du casque, perche relevée) ? \
-                    Vérifie aussi que c'est bien lui qui est choisi dans l'onglet Audio."
+                    Vérifie aussi que c'est bien lui qui est choisi dans la page Micro."
                 .into();
         }
         let constat = if sature {
@@ -1081,6 +1242,12 @@ fn dessiner_casque(ui: &mut egui::Ui, taille: Vec2, voix: f32, micro: f32, satur
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn le_volume_commun_est_celui_du_milieu() {
+        assert_eq!(volume_commun(&[(1, 0.11), (2, 0.2), (3, 0.17), (4, 0.52), (5, 0.15)]), 0.17);
+        assert_eq!(volume_commun(&[]), 1.0);
+    }
 
     fn ampli_drion() -> Gain {
         Gain { nom: "Ampli microphone".into(), db: 10.0, min_db: 0.0, max_db: 30.0, pas_db: 10.0, id: "x".into() }

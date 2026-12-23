@@ -119,7 +119,7 @@ pub(crate) const CONNUS: &[ModuleConnu] = &[
         id: crate::cable::MODULE,
         nom: "VB-CABLE",
         description: "Un câble audio virtuel : ce que ki-chat y envoie, un jeu le reçoit comme un micro \
-                      (page Casque). Un pilote de VB-Audio (www.vb-cable.com), un « donationware » : \
+                      (page Ma voix). Un pilote de VB-Audio (www.vb-cable.com), un « donationware » : \
                       il est gratuit, et toute participation est la bienvenue chez eux.",
         fichier: crate::cable::FICHIER,
         genre: Genre::Pilote,
@@ -129,7 +129,7 @@ pub(crate) const CONNUS: &[ModuleConnu] = &[
         nom: "Voix IA",
         description: "D'autres voix pour le changeur, refaites par un réseau de neurones sur ton PC. Ça \
                       demande du processeur : ki-chat mesure le tien et te le dit. Une fois installé, \
-                      choisis ta voix dans la page Casque. Modèle Beatrice (Project Beatrice, licence \
+                      choisis ta voix dans la page Ma voix. Modèle Beatrice (Project Beatrice, licence \
                       MIT), appris sur des livres audio lus par des bénévoles (LibriVox).",
         fichier: crate::voix_ia::FICHIER,
         genre: Genre::Donnees,
@@ -960,7 +960,7 @@ impl Gestionnaire {
                         crate::cable::present(),
                         "le programme de VB-Audio s'est fermé sans installer le pilote : rouvre-le d'ici quand tu veux"
                     );
-                    Ok(format!("{} est installé : redémarre le PC, la page Casque le trouvera toute seule", module.nom))
+                    Ok(format!("{} est installé : redémarre le PC, la page Ma voix le trouvera toute seule", module.nom))
                 });
             }
         }

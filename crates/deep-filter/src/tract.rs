@@ -163,9 +163,15 @@ impl RuntimeParams {
             post_filter: false,
             post_filter_beta: 0.02,
             atten_lim_db: 100.,
-            min_db_thresh: -10.,
-            max_db_erb_thresh: 30.,
-            max_db_df_thresh: 20.,
+            // L'original (-10, 30, 20) sautait la seconde étape du réseau entre
+            // 20 et 30 dB de rapport signal sur bruit — une voix dans une
+            // pièce calme. La première ne suffit pas : un tiers des syllabes
+            // y perdaient plus de 6 dB (30 % contre 0,8 % sur dix voix, 12 %
+            // contre 2,3 % avec un clavier et un ventilateur). Les deux
+            // étapes vont donc toujours ensemble.
+            min_db_thresh: -15.,
+            max_db_erb_thresh: 35.,
+            max_db_df_thresh: 35.,
             reduce_mask: ReduceMask::MEAN,
         }
     }
@@ -1030,4 +1036,20 @@ pub fn as_arrayview_mut_complex<'a>(
 }
 pub fn tvalue_to_array_view_mut(x: &mut TValue) -> ArrayViewMutD<'_, f32> {
     unsafe { ArrayViewMutD::from_shape_ptr(x.shape(), x.as_ptr_unchecked::<f32>() as *mut f32) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// La première étape seule efface des syllabes : quel que soit le bruit
+    /// estimé, elle ne va jamais sans la seconde.
+    #[test]
+    fn les_deux_etapes_vont_ensemble() {
+        let m = DfTract::default();
+        for lsnr in -20..=45 {
+            let (masque, _, filtre) = m.apply_stages(lsnr as f32);
+            assert_eq!(masque, filtre, "à {lsnr} dB");
+        }
+    }
 }

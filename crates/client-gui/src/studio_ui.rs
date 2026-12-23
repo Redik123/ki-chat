@@ -201,7 +201,7 @@ impl KiApp {
             "Chaîne de ta voix",
             Some(
                 "Dans l'ordre où ta voix la traverse, chaque bloc avec ses réglages et son \
-                 aiguille. Tout s'entend aussitôt avec « M'écouter » (onglet Audio).",
+                 aiguille. Tout s'entend aussitôt avec « M'écouter » (page Micro).",
             ),
             |ui| {
                 ui::ligne(ui, "Aide", |ui| {
@@ -374,7 +374,7 @@ impl KiApp {
                     2,
                     "Égaliseur",
                     "Change le timbre de ta voix — plus ou moins de graves, de médiums, \
-                     d'aigus. Sa courbe est plus haut, onglet « Ta voix ».",
+                     d'aigus. Sa courbe est plus haut.",
                     true,
                 );
 

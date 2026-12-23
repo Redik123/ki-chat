@@ -66,6 +66,10 @@ pub(crate) struct ReglagesAudio {
     pub(crate) compression: u8,
     /// Un compresseur par personne entendue : celui qui hurle redescend.
     pub(crate) adoucir_cris: bool,
+    /// Les voix des autres ramenées au même volume. D'office, sauf chez qui
+    /// a déjà réglé des volumes à la main : ils compensaient l'écart, et le
+    /// corriger par-dessus le ferait repartir dans l'autre sens.
+    pub(crate) voix_egales: bool,
     /// Le nom du casque, tapé sur la page Casque (vide : celui de Windows).
     pub(crate) casque_nom: String,
     /// Le retour de sa voix dans le casque (sidetone), et son volume.
@@ -120,17 +124,20 @@ impl ReglagesAudio {
         // Une porte de bruit réglée à 0 dB de profondeur ne faisait rien :
         // son seuil a pu être poussé n'importe où sans que ça s'entende. La
         // rallumer telle quelle couperait des bouts de voix — on la coupe,
-        // elle se réactive d'un geste dans l'onglet Audio.
+        // elle se réactive d'un geste dans la page Micro.
         let porte_inerte = studio_ui::porte_inerte(&get("studio", ""));
         if porte_inerte {
             ki_voice::journal(
                 "ta porte de bruit avait une profondeur de 0 dB (elle ne coupait rien) : elle est \
-                 désactivée — remets un seuil dans l'onglet Audio si tu la veux"
+                 désactivée — remets un seuil dans la page Micro si tu la veux"
                     .into(),
             );
         }
+        let all_volumes: HashMap<String, HashMap<u64, f32>> =
+            serde_json::from_str(&get("user_volumes", "")).unwrap_or_default();
+        let aucun_volume = all_volumes.values().all(|v| v.is_empty());
         Self {
-            all_volumes: serde_json::from_str(&get("user_volumes", "")).unwrap_or_default(),
+            all_volumes,
             mode: MicMode::depuis(&get("mic_mode", "ptt")),
             ptt_key: PttKey::from_id(&get("ptt_key", "lalt")).unwrap_or(PttKey::LAlt),
             hotkey_micro: PttKey::from_id(&get("hotkey_micro", "")),
@@ -162,6 +169,10 @@ impl ReglagesAudio {
                 .unwrap_or(ki_voice::dynamique::COMPRESSION_DOUCE)
                 .min(ki_voice::dynamique::COMPRESSION_PERSO),
             adoucir_cris: get("adoucir_cris", "on") != "off",
+            voix_egales: match get("voix_egales", "").as_str() {
+                "" => aucun_volume,
+                v => v == "on",
+            },
             casque_nom: get("casque_nom", ""),
             retour_voix: get("retour_voix", "off") == "on",
             retour_voix_volume: get("retour_voix_volume", "0.5").parse().unwrap_or(0.5),
@@ -232,6 +243,7 @@ impl ReglagesAudio {
         storage.set_string("gate_threshold", self.gate_threshold.to_string());
         storage.set_string("compression", self.compression.to_string());
         storage.set_string("adoucir_cris", on_off(self.adoucir_cris));
+        storage.set_string("voix_egales", on_off(self.voix_egales));
         storage.set_string("casque_nom", self.casque_nom.clone());
         storage.set_string("retour_voix", on_off(self.retour_voix));
         storage.set_string("retour_voix_volume", self.retour_voix_volume.to_string());
@@ -291,6 +303,8 @@ pub(crate) struct Vocal {
     /// dernier verdict, affiché un moment.
     pub(crate) calibrage_micro: Option<reglages_casque::Calibrage>,
     pub(crate) calibrage_verdict: Option<(std::time::Instant, String)>,
+    /// Les réglages d'avant « Réglage conseillé », pour y revenir.
+    pub(crate) avant_conseil: Option<Box<ReglagesAudio>>,
     /// Les périphériques que suit le fil du matériel (dernier ordre donné).
     pub(crate) materiel_suivi: Option<(Option<String>, Option<String>)>,
     /// La garde du niveau du micro posée auprès du fil du matériel : le
@@ -341,6 +355,7 @@ impl Vocal {
             voix_ia: Default::default(),
             calibrage_micro: None,
             calibrage_verdict: None,
+            avant_conseil: None,
             materiel_suivi: None,
             garde_posee: None,
             loopback: false,
@@ -468,6 +483,7 @@ impl KiApp {
             engine.set_proximite(self.proximite_reglages());
             engine.set_compression(self.audio.compression);
             engine.set_adoucir_cris(self.audio.adoucir_cris);
+            engine.set_voix_egales(self.audio.voix_egales);
             engine.set_retour_voix(self.audio.retour_voix, self.audio.retour_voix_volume);
             let (ecoute, voix) = self.egaliseurs_effectifs();
             engine.set_egaliseur(&ecoute);
@@ -512,6 +528,7 @@ impl KiApp {
             proximite: self.proximite_reglages(),
             compression: self.audio.compression,
             adoucir_cris: self.audio.adoucir_cris,
+            voix_egales: self.audio.voix_egales,
             retour_voix: self.audio.retour_voix,
             retour_voix_gain: self.audio.retour_voix_volume,
             egaliseur: self.audio.egaliseur.clone(),
@@ -590,6 +607,7 @@ mod tests {
         r.gate_threshold = 0.01;
         r.compression = ki_voice::dynamique::COMPRESSION_FORTE;
         r.adoucir_cris = !r.adoucir_cris;
+        r.voix_egales = !r.voix_egales;
         r.casque_nom = "Casque d'essai".into();
         r.retour_voix = !r.retour_voix;
         r.retour_voix_volume = 0.3;
@@ -642,7 +660,7 @@ mod tests {
         for (cle, valeur) in &range.0 {
             assert_ne!(d_origine.0.get(cle), Some(valeur), "« {cle} » garde sa valeur d'origine dans ce test");
         }
-        assert_eq!(range.0.len(), 47, "une clé de plus ou de moins : mettre ce test à jour avec elle");
+        assert_eq!(range.0.len(), 48, "une clé de plus ou de moins : mettre ce test à jour avec elle");
     }
 
     #[test]
