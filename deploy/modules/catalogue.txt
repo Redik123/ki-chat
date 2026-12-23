@@ -25,15 +25,15 @@ url https://git.baws.fun/Drion/ki-studio/releases/download/v2026.12.8/ki-studio.
 taille 21247488
 sha256 87455629447c0cc5cd5da18725c5237df1a93df95059e50ea5c8790c2166e9d1
 
-# Le programme d'installation officiel du lanceur d'Horizon 0.2.109-mirror.5
-# (playhorizon.dev) : ki-chat le lance une fois, le lanceur se met ensuite à
+# Le programme d'installation officiel du lanceur d'Horizon 0.2.111
+# (playhorizon.dev, qui renvoie à ces releases GitHub) : ki-chat le lance une fois, le lanceur se met ensuite à
 # jour tout seul. Même fichier, octet pour octet, que ce lanceur installé.
 module horizon
 plateforme windows
-version 0.2.109-mirror.5
-url https://dl.playhorizon.dev/launcher%400.2.109-mirror.5/horizon-launcher-setup.exe
-taille 82430976
-sha256 e3c9f54973c51862ca34244ea419f7b80d552a5187601cd304640310a40be82b
+version 0.2.111
+url https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.111/horizon-launcher-setup.exe
+taille 88165888
+sha256 9f3bdf4bc580fafb58669bbf254a0a7f7c7d2c02c75065e236322c7123ddf781
 
 # Le pack KI pour Horizon : les mods du serveur Minecraft du groupe
 # (git.baws.fun/Drion/ki-pack-horizon), fabriqué par pack-horizon.py.
