@@ -2055,7 +2055,7 @@ async fn session(
     place: JetonSas,
 ) {
     let (mut sink, mut stream) = socket.split();
-    let nom = match tokio::time::timeout(HELLO_DELAI, stream.next()).await {
+    let nom = match tokio::time::timeout(place.delai(HELLO_DELAI), stream.next()).await {
         Ok(Some(Ok(Message::Text(t)))) => match serde_json::from_str::<MsgInvite>(&t) {
             Ok(MsgInvite::Hello { nom }) => nom,
             _ => {

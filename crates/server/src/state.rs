@@ -632,16 +632,24 @@ pub fn secret_eq(a: &str, b: &str) -> bool {
 /// (voir `salle`) — tous passent par cette même porte. Les délais de `quic.rs`
 /// bornent chaque étape de la traversée ; ce plafond-ci borne combien la font
 /// en même temps.
+///
+/// Un plafond commun, seul, fermerait la porte à tout le monde dès que
+/// quelques adresses la remplissent. À moitié plein, le sas se **resserre**
+/// donc : une adresse n'y tient plus que quelques places, et moins longtemps.
+/// L'autre moitié reste à celles qui n'en ont pas ou peu — un membre dont la
+/// connexion vient de couper.
 pub struct Sas {
     en_attente: Mutex<Attente>,
     /// Combien, en tout et d'une même adresse.
     max: u32,
     max_par_ip: u32,
+    /// Et d'une même adresse, quand il se resserre.
+    part_serree: u32,
 }
 
 impl Default for Sas {
     fn default() -> Self {
-        Self::borne(SAS_MAX, SAS_MAX_PAR_IP)
+        Self::borne(SAS_MAX, SAS_MAX_PAR_IP, SAS_PART_SERREE)
     }
 }
 
@@ -665,6 +673,11 @@ pub(crate) const SAS_MAX_PAR_IP: u32 = 48;
 /// des inconnus. Un serveur de quelques dizaines de membres qui reviennent
 /// tous d'un coup après un redémarrage en est loin.
 pub(crate) const SAS_MAX: u32 = 512;
+/// Le sas resserré, la part d'une adresse : de quoi laisser revenir un foyer
+/// — deux personnes, leur PC et leur téléphone.
+const SAS_PART_SERREE: u32 = 4;
+/// Et le temps de chaque étape, au plus. Un téléphone en 3G s'en contente.
+const DELAI_SERRE: std::time::Duration = std::time::Duration::from_secs(4);
 /// Au-delà, une adresse qui n'a pas prouvé qu'elle est la sienne doit le
 /// faire (paquet `Retry` de QUIC) : un aller-retour de plus, que tout client
 /// QUIC fait de lui-même, et le serveur ne retient rien en l'attendant. En
@@ -683,8 +696,12 @@ pub enum Accueil {
 }
 
 impl Sas {
-    pub fn borne(max: u32, max_par_ip: u32) -> Self {
-        Self { en_attente: Default::default(), max, max_par_ip }
+    pub fn borne(max: u32, max_par_ip: u32, part_serree: u32) -> Self {
+        Self { en_attente: Default::default(), max, max_par_ip, part_serree }
+    }
+
+    fn est_serre(&self, attente: &Attente) -> bool {
+        attente.total >= self.max / 2
     }
 
     /// Fait entrer une connexion, ou refuse si son adresse — ou tout le
@@ -705,7 +722,8 @@ impl Sas {
         let cle = cle_d_adresse(ip);
         let mut attente = self.en_attente.lock().unwrap();
         let la = attente.par_adresse.get(&cle).copied().unwrap_or(0);
-        if attente.total >= self.max || la >= self.max_par_ip {
+        let part = if self.est_serre(&attente) { self.part_serree } else { self.max_par_ip };
+        if attente.total >= self.max || la >= part {
             return Accueil::Refuser;
         }
         if !prouvee && (attente.total >= SAS_SANS_PREUVE || la >= SAS_SANS_PREUVE_PAR_IP) {
@@ -735,6 +753,15 @@ fn cle_d_adresse(ip: std::net::IpAddr) -> std::net::IpAddr {
 pub struct JetonSas {
     sas: Arc<Sas>,
     cle: std::net::IpAddr,
+}
+
+impl JetonSas {
+    /// Le temps laissé à une étape de la traversée : `normal`, ou moins quand
+    /// le sas se resserre.
+    pub fn delai(&self, normal: std::time::Duration) -> std::time::Duration {
+        let attente = self.sas.en_attente.lock().unwrap();
+        if self.sas.est_serre(&attente) { normal.min(DELAI_SERRE) } else { normal }
+    }
 }
 
 impl Drop for JetonSas {
@@ -1114,6 +1141,23 @@ impl AppState {
             return false;
         }
         crate::channels::can_view(&info, &self.effective_roles(user_id), manages)
+    }
+
+    /// Comme [`Self::can_view`], pour un compte connecté ou non : hors ligne,
+    /// ses droits se lisent des rôles de son compte.
+    pub fn compte_voit(&self, user_id: UserId, channel: ChannelId) -> bool {
+        if self.users.lock().unwrap().contains_key(&user_id) {
+            return self.can_view(user_id, channel);
+        }
+        let (Some(info), Some(pseudo)) = (self.channels.get(channel), self.accounts.username_of(user_id)) else {
+            return false;
+        };
+        let mut roles = self.accounts.roles_of(&pseudo);
+        let perms = self.roles.perms_of(&roles);
+        roles.push(ki_protocol::ROLE_EVERYONE);
+        let gere = ki_protocol::perm::has(perms, ki_protocol::perm::MANAGE_CHANNELS);
+        (gere || ki_protocol::perm::has(perms, ki_protocol::perm::VIEW_CHANNEL))
+            && crate::channels::can_view(&info, &roles, gere)
     }
 
     /// Cette personne porte-t-elle le rôle de propriétaire ? Pas une
@@ -2315,6 +2359,32 @@ mod tests {
         assert!(entrer(n, true).is_ok(), "une place rendue se reprend");
         drop(jetons);
         assert!(entrer(n, false).is_ok(), "vide, il ne demande plus rien");
+    }
+
+    /// Une douzaine d'adresses prennent tout ce qu'elles peuvent : il reste
+    /// de la place pour les autres, un foyer entier compris.
+    #[test]
+    fn un_sas_assiege_garde_des_places() {
+        let sas = Arc::new(Sas::default());
+        let adresse = |n: u32| std::net::IpAddr::from(std::net::Ipv4Addr::from_bits(0xc633_6400 + n));
+        let normal = std::time::Duration::from_secs(10);
+        let premier = sas.entrer(adresse(0)).unwrap();
+        assert_eq!(premier.delai(normal), normal);
+        let mut tenues = Vec::new();
+        for n in 0..12 {
+            while let Some(jeton) = sas.entrer(adresse(n)) {
+                tenues.push(jeton);
+            }
+        }
+        assert!((tenues.len() as u32) < SAS_MAX * 3 / 4, "{} places prises", tenues.len());
+        assert_eq!(premier.delai(normal), DELAI_SERRE, "et elles se rendent plus vite");
+        let foyer: Vec<_> = (0..SAS_PART_SERREE).map(|_| sas.entrer(adresse(99)).unwrap()).collect();
+        assert!(sas.entrer(adresse(99)).is_none(), "mais pas davantage");
+        // L'assaut passé, chacun retrouve sa part entière.
+        drop(tenues);
+        assert_eq!(foyer[0].delai(normal), normal);
+        let encore: Vec<_> = std::iter::from_fn(|| sas.entrer(adresse(99))).collect();
+        assert_eq!((foyer.len() + encore.len()) as u32, SAS_MAX_PAR_IP);
     }
 
     /// Deux adresses du même foyer IPv6 comptent pour une.

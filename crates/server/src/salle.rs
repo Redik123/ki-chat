@@ -90,12 +90,14 @@ pub enum Raison {
 
 /// Le temps pour montrer son billet, le fil ouvert compris.
 const DELAI_BILLET: Duration = Duration::from_secs(5);
-/// Jeux qui n'ont pas encore montré le leur, en tout et par adresse. Ils
-/// tiennent aussi chacun une place du sas de ki-chat : ces bornes-ci font
-/// qu'ils n'en prennent jamais qu'une petite part, et que la porte des jeux
-/// ne ferme pas celle du serveur.
-const SANS_BILLET_MAX: u32 = 32;
+/// Jeux qui n'ont pas encore montré le leur, en tout, par adresse, et par
+/// adresse quand cela se remplit (voir [`Sas`]). Ils tiennent aussi chacun
+/// une place du sas de ki-chat : ces bornes-ci font qu'ils n'en prennent
+/// jamais plus du quart, et que la porte des jeux ne ferme pas celle du
+/// serveur.
+const SANS_BILLET_MAX: u32 = 128;
 const SANS_BILLET_PAR_IP: u32 = 8;
+const SANS_BILLET_PART_SERREE: u32 = 2;
 /// Trames d'un type inconnu tolérées avant le billet.
 const INCONNUES_AVANT_BILLET: usize = 16;
 /// Sans nouvelles depuis ce temps, on tient un membre pour perdu. Son jeu
@@ -289,6 +291,16 @@ impl Membre {
 struct Titulaire {
     qui: UserId,
     retours: Seau,
+    /// La dernière connexion arrivée avec ce billet, si elle attend encore
+    /// son tour. La suivante la relève : il n'en attend jamais qu'une.
+    en_attente: Option<oneshot::Sender<()>>,
+}
+
+/// Ce qui sépare un billet reconnu de sa place.
+struct Tour {
+    attendre: Duration,
+    /// Une autre connexion est arrivée avec le même billet.
+    releve: oneshot::Receiver<()>,
 }
 
 struct Etat {
@@ -539,7 +551,7 @@ impl Default for Relais {
     fn default() -> Self {
         Self {
             index: Default::default(),
-            sans_billet: Arc::new(Sas::borne(SANS_BILLET_MAX, SANS_BILLET_PAR_IP)),
+            sans_billet: Arc::new(Sas::borne(SANS_BILLET_MAX, SANS_BILLET_PAR_IP, SANS_BILLET_PART_SERREE)),
             attente: Default::default(),
             sortie: Arc::new(Mutex::new(Seau::new(SORTIE_GLOBALE, SORTIE_GLOBALE_AVANCE, Instant::now()))),
         }
@@ -575,20 +587,26 @@ impl Relais {
         salle.etat.lock().unwrap().billets.entry(billet).or_insert_with(|| Titulaire {
             qui,
             retours: Seau::new(RETOURS_PAR_SECONDE, RETOURS_AVANCE, Instant::now()),
+            en_attente: None,
         });
+    }
+
+    /// Ce billet ne vaut plus rien. Qui est entré avec lui reste.
+    pub fn retirer(&self, salle: &Salle, billet: &Empreinte) {
+        self.index.lock().unwrap().remove(billet);
+        salle.etat.lock().unwrap().billets.remove(billet);
     }
 
     /// Ce billet ne vaut plus rien, et `qui` est mis dehors tout de suite :
     /// plus rien ne passe de lui, il ne reçoit que ce qui l'attendait déjà. Si
     /// c'était l'hôte, la salle finit.
     pub fn rayer(&self, salle: &Salle, billet: &Empreinte, qui: UserId) {
-        self.index.lock().unwrap().remove(billet);
+        self.retirer(salle, billet);
         if qui == salle.hote {
             salle.fermer();
             return;
         }
         let mut etat = salle.etat.lock().unwrap();
-        etat.billets.remove(billet);
         let numero = etat.invites.values().find(|m| m.qui == qui).map(|m| m.numero);
         if let Some(numero) = numero {
             salle.faire_sortir(&mut etat, numero, Raison::MisDehors, Raison::MisDehors, true);
@@ -601,14 +619,18 @@ impl Relais {
         self.index.lock().unwrap().retain(|_, s| !Arc::ptr_eq(s, salle));
     }
 
-    /// Ce billet revient peut-être trop souvent : le temps à le faire
-    /// attendre.
-    fn frein(&self, billet: &Empreinte) -> Duration {
-        let salle = self.index.lock().unwrap().get(billet).cloned();
-        let Some(salle) = salle else { return Duration::ZERO };
+    /// Reconnaît un billet, et dit combien de temps le faire attendre s'il
+    /// revient trop souvent. `None` : il n'ouvre rien.
+    fn reconnaitre(&self, billet: &Empreinte) -> Option<Tour> {
+        let salle = self.index.lock().unwrap().get(billet).cloned()?;
         let mut etat = salle.etat.lock().unwrap();
-        let attendre = etat.billets.get_mut(billet).map(|t| t.retours.prendre(1.0, Instant::now()));
-        attendre.unwrap_or_default().min(RETOUR_ATTENTE_MAX)
+        let titulaire = etat.billets.get_mut(billet)?;
+        let attendre = titulaire.retours.prendre(1.0, Instant::now()).min(RETOUR_ATTENTE_MAX);
+        let (relever, releve) = oneshot::channel();
+        if let Some(avant) = titulaire.en_attente.replace(relever) {
+            let _ = avant.send(());
+        }
+        Some(Tour { attendre, releve })
     }
 
     /// Le porteur de ce billet prend sa place, ou apprend pourquoi pas.
@@ -715,21 +737,33 @@ fn fermer(conn: &Connection, raison: Raison) {
 /// Sert un jeu, de son billet à son départ.
 ///
 /// `place` est sa place dans le sas commun, rendue dès que son billet est
-/// reconnu. `a_change` reçoit le numéro de la salle à chaque fois que
+/// reconnu, comme celle qu'il tient ici. `a_change` reçoit le numéro de la salle à chaque fois que
 /// quelqu'un y entre ou en sort.
 pub async fn servir<P>(relais: &Relais, conn: Connection, place: P, a_change: impl Fn(u64)) {
     let Some(sans_billet) = relais.sans_billet.entrer(conn.remote_address().ip()) else {
-        fermer(&conn, Raison::Pleine);
+        // Sa partie n'est pas pleine, et il n'a rien fait de mal : c'est
+        // comme un serveur qui ne répond pas, et il peut réessayer.
+        fermer(&conn, Raison::Silence);
         return;
     };
-    let (send, recv, billet) = match tokio::time::timeout(DELAI_BILLET, lire_billet(&conn)).await {
+    let (send, recv, billet) = match tokio::time::timeout(sans_billet.delai(DELAI_BILLET), lire_billet(&conn)).await {
         Ok(Ok(lu)) => lu,
         Ok(Err(raison)) => return fermer(&conn, raison),
         Err(_) => return fermer(&conn, Raison::Silence),
     };
-    let frein = relais.frein(&billet);
-    if !frein.is_zero() {
-        tokio::time::sleep(frein).await;
+    let Some(Tour { attendre, releve }) = relais.reconnaitre(&billet) else {
+        return refuser(&conn, send, Raison::BilletInconnu).await;
+    };
+    // On sait qui c'est : il ne prend plus la place d'un inconnu, même s'il
+    // doit attendre. Ils n'attendent d'ailleurs jamais à deux par billet.
+    drop(sans_billet);
+    drop(place);
+    if !attendre.is_zero() {
+        tokio::select! {
+            () = tokio::time::sleep(attendre) => {}
+            Ok(()) = releve => return fermer(&conn, Raison::Remplace),
+            _ = conn.closed() => return,
+        }
     }
     // Ce qu'il a envoyé hors du fil avant d'être accueilli ne passe pas.
     while let Some(Ok(_)) = conn.read_datagram().now_or_never() {}
@@ -737,8 +771,6 @@ pub async fn servir<P>(relais: &Relais, conn: Connection, place: P, a_change: im
         Ok(entree) => entree,
         Err(raison) => return refuser(&conn, send, raison).await,
     };
-    drop(sans_billet);
-    drop(place);
     let id = entree.salle.id;
     vivre(&conn, send, recv, entree, || a_change(id)).await;
 }
@@ -1421,15 +1453,54 @@ mod tests {
         let salle = relais.ouvrir(1, HOTE_ID, 4);
         let b = empreinte_de(&billet(1, 2));
         relais.inscrire(&salle, b, 2);
+        let attendre = || relais.reconnaitre(&b).unwrap().attendre;
         for _ in 0..RETOURS_AVANCE as usize {
-            assert_eq!(relais.frein(&b), Duration::ZERO);
+            assert_eq!(attendre(), Duration::ZERO);
         }
         let mut pire = Duration::ZERO;
         for _ in 0..50 {
-            pire = pire.max(relais.frein(&b));
+            pire = pire.max(attendre());
         }
         assert_eq!(pire, RETOUR_ATTENTE_MAX);
         assert!(pire * 2 <= SILENCE, "il faut encore le temps de l'aller et retour");
+    }
+
+    /// Un billet reconnu ne tient plus la place d'un inconnu pendant qu'il
+    /// attend son tour, et une seule connexion attend par billet.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn attendre_son_tour_ne_prend_la_place_de_personne() {
+        let b = banc();
+        let (salle, mut hote) = b.salle(1, 4, 1).await;
+        let sien = empreinte_de(&billet(1, 2));
+        while b.relais.reconnaitre(&sien).unwrap().attendre < RETOUR_ATTENTE_MAX {}
+        let mut premier = Jeu::connecter(b.addr).await;
+        premier.dire(ENTRER, &billet(1, 2)).await;
+        jusqu_a("le premier attend", || {
+            let etat = salle.etat.lock().unwrap();
+            etat.billets[&sien].en_attente.as_ref().is_some_and(|r| !r.is_closed())
+        })
+        .await;
+        jusqu_a("sa place rendue", || b.relais.sans_billet.en_attente(b.addr.ip()) == 0).await;
+        let (_second, numero) = b.invite(1, 2, &mut hote).await;
+        assert_eq!(premier.fermeture().await, Raison::Remplace as u8);
+        assert_eq!((numero, salle.apercu().dedans), (2, vec![1, 2]));
+    }
+
+    /// Une vingtaine d'adresses se pressent à la porte des jeux sans montrer de
+    /// billet : qui en a un entre quand même.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn la_porte_des_jeux_reste_ouverte_a_qui_a_un_billet() {
+        let b = banc();
+        let (_salle, mut hote) = b.salle(1, 4, 1).await;
+        let mut foule = Vec::new();
+        for n in 1..=20 {
+            let ip = std::net::Ipv4Addr::new(203, 0, 113, n).into();
+            while let Some(place) = b.relais.sans_billet.entrer(ip) {
+                foule.push(place);
+            }
+        }
+        assert!(foule.len() as u32 >= SANS_BILLET_MAX / 2);
+        b.invite(1, 2, &mut hote).await;
     }
 
     /// Un billet annulé met son porteur dehors, et ne vaut plus rien ; celui
@@ -1517,7 +1588,8 @@ mod tests {
         }
         let attendent = || b.relais.sans_billet.en_attente(b.addr.ip());
         jusqu_a("tous comptés", || attendent() == SANS_BILLET_PAR_IP).await;
-        assert_eq!(Jeu::entrer(b.addr, &billet(1, 2)).await.unwrap_err(), Raison::Pleine as u8);
+        let refus = Jeu::entrer(b.addr, &billet(1, 2)).await.unwrap_err();
+        assert_eq!(refus, Raison::Silence as u8, "la partie, elle, n'est pas pleine");
         // Leur délai passé, la porte se rouvre d'elle-même.
         assert_eq!(muets.pop().unwrap().fermeture().await, Raison::Silence as u8);
         jusqu_a("la porte rouverte", || attendent() == 0).await;
