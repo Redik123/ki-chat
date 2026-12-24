@@ -81,6 +81,9 @@ pub enum Raison {
     Faute = 6,
     TropLent = 7,
     Silence = 8,
+    /// Son billet vient de servir à une autre connexion : la même personne,
+    /// revenue.
+    Remplace = 9,
 }
 
 // --- Les bornes ---
@@ -166,6 +169,9 @@ const FENETRE_ENVOI: u64 = 256 * 1024;
 /// et à tout le salon.
 const RETOURS_PAR_SECONDE: f64 = 0.5;
 const RETOURS_AVANCE: f64 = 5.0;
+/// Mais pas plus que cela : un jeu qui n'a pas sa réponse en 6 secondes
+/// renonce, et croirait le serveur en panne.
+const RETOUR_ATTENTE_MAX: Duration = Duration::from_secs(3);
 
 /// Un débit et son avance, avec droit à la **dette** : un gros paquet passe
 /// tout entier dès que le solde est positif, et c'est le suivant qui attend.
@@ -264,7 +270,8 @@ struct Membre {
     conn: Connection,
     file: mpsc::UnboundedSender<Envoi>,
     attente: Arc<AtomicUsize>,
-    /// Son BIENVENUE est parti : on peut lui parler hors du fil.
+    /// Son BIENVENUE est parti : il est là pour de bon, et on peut lui parler
+    /// hors du fil.
     accueilli: AtomicBool,
     fin: Mutex<Option<oneshot::Sender<Fin>>>,
 }
@@ -287,7 +294,8 @@ struct Titulaire {
 struct Etat {
     billets: HashMap<Empreinte, Titulaire>,
     hote: Option<Arc<Membre>>,
-    /// Son billet a servi. Il ne ressert pas : la salle finit avec son jeu.
+    /// Son jeu a eu son BIENVENUE : son billet a servi. Il ne ressert pas, la
+    /// salle finit avec ce jeu-là. D'ici là, personne d'autre n'entre.
     hote_venu: bool,
     /// Les invités, par numéro — donc dans l'ordre d'arrivée.
     invites: BTreeMap<u16, Arc<Membre>>,
@@ -330,10 +338,18 @@ fn trame(genre: u8, corps: &[u8]) -> Bytes {
 impl Salle {
     pub fn apercu(&self) -> Apercu {
         let etat = self.etat.lock().unwrap();
-        Apercu {
-            hote_la: etat.hote.is_some(),
-            finie: etat.finie,
-            dedans: etat.hote.iter().chain(etat.invites.values()).map(|m| m.qui).collect(),
+        let la = etat.hote.iter().chain(etat.invites.values()).filter(|m| m.accueilli.load(Ordering::Relaxed));
+        Apercu { hote_la: etat.hote_venu && !etat.finie, finie: etat.finie, dedans: la.map(|m| m.qui).collect() }
+    }
+
+    /// Son BIENVENUE est parti. C'est ici, et pas avant, que le billet d'un
+    /// hôte a servi : une connexion perdue en chemin ne doit pas lui coûter
+    /// sa partie.
+    fn accueillir(&self, membre: &Arc<Membre>) {
+        let mut etat = self.etat.lock().unwrap();
+        membre.accueilli.store(true, Ordering::Relaxed);
+        if membre.numero == HOTE && Self::tient(&etat, membre) {
+            etat.hote_venu = true;
         }
     }
 
@@ -380,10 +396,12 @@ impl Salle {
         }
     }
 
-    /// L'hôte ferme la partie, ou elle a trop attendu son jeu.
+    /// On ferme la partie d'ici : l'hôte l'a demandé dans ki-chat, elle a trop
+    /// attendu son jeu, ou le serveur s'arrête. L'hôte n'a rien fait de mal :
+    /// son jeu continue seul.
     pub fn fermer(&self) {
         let mut etat = self.etat.lock().unwrap();
-        self.finir(&mut etat, Raison::HoteParti, true);
+        self.finir(&mut etat, Raison::Parti, true);
     }
 
     /// Est-il encore là, lui et pas un autre à son numéro ?
@@ -398,10 +416,12 @@ impl Salle {
         if !Self::tient(&etat, membre) {
             return;
         }
-        if membre.numero == HOTE {
+        if membre.numero != HOTE {
+            self.faire_sortir(&mut etat, membre.numero, raison, raison, false);
+        } else if etat.hote_venu {
             self.finir(&mut etat, raison, false);
         } else {
-            self.faire_sortir(&mut etat, membre.numero, raison, raison, false);
+            etat.hote = None;
         }
     }
 
@@ -558,19 +578,20 @@ impl Relais {
         });
     }
 
-    /// Ce billet ne vaut plus rien, et la connexion de `qui` tombe tout de
-    /// suite. Si c'était l'hôte, la salle finit.
+    /// Ce billet ne vaut plus rien, et `qui` est mis dehors tout de suite :
+    /// plus rien ne passe de lui, il ne reçoit que ce qui l'attendait déjà. Si
+    /// c'était l'hôte, la salle finit.
     pub fn rayer(&self, salle: &Salle, billet: &Empreinte, qui: UserId) {
         self.index.lock().unwrap().remove(billet);
-        let mut etat = salle.etat.lock().unwrap();
-        etat.billets.remove(billet);
         if qui == salle.hote {
-            salle.finir(&mut etat, Raison::BilletInconnu, false);
+            salle.fermer();
             return;
         }
+        let mut etat = salle.etat.lock().unwrap();
+        etat.billets.remove(billet);
         let numero = etat.invites.values().find(|m| m.qui == qui).map(|m| m.numero);
         if let Some(numero) = numero {
-            salle.faire_sortir(&mut etat, numero, Raison::BilletInconnu, Raison::BilletInconnu, false);
+            salle.faire_sortir(&mut etat, numero, Raison::MisDehors, Raison::MisDehors, true);
         }
     }
 
@@ -586,7 +607,8 @@ impl Relais {
         let salle = self.index.lock().unwrap().get(billet).cloned();
         let Some(salle) = salle else { return Duration::ZERO };
         let mut etat = salle.etat.lock().unwrap();
-        etat.billets.get_mut(billet).map_or(Duration::ZERO, |t| t.retours.prendre(1.0, Instant::now()))
+        let attendre = etat.billets.get_mut(billet).map(|t| t.retours.prendre(1.0, Instant::now()));
+        attendre.unwrap_or_default().min(RETOUR_ATTENTE_MAX)
     }
 
     /// Le porteur de ce billet prend sa place, ou apprend pourquoi pas.
@@ -599,13 +621,22 @@ impl Relais {
         if etat.finie {
             return Err(Raison::HoteParti);
         }
+        // Il a renoncé en attendant sa réponse : il ne prend la place de
+        // personne, et surtout pas la sienne, s'il est déjà revenu.
+        if conn.close_reason().is_some() {
+            return Err(Raison::Parti);
+        }
         let numero = if qui == salle.hote {
             if etat.hote_venu {
                 return Err(Raison::BilletInconnu);
             }
+            // Une connexion d'avant, restée en chemin : elle n'a rien usé.
+            if let Some(ancien) = etat.hote.take() {
+                ancien.sortir(Raison::Remplace, false);
+            }
             HOTE
         } else {
-            if etat.hote.is_none() {
+            if !etat.hote_venu {
                 return Err(Raison::HotePasLa);
             }
             let ancien = etat.invites.values().find(|m| m.qui == qui).map(|m| m.numero);
@@ -614,8 +645,10 @@ impl Relais {
             }
             let numero = etat.prochain;
             etat.prochain = numero.checked_add(1).ok_or(Raison::Pleine)?;
+            // D'un seul tenant, sous ce verrou : l'ancien n'est plus là,
+            // l'hôte l'apprend, puis le nouveau entre.
             if let Some(ancien) = ancien {
-                salle.faire_sortir(&mut etat, ancien, Raison::Parti, Raison::BilletInconnu, false);
+                salle.faire_sortir(&mut etat, ancien, Raison::Remplace, Raison::Remplace, false);
                 // L'hôte ne suivait plus : la salle vient de finir.
                 if etat.finie {
                     return Err(Raison::HoteParti);
@@ -637,7 +670,6 @@ impl Relais {
         // Dans sa file avant qu'il soit dans la salle : rien ne passe devant.
         salle.deposer(&membre, trame(BIENVENUE, &numero.to_be_bytes()), None);
         if numero == HOTE {
-            etat.hote_venu = true;
             etat.hote = Some(membre.clone());
         } else {
             etat.invites.insert(numero, membre.clone());
@@ -695,7 +727,7 @@ pub async fn servir<P>(relais: &Relais, conn: Connection, place: P, a_change: im
         Ok(Err(raison)) => return fermer(&conn, raison),
         Err(_) => return fermer(&conn, Raison::Silence),
     };
-    let frein = relais.frein(&billet).min(DELAI_BILLET);
+    let frein = relais.frein(&billet);
     if !frein.is_zero() {
         tokio::time::sleep(frein).await;
     }
@@ -708,7 +740,6 @@ pub async fn servir<P>(relais: &Relais, conn: Connection, place: P, a_change: im
     drop(sans_billet);
     drop(place);
     let id = entree.salle.id;
-    a_change(id);
     vivre(&conn, send, recv, entree, || a_change(id)).await;
 }
 
@@ -754,7 +785,26 @@ async fn vivre(conn: &Connection, mut send: SendStream, mut recv: RecvStream, en
     conn.set_receive_window(VarInt::from_u32(if hote { FENETRE_HOTE } else { FENETRE_INVITE }));
     conn.set_send_window(FENETRE_ENVOI);
 
-    let ecriture = ecrire(&mut send, &mut a_ecrire, &membre);
+    // BIENVENUE d'abord : avant, rien ne passe de lui ni vers lui.
+    let accueil = tokio::time::timeout(DELAI_BILLET, accueillir(&mut send, &mut a_ecrire));
+    let rate = tokio::select! {
+        biased;
+        parti = accueil => match parti {
+            Ok(true) => None,
+            Ok(false) => Some(conn.close_reason().map_or(Raison::Parti, |e| raison_de_perte(&e))),
+            Err(_) => Some(Raison::TropLent),
+        },
+        fin = &mut finie => Some(fin.map_or(Raison::Parti, |fin| fin.raison)),
+    };
+    if let Some(raison) = rate {
+        salle.partir(&membre, raison);
+        a_change();
+        return fermer(conn, raison);
+    }
+    salle.accueillir(&membre);
+    a_change();
+
+    let ecriture = ecrire(&mut send, &mut a_ecrire);
     tokio::pin!(ecriture);
     // Chaque branche est un travail de cette seule connexion. Celle qui finit
     // la première dit pourquoi il sort ; une connexion perdue, c'est la
@@ -783,9 +833,18 @@ async fn vivre(conn: &Connection, mut send: SendStream, mut recv: RecvStream, en
     fermer(conn, fin.raison);
 }
 
+/// Écrit la première trame de sa file, BIENVENUE. Faux : elle n'est pas
+/// partie.
+async fn accueillir(send: &mut SendStream, file: &mut mpsc::UnboundedReceiver<Envoi>) -> bool {
+    match file.recv().await {
+        Some(Envoi::Trame { octets, .. }) => send.write_chunk(octets).await.is_ok(),
+        _ => false,
+    }
+}
+
 /// Verse la file du membre dans son fil, et finit quand elle se finit et que
 /// tout est arrivé.
-async fn ecrire(send: &mut SendStream, file: &mut mpsc::UnboundedReceiver<Envoi>, membre: &Membre) {
+async fn ecrire(send: &mut SendStream, file: &mut mpsc::UnboundedReceiver<Envoi>) {
     while let Some(envoi) = file.recv().await {
         let Envoi::Trame { octets, _poids, _part } = envoi else {
             let _ = send.finish();
@@ -798,7 +857,6 @@ async fn ecrire(send: &mut SendStream, file: &mut mpsc::UnboundedReceiver<Envoi>
         if send.write_chunk(octets).await.is_err() {
             break;
         }
-        membre.accueilli.store(true, Ordering::Relaxed);
     }
     std::future::pending().await
 }
@@ -1186,9 +1244,15 @@ mod tests {
         assert_eq!(deux.trame().await, None);
         assert_eq!(deux.fermeture().await, Raison::MisDehors as u8);
         assert_eq!(salle.apercu().dedans, [1]);
-        // Il peut revenir : c'est à l'hôte de le renvoyer encore.
-        let (_deux, numero) = b.invite(1, 2, &mut hote).await;
+        // Son billet ressert : c'est à l'hôte de le renvoyer encore.
+        let (mut deux, numero) = b.invite(1, 2, &mut hote).await;
         assert_eq!(numero, 3);
+        deux.paquet(1, b"me revoila").await;
+        assert_eq!(hote.paquet_recu().await, (3, b"me revoila".to_vec()));
+        // Autant de fois qu'il faut, tant que la salle existe.
+        deux.partir().await;
+        assert_eq!(hote.trame().await, depart(3, Raison::Parti));
+        assert_eq!(b.invite(1, 2, &mut hote).await.1, 4);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1210,37 +1274,180 @@ mod tests {
         assert_eq!(salle.apercu(), Apercu { hote_la: false, finie: true, dedans: vec![] });
     }
 
+    /// Un hôte qui s'en va le dit de deux façons, son fil fini ou sa connexion
+    /// fermée. Une seule suffit, et on n'attend pas son silence : ici, celui
+    /// qui n'a fini que son fil donne encore signe de vie.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn un_hote_parti_proprement_ne_se_fait_pas_attendre() {
+        let b = banc();
+        let (salle, mut hote) = b.salle(1, 4, 1).await;
+        let (mut invite, _) = b.invite(1, 2, &mut hote).await;
+        hote.envoi.finish().unwrap();
+        assert_eq!(invite.fermeture().await, Raison::HoteParti as u8);
+        assert!(salle.apercu().finie);
+
+        let (salle, mut hote) = b.salle(2, 4, 1).await;
+        let (mut invite, _) = b.invite(2, 2, &mut hote).await;
+        let debut = Instant::now();
+        hote.conn.close(0u32.into(), b"");
+        assert_eq!(invite.fermeture().await, Raison::HoteParti as u8);
+        assert!(salle.apercu().finie);
+        assert!(debut.elapsed() < SILENCE, "{:?}", debut.elapsed());
+    }
+
+    /// La salle fermée d'ici : l'hôte n'a rien fait de mal, son jeu continue
+    /// seul ; les invités, eux, n'ont plus d'hôte.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn fermee_d_ici_chacun_sait_pourquoi() {
+        let b = banc();
+        let (salle, mut hote) = b.salle(1, 4, 1).await;
+        let (mut invite, _) = b.invite(1, 2, &mut hote).await;
+        invite.paquet(1, b"dernier mot").await;
+        assert_eq!(hote.paquet_recu().await, (2, b"dernier mot".to_vec()));
+        salle.fermer();
+        assert_eq!(hote.trame().await, None, "ni DEPART ni rien : la salle finit avant");
+        assert_eq!(hote.fermeture().await, Raison::Parti as u8);
+        assert_eq!(invite.fermeture().await, Raison::HoteParti as u8);
+        for qui in [1, 2] {
+            assert_eq!(Jeu::entrer(b.addr, &billet(1, qui)).await.unwrap_err(), Raison::HoteParti as u8);
+        }
+    }
+
     /// Le même billet, une seconde fois : la même personne, à un nouveau
-    /// numéro. L'hôte apprend le départ de l'ancien d'abord.
+    /// numéro, même quand la salle est pleine. L'ancien parle sans arrêt :
+    /// l'hôte ne doit plus rien entendre de lui une fois qu'il le sait parti,
+    /// ni apprendre deux fois son départ.
     #[tokio::test(flavor = "multi_thread")]
     async fn revenir_remplace_l_ancienne_connexion() {
         let b = banc();
         let (salle, mut hote) = b.salle(1, 2, 1).await;
         let (mut avant, n) = b.invite(1, 2, &mut hote).await;
+        let bavard = tokio::spawn(async move {
+            let trame = [&[0, 0, 0, 23, PAQUET, 0, 1][..], &[7; 20]].concat();
+            while avant.envoi.write_all(&trame).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            avant.fermeture().await
+        });
+        assert_eq!(hote.paquet_recu().await, (2, vec![7; 20]));
         let (mut apres, m) = Jeu::entrer(b.addr, &billet(1, 2)).await.unwrap();
         assert_eq!((n, m), (2, 3), "la salle est à deux places : il a repris la sienne");
-        assert_eq!(hote.trame().await, depart(2, Raison::Parti));
-        assert_eq!(hote.trame().await, Some((ARRIVEE, vec![0, 3])));
-        assert_eq!(avant.fermeture().await, Raison::BilletInconnu as u8);
-        assert_eq!(salle.apercu().dedans, [1, 2]);
         apres.paquet(1, b"me revoila").await;
-        assert_eq!(hote.paquet_recu().await, (3, b"me revoila".to_vec()));
+        assert_eq!(patienter("la fin de l'ancien", bavard).await.unwrap(), Raison::Remplace as u8);
+        assert_eq!(salle.apercu().dedans, [1, 2]);
+        apres.partir().await;
+
+        let mut vu = Vec::new();
+        loop {
+            let trame = hote.trame().await.unwrap();
+            let fini = Some(&trame) == depart(3, Raison::Parti).as_ref();
+            if trame != (PAQUET, [&[0, 2][..], &[7; 20]].concat()) || !vu.is_empty() {
+                vu.push(trame);
+            }
+            if fini {
+                break;
+            }
+        }
+        let attendu = [
+            depart(2, Raison::Remplace).unwrap(),
+            (ARRIVEE, vec![0, 3]),
+            (PAQUET, [&[0, 3][..], b"me revoila"].concat()),
+            depart(3, Raison::Parti).unwrap(),
+        ];
+        assert_eq!(vu, attendu);
     }
 
-    /// Un billet annulé coupe son porteur ; celui de l'hôte, toute la salle.
+    /// Qui a renoncé en attendant sa réponse ne prend la place de personne :
+    /// il est peut-être déjà revenu par une autre connexion.
     #[tokio::test(flavor = "multi_thread")]
-    async fn un_billet_raye_coupe_aussitot() {
+    async fn une_connexion_morte_ne_remplace_pas_une_vivante() {
+        let b = banc();
+        let (salle, mut hote) = b.salle(1, 4, 1).await;
+        let (mut vivant, _) = b.invite(1, 2, &mut hote).await;
+        let morte = Jeu::connecter(b.addr).await;
+        morte.conn.close(0u32.into(), b"");
+        let refus = b.relais.entrer(&empreinte_de(&billet(1, 2)), &morte.conn).err();
+        assert_eq!(refus, Some(Raison::Parti));
+        vivant.paquet(1, b"toujours la").await;
+        assert_eq!(hote.paquet_recu().await, (2, b"toujours la".to_vec()));
+        assert_eq!(salle.apercu().dedans, [1, 2]);
+    }
+
+    /// Le billet de l'hôte ne sert qu'une fois, comptée à partir de
+    /// BIENVENUE : une connexion restée en chemin ne l'use pas.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn le_billet_de_l_hote_s_use_a_bienvenue() {
+        let b = banc();
+        let salle = b.relais.ouvrir(1, HOTE_ID, 4);
+        for qui in 1..=2 {
+            b.relais.inscrire(&salle, empreinte_de(&billet(1, qui)), qui);
+        }
+        // Il n'accepte pas un octet dans son fil : BIENVENUE ne peut pas partir.
+        let en_chemin = || async {
+            let bouche = client_avec(Some(ki_protocol::ALPN_SALLE), |t| {
+                t.stream_receive_window(VarInt::from_u32(0));
+                t.keep_alive_interval(Some(Duration::from_secs(1)));
+            });
+            let mut jeu = Jeu::par(bouche, b.addr).await;
+            jeu.dire(ENTRER, &billet(1, HOTE_ID)).await;
+            jeu
+        };
+        let place = || salle.etat.lock().unwrap().hote.is_some();
+        // La première se perd ; la salle attend toujours son hôte.
+        let premiere = en_chemin().await;
+        jusqu_a("la première placée", place).await;
+        assert_eq!(salle.apercu(), Apercu { hote_la: false, finie: false, dedans: vec![] });
+        assert_eq!(Jeu::entrer(b.addr, &billet(1, 2)).await.unwrap_err(), Raison::HotePasLa as u8);
+        premiere.conn.close(0u32.into(), b"");
+        jusqu_a("la première oubliée", || !place()).await;
+        assert!(!salle.apercu().finie);
+        // La deuxième traîne encore quand la troisième arrive.
+        let mut deuxieme = en_chemin().await;
+        jusqu_a("la deuxième placée", place).await;
+        let (mut hote, numero) = Jeu::entrer(b.addr, &billet(1, HOTE_ID)).await.unwrap();
+        assert_eq!(numero, HOTE);
+        assert_eq!(deuxieme.fermeture().await, Raison::Remplace as u8);
+        // Celle-ci a eu son BIENVENUE : le billet a servi, et l'invité refusé
+        // tout à l'heure entre avec le sien.
+        assert_eq!(Jeu::entrer(b.addr, &billet(1, HOTE_ID)).await.unwrap_err(), Raison::BilletInconnu as u8);
+        assert_eq!(b.invite(1, 2, &mut hote).await.1, 2);
+    }
+
+    /// On fait attendre qui revient sans arrêt, mais toujours moins que les 6
+    /// secondes au bout desquelles son jeu renonce.
+    #[tokio::test]
+    async fn revenir_sans_arret_fait_attendre_mais_pas_trop() {
+        let relais = Relais::default();
+        let salle = relais.ouvrir(1, HOTE_ID, 4);
+        let b = empreinte_de(&billet(1, 2));
+        relais.inscrire(&salle, b, 2);
+        for _ in 0..RETOURS_AVANCE as usize {
+            assert_eq!(relais.frein(&b), Duration::ZERO);
+        }
+        let mut pire = Duration::ZERO;
+        for _ in 0..50 {
+            pire = pire.max(relais.frein(&b));
+        }
+        assert_eq!(pire, RETOUR_ATTENTE_MAX);
+        assert!(pire * 2 <= SILENCE, "il faut encore le temps de l'aller et retour");
+    }
+
+    /// Un billet annulé met son porteur dehors, et ne vaut plus rien ; celui
+    /// de l'hôte ferme la salle.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn un_billet_raye_met_dehors_aussitot() {
         let b = banc();
         let (salle, mut hote) = b.salle(1, 4, 2).await;
         let (mut deux, _) = b.invite(1, 2, &mut hote).await;
         let (mut trois, _) = b.invite(1, 3, &mut hote).await;
         b.relais.rayer(&salle, &empreinte_de(&billet(1, 2)), 2);
-        assert_eq!(deux.fermeture().await, Raison::BilletInconnu as u8);
-        assert_eq!(hote.trame().await, depart(2, Raison::BilletInconnu));
+        assert_eq!(deux.fermeture().await, Raison::MisDehors as u8);
+        assert_eq!(hote.trame().await, depart(2, Raison::MisDehors));
         assert_eq!(Jeu::entrer(b.addr, &billet(1, 2)).await.unwrap_err(), Raison::BilletInconnu as u8);
         b.relais.rayer(&salle, &empreinte_de(&billet(1, 1)), 1);
-        assert_eq!(hote.fermeture().await, Raison::BilletInconnu as u8);
+        assert_eq!(hote.fermeture().await, Raison::Parti as u8);
         assert_eq!(trois.fermeture().await, Raison::HoteParti as u8);
+        assert_eq!(Jeu::entrer(b.addr, &billet(1, 1)).await.unwrap_err(), Raison::BilletInconnu as u8);
     }
 
     /// Qui ne lit pas ce qu'on lui envoie finit par sortir ; les autres ont
@@ -1332,6 +1539,8 @@ mod tests {
         assert_eq!(hote.trame().await, Some((ARRIVEE, vec![0, 2])));
         assert_eq!(hote.trame().await, depart(2, Raison::Silence));
         assert_eq!(muet.fermeture().await, Raison::Silence as u8);
+        // Son jeu avait planté : il revient, avec le même billet.
+        assert_eq!(b.invite(1, 2, &mut hote).await.1, 3);
         // L'hôte, qui se tait aussi mais donne signe de vie, est toujours là.
         assert!(hote.conn.close_reason().is_none());
     }

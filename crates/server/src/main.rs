@@ -220,6 +220,7 @@ async fn main() -> anyhow::Result<()> {
             // Ceux qui sont là apprennent pourquoi la connexion tombe, avant
             // qu'elle tombe : le temps que la ligne parte.
             state.broadcast_all(&ki_protocol::ServerMsg::Info { message: relance::AVIS_ARRET.into() });
+            jeux::tout_fermer(&state);
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
             quitter(&state, 0).await;
         });

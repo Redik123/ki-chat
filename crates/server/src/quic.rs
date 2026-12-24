@@ -4355,6 +4355,21 @@ mod tests {
         Membre::entrer(s.addr, "nono").await;
     }
 
+    /// Un jeu annonce toujours `ki-salle` comme nom de serveur. Il doit
+    /// recevoir le certificat que ki-chat a épinglé : son code en porte
+    /// l'empreinte, et il n'en accepte pas d'autre.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn un_jeu_recoit_le_certificat_de_ki_chat() {
+        let s = serveur("certificat");
+        let (attendu, _) = load_or_create_cert(&s.state.data_dir).unwrap();
+        for (alpn, nom) in [(&b"ki-chat"[..], "ki-chat"), (ki_protocol::ALPN_SALLE, "ki-salle")] {
+            let endpoint = client(Some(alpn), Duration::from_secs(6));
+            let conn = patienter("la poignée de main", endpoint.connect(s.addr, nom).unwrap()).await.unwrap();
+            let recu = conn.peer_identity().unwrap().downcast::<Vec<rustls::pki_types::CertificateDer>>().unwrap();
+            assert_eq!(recu[0], attendu, "{nom}");
+        }
+    }
+
     /// Un protocole que le serveur ne parle pas, ou pas de protocole du tout :
     /// la poignée de main échoue.
     #[tokio::test(flavor = "multi_thread")]

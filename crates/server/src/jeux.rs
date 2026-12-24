@@ -603,6 +603,20 @@ pub fn couper(state: &AppState, user_id: UserId, garde: Option<u64>) {
     registre.dire(state, envois);
 }
 
+/// Le serveur s'arrête : chaque hôte apprend que sa partie continue sans
+/// nous, chaque invité qu'elle est finie. Sans cela, leurs jeux
+/// l'attendraient six secondes, puis croiraient à une panne.
+pub fn tout_fermer(state: &AppState) {
+    let now = Instant::now();
+    let mut registre = state.jeux.registre.lock().unwrap();
+    let mut envois = Vec::new();
+    let ids: Vec<u64> = registre.parties.keys().copied().collect();
+    for id in ids {
+        registre.retirer(&state.jeux.relais, id, now, &mut envois);
+    }
+    registre.dire(state, envois);
+}
+
 /// L'horloge des parties : un hôte qui n'est pas venu, une salle finie à
 /// oublier — et les invitations de qui voit un salon depuis peu, ou ne le
 /// voit plus.
@@ -868,9 +882,9 @@ mod tests {
         assert_eq!(hote.trame().await.unwrap().0, 0x11);
 
         kevin.dire(&ClientMsg::Kick { user_id: nono.id, reason: "essai".into() }).await;
-        assert_eq!(invite.fermeture().await, 1);
+        assert_eq!(invite.fermeture().await, 5);
         let [a, b] = numero.to_be_bytes();
-        assert_eq!(hote.trame().await, Some((0x12, vec![a, b, 1])));
+        assert_eq!(hote.trame().await, Some((0x12, vec![a, b, 5])));
         assert_eq!(Jeu::entrer(s.addr, &sien).await.unwrap_err(), 1, "son billet ne vaut plus rien");
         assert_eq!(vue_ou(&mut kevin, |p| p.dedans.len() == 1).await.dedans, [kevin.id]);
     }
@@ -890,7 +904,36 @@ mod tests {
         kevin
             .dire(&ClientMsg::AdminBan { username: "nono".into(), reason: String::new(), duration_secs: 0 })
             .await;
-        assert_eq!(invite.fermeture().await, 1);
+        assert_eq!(invite.fermeture().await, 5);
+    }
+
+    /// Fermée depuis ki-chat, ou parce que le serveur s'arrête : le jeu de
+    /// l'hôte continue seul, celui des invités a perdu son hôte. Et avant que
+    /// l'hôte soit là, personne ne reçoit de billet pour rien.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn fermer_d_ici_ne_reproche_rien_a_l_hote() {
+        let s = serveur("jeux-fermer");
+        let mut kevin = au_salon(&s, "kevin").await;
+        let mut nono = au_salon(&s, "nono").await;
+        for arret in [false, true] {
+            geste(&mut kevin, ouvrir(4)).await;
+            let id = vue_ou(&mut nono, |p| p.phase == PhaseJeux::Preparation).await.id;
+            geste(&mut nono, ActionJeux::Entrer { partie: id }).await;
+            assert!(billet(&mut nono).await.unwrap_err().contains("se lance encore"));
+            let (mut hote, _) = Jeu::entrer(s.addr, &billet(&mut kevin).await.unwrap()).await.unwrap();
+            vue_ou(&mut nono, |p| p.phase == PhaseJeux::Ouverte).await;
+            geste(&mut nono, ActionJeux::Entrer { partie: id }).await;
+            let (mut invite, _) = Jeu::entrer(s.addr, &billet(&mut nono).await.unwrap()).await.unwrap();
+            assert_eq!(hote.trame().await.unwrap().0, 0x11);
+            if arret {
+                tout_fermer(&s.state);
+            } else {
+                geste(&mut kevin, ActionJeux::Fermer { partie: id }).await;
+            }
+            assert_eq!(hote.fermeture().await, 0);
+            assert_eq!(invite.fermeture().await, 4);
+            while vue(&mut nono).await.is_some() {}
+        }
     }
 
     /// Un hôte écarté emporte sa partie, connecté ou pas encore.
