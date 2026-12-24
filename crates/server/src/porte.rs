@@ -2384,6 +2384,7 @@ mod tests {
             ts: 42,
             reply_to: None,
             channel: 1,
+            partie: None,
         }));
         assert_eq!(chat["text"], "||la fin|| <script>alert(1)</script>", "le texte d'origine reste");
         assert_eq!(

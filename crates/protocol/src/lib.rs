@@ -1007,6 +1007,9 @@ pub enum ServerMsg {
         /// client antérieur ignore le champ.
         #[serde(default)]
         channel: ChannelId,
+        /// La fiche d'invitation qu'il porte ([`ChatRecord::partie`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        partie: Option<CartePartie>,
     },
     /// Un message vient d'être écrit dans un salon que le destinataire
     /// **peut voir mais ne lit pas** : de quoi poser une pastille, sonner
@@ -7133,6 +7136,7 @@ mod tests {
             ts: 42,
             reply_to: None,
             channel: 7,
+            partie: None,
         };
         let json = serde_json::to_string(&chat).unwrap();
         assert!(json.contains("\"channel\":7"));

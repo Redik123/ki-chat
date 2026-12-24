@@ -390,6 +390,7 @@ impl KiApp {
                 ts,
                 reply_to,
                 channel,
+                partie,
             } => {
                 // Notre message est revenu : il est bien parti.
                 if Some(user_id) == self.session.my_id
@@ -453,7 +454,7 @@ impl KiApp {
                     reply_to,
                     reactions: Vec::new(),
                     edited: false,
-                    partie: None,
+                    partie,
                 }));
                 if self.session.messages.len() > 500 {
                     self.session.messages.remove(0);
