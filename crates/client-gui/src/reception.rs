@@ -111,6 +111,9 @@ impl KiApp {
             | ServerMsg::TactiqueEtat { .. }
             | ServerMsg::Tactique { .. }
             | ServerMsg::TactiqueRefus { .. }
+            | ServerMsg::Jeux { .. }
+            | ServerMsg::JeuxBillet { .. }
+            | ServerMsg::JeuxRefus { .. }
             | ServerMsg::MonJournal { .. }
             | ServerMsg::Soiree { .. }
             | ServerMsg::MatchsDuGroupe { .. }
@@ -891,6 +894,8 @@ impl KiApp {
             ServerMsg::TactiqueRefus { message } => {
                 self.tactique.lock().unwrap().refuser(ki_protocol::safe_display(&message, 200));
             }
+            // Pas encore : le panneau des jeux arrive avec `parties.rs`.
+            ServerMsg::Jeux { .. } | ServerMsg::JeuxBillet { .. } | ServerMsg::JeuxRefus { .. } => {}
             ServerMsg::MonJournal { jours } => {
                 self.donnees_valo.mon_journal = Some(std::sync::Arc::new(jours));
             }

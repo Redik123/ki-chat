@@ -343,6 +343,9 @@ pub enum ClientMsg {
     /// Un geste sur la carte tactique de son salon vocal — seulement vers
     /// un serveur qui l'a dit (`Welcome.tactique`).
     Tactique { action: ActionTactique },
+    /// Un geste sur la partie de jeu de mon salon vocal — seulement vers un
+    /// serveur qui l'a dit (`Welcome.jeux`).
+    Jeux { action: ActionJeux },
     /// Le client annonce son état vocal : émission en cours, et micro coupé
     /// volontairement — pour que les autres distinguent « muet » de « parti ».
     VoiceState {
@@ -918,6 +921,11 @@ pub enum ServerMsg {
         /// antérieur, chacun dessine sur la sienne.
         #[serde(default)]
         tactique: bool,
+        /// Ce serveur tient les parties de jeu des salons vocaux, fait passer
+        /// leurs paquets, et comprend `ClientMsg::Jeux` ; un serveur
+        /// antérieur le prendrait pour un message invalide.
+        #[serde(default)]
+        jeux: bool,
         /// Ce serveur raconte la soirée du groupe et comprend
         /// `ClientMsg::SoireeValorant` (depuis V9.2) ; un serveur antérieur
         /// le prendrait pour un message invalide.
@@ -1087,6 +1095,21 @@ pub enum ServerMsg {
     Tactique { evenement: EvenementTactique },
     /// Un geste refusé sur la carte, et pourquoi — à celui qui l'a fait.
     TactiqueRefus { message: String },
+    /// La partie de jeu de mon salon vocal : à l'arrivée dans un salon où il
+    /// y en a une, à son ouverture, et à chaque changement. `None` : plus de
+    /// partie pour moi (finie, ou j'ai quitté le salon).
+    Jeux {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        partie: Option<PartieJeux>,
+    },
+    /// De quoi entrer dans une partie, à celui qui l'a demandé et à lui
+    /// seul. `billet` : 32 octets en hexadécimal, **un secret** — ni journal,
+    /// ni ligne de commande. Le même à chaque demande de la même personne
+    /// pour la même partie : c'est à lui que le jeu la reconnaît quand elle
+    /// revient.
+    JeuxBillet { partie: u64, billet: String },
+    /// Un geste refusé sur la partie, et pourquoi — à celui qui l'a fait.
+    JeuxRefus { message: String },
     /// Toutes les fiches du groupe, pour la page de stats — et les
     /// prochains matchs d'esport, si le serveur les a.
     ///
@@ -5658,6 +5681,102 @@ pub fn hex_decode(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+// ---------------------------------------------------------------------
+// --- Les jeux du salon vocal ---
+//
+// Un jeu est un programme à part (un module), que ki-chat lance. Un joueur
+// héberge : son PC calcule la partie. Le serveur ne fait que réunir les
+// joueurs dans une salle et passer leurs paquets, sans les lire : personne
+// n'ouvre de port chez soi.
+//
+// Le jeu se connecte lui-même au serveur, sur le même port UDP que ki-chat,
+// avec l'ALPN [`ALPN_SALLE`]. Il ne connaît ni compte ni mot de passe :
+// seulement un billet, que ki-chat lui donne et qui ne vaut que pour cette
+// partie.
+
+/// Le protocole que parle un jeu au serveur (ALPN).
+pub const ALPN_SALLE: &[u8] = b"ki-salle/1";
+/// Un billet de partie, en octets.
+pub const BILLET_JEUX: usize = 32;
+/// Les places d'une partie, hôte compris.
+pub const MAX_PLACES_JEUX: u8 = 16;
+/// L'identifiant d'un jeu, au plus, en octets.
+pub const MAX_JEU_ID: usize = 32;
+/// La version d'un module de jeux, au plus, en octets.
+pub const MAX_VERSION_JEUX: usize = 32;
+
+/// Un identifiant de jeu : des minuscules, des chiffres et des tirets. Il
+/// nomme un dossier chez celui qui le reçoit : rien d'autre ne passe.
+pub fn id_de_jeu_valide(id: &str) -> bool {
+    (1..=MAX_JEU_ID).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Une version de module : des lettres, des chiffres, des points et des
+/// tirets.
+pub fn version_de_jeux_valide(version: &str) -> bool {
+    (1..=MAX_VERSION_JEUX).contains(&version.len())
+        && version.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+}
+
+/// Un geste sur la partie de mon salon vocal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ActionJeux {
+    /// Ouvrir une partie dans mon salon : c'est mon PC qui l'hébergera. Le
+    /// serveur répond par mon billet d'hôte ([`ServerMsg::JeuxBillet`]).
+    Ouvrir {
+        /// Le jeu, tel que le module le nomme ([`id_de_jeu_valide`]).
+        jeu: String,
+        /// La version du module : tous doivent avoir la même.
+        version: String,
+        /// Les places, la mienne comprise (2 à [`MAX_PLACES_JEUX`]).
+        places: u8,
+    },
+    /// Demander mon billet pour cette partie : pour y entrer, y revenir, ou
+    /// relancer mon jeu si je l'héberge et qu'il n'a pas démarré.
+    Entrer { partie: u64 },
+    /// Fermer la partie que j'héberge.
+    Fermer { partie: u64 },
+    /// Un geste d'une version plus récente.
+    #[serde(other)]
+    Inconnu,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhaseJeux {
+    /// Le jeu de l'hôte se lance ; personne ne peut encore entrer.
+    #[default]
+    Preparation,
+    /// L'hôte est là : on peut entrer.
+    Ouverte,
+    #[serde(other)]
+    Inconnue,
+}
+
+/// La partie d'un salon vocal, la même pour tous ceux qui y sont.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartieJeux {
+    /// Son numéro : jamais deux fois le même tant que le serveur tourne.
+    pub id: u64,
+    pub jeu: String,
+    pub version: String,
+    pub hote: UserId,
+    pub places: u8,
+    #[serde(default)]
+    pub phase: PhaseJeux,
+    /// Ceux dont le jeu est connecté, l'hôte compris, dans l'ordre d'arrivée.
+    #[serde(default)]
+    pub dedans: Vec<UserId>,
+}
+
+impl PartieJeux {
+    /// Reste-t-il une place pour `id` ? Qui est déjà dedans a la sienne.
+    pub fn place_pour(&self, id: UserId) -> bool {
+        self.dedans.contains(&id) || self.dedans.len() < self.places as usize
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7848,5 +7967,41 @@ mod tests {
         let apres = TableCartes { piochee: Some(Carte(100)), ..table };
         assert!(apres.jouable(1, Carte(100)));
         assert!(!apres.jouable(1, Carte(5)));
+    }
+
+    #[test]
+    fn un_nom_de_jeu_ne_sort_pas_de_son_dossier() {
+        assert!(id_de_jeu_valide("meules") && id_de_jeu_valide("trois-feux-2"));
+        for id in ["", "..", "a/b", "a\\b", "Meules", "a b", "é", "c:", &"a".repeat(MAX_JEU_ID + 1)] {
+            assert!(!id_de_jeu_valide(id), "{id}");
+        }
+        assert!(version_de_jeux_valide("2026.12.24") && !version_de_jeux_valide("") && !version_de_jeux_valide("1/2"));
+    }
+
+    #[test]
+    fn la_partie_de_jeu_fait_l_aller_retour() {
+        let partie = PartieJeux {
+            id: 7,
+            jeu: "meules".into(),
+            version: "2026.12.24".into(),
+            hote: 3,
+            places: 2,
+            phase: PhaseJeux::Ouverte,
+            dedans: vec![3, 5],
+        };
+        let json = serde_json::to_string(&ServerMsg::Jeux { partie: Some(partie.clone()) }).unwrap();
+        let ServerMsg::Jeux { partie: Some(relue) } = serde_json::from_str(&json).unwrap() else {
+            panic!("{json}");
+        };
+        assert_eq!(relue, partie);
+        assert!(partie.place_pour(5) && !partie.place_pour(9), "pleine, sauf pour qui y est");
+        // Une phase ou un geste d'une version plus récente se lit quand même.
+        let demain = json.replace("ouverte", "en_pause");
+        assert!(matches!(
+            serde_json::from_str(&demain).unwrap(),
+            ServerMsg::Jeux { partie: Some(PartieJeux { phase: PhaseJeux::Inconnue, .. }) }
+        ));
+        let geste: ClientMsg = serde_json::from_str(r#"{"type":"jeux","action":{"op":"danser"}}"#).unwrap();
+        assert!(matches!(geste, ClientMsg::Jeux { action: ActionJeux::Inconnu }));
     }
 }

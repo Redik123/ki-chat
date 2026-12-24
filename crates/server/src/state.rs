@@ -2121,6 +2121,7 @@ mod tests {
             comptes_joues: true,
             journal_parties: true,
             tactique: true,
+            jeux: true,
             soiree: true,
             journal_lecture: true,
             suivi_valorant: true,

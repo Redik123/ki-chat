@@ -487,6 +487,8 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
         journal_parties: true,
         // Et la carte tactique de son salon vocal.
         tactique: true,
+        // Pas encore : le relais des parties arrive avec `jeux.rs`.
+        jeux: false,
         // Et le fil de la soirée du groupe.
         soiree: true,
         // Et la relecture de son journal des parties.
@@ -705,6 +707,7 @@ fn classe_de(msg: &ClientMsg) -> Classe {
         | ClientMsg::SetAvatar { .. }
         | ClientMsg::Musique { .. }
         | ClientMsg::Cartes { .. }
+        | ClientMsg::Jeux { .. }
         | ClientMsg::DeleteMessage { .. }
         | ClientMsg::Join { .. }
         | ClientMsg::Leave => Classe::Diffusion,
@@ -2106,6 +2109,9 @@ fn handle_msg(
             if let Err(message) = crate::tactique::agir(state, user_id, action) {
                 let _ = tx.send(ServerMsg::TactiqueRefus { message: message.into() });
             }
+        }
+        ClientMsg::Jeux { .. } => {
+            let _ = tx.send(ServerMsg::JeuxRefus { message: "ce serveur ne tient pas encore de partie".into() });
         }
         ClientMsg::Musique { commande } => {
             use ki_protocol::CommandeMusique as C;
