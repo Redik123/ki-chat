@@ -860,6 +860,8 @@ pub struct AppState {
     pub cartes: crate::cartes::Cartes,
     /// Les cartes tactiques, une par salon vocal. En mémoire seulement.
     pub tactique: crate::tactique::Tactiques,
+    /// Les parties de jeu, une par salon vocal, et le relais qui les porte.
+    pub jeux: crate::jeux::Jeux,
     /// Les jetons des hachages Argon2id : voir [`ARGON2_SIMULTANES`].
     pub argon2: Arc<tokio::sync::Semaphore>,
     /// Les comptes expulsés il y a peu, tenus dehors jusqu'à l'échéance.
@@ -933,6 +935,7 @@ impl AppState {
             portes: Default::default(),
             cartes: Default::default(),
             tactique: Default::default(),
+            jeux: Default::default(),
             argon2: Arc::new(tokio::sync::Semaphore::new(ARGON2_SIMULTANES)),
             expulsions: Mutex::new(HashMap::new()),
             envois_http: Arc::new(tokio::sync::Semaphore::new(
@@ -1068,6 +1071,9 @@ impl AppState {
         crate::cartes::accorder(self);
         // Et la carte tactique de même : ses traits suivent leurs auteurs.
         crate::tactique::accorder(self);
+        // La partie du salon se montre à l'arrivant ; elle ne finit pas avec
+        // lui.
+        crate::jeux::accorder(self);
     }
 
     /// Vrai si le salon existe **et** est de la nature attendue : on ne
@@ -1369,6 +1375,7 @@ impl AppState {
         for jeton in &autres {
             self.remove_session(user_id, Some(*jeton), code, motif);
         }
+        crate::jeux::couper(self, user_id, Some(garde));
         autres.len()
     }
 
@@ -1883,8 +1890,12 @@ impl AppState {
     /// fermait dans la foulée : la ligne n'était jamais écrite. Le client ne
     /// voyait qu'une coupure, se reconnectait dans la seconde — et une
     /// expulsion ne durait qu'une seconde.
+    ///
+    /// Son jeu, s'il en a un d'ouvert, est coupé de même — y compris quand
+    /// son ki-chat, lui, n'est plus connecté.
     pub fn congedier(&self, user_id: UserId, code: u32, motif: &str) {
         self.remove_session(user_id, None, code, motif);
+        crate::jeux::couper(self, user_id, None);
     }
 
     fn remove_session(&self, user_id: UserId, only_if_token: Option<u64>, code: u32, motif: &str) {

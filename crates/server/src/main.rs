@@ -69,6 +69,7 @@ mod essai;
 mod export;
 mod files;
 mod history;
+mod jeux;
 mod limites_http;
 mod lus;
 mod pokes;
@@ -85,7 +86,6 @@ mod quic;
 mod relance;
 mod reseau;
 mod roles;
-#[cfg(test)]
 mod salle;
 mod sauvegarde;
 mod state;
@@ -258,6 +258,7 @@ async fn main() -> anyhow::Result<()> {
     // Les tables de cartes des salons vocaux : le tour qui expire, l'absent
     // qui ne revient pas.
     tokio::spawn(cartes::boucle(state.clone()));
+    tokio::spawn(jeux::boucle(state.clone()));
     // Le débit réseau du tableau de bord : un petit fichier du noyau relu
     // toutes les cinq secondes, rien sur le chemin des paquets.
     tokio::spawn(reseau::boucle(state.clone()));

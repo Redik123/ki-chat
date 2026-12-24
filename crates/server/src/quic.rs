@@ -223,6 +223,12 @@ where
     Ok(Some(String::from_utf8(buf)?))
 }
 
+/// Le protocole retenu par la poignée de main (ALPN).
+fn protocole_de(conn: &quinn::Connection) -> Option<Vec<u8>> {
+    let donnees = conn.handshake_data()?.downcast::<quinn::crypto::rustls::HandshakeData>().ok()?;
+    donnees.protocol
+}
+
 /// Une connexion, de la poignée de main à la fin.
 ///
 /// `jeton` : sa place dans le sas, réservée le temps de s'authentifier et
@@ -237,6 +243,11 @@ async fn handle_connection(
         .await
         .context("poignée de main trop longue")?
         .context("poignée de main QUIC")?;
+    if protocole_de(&conn).as_deref() == Some(ki_protocol::ALPN_SALLE) {
+        let relais = &state.jeux.relais;
+        crate::salle::servir(relais, conn, jeton, |partie| crate::jeux::salle_a_change(&state, partie)).await;
+        return Ok(());
+    }
     let peer = conn.remote_address().ip();
 
     // Le client ouvre le flux de contrôle et parle en premier (Auth).
@@ -2199,9 +2210,15 @@ fn handle_msg(
                 let _ = tx.send(ServerMsg::TactiqueRefus { message: message.into() });
             }
         }
-        ClientMsg::Jeux { .. } => {
-            let _ = tx.send(ServerMsg::JeuxRefus { message: "ce serveur ne tient pas encore de partie".into() });
-        }
+        ClientMsg::Jeux { action } => match crate::jeux::agir(state, user_id, jeton, action) {
+            Ok(None) => {}
+            Ok(Some(reponse)) => {
+                let _ = tx.send(reponse);
+            }
+            Err(message) => {
+                let _ = tx.send(ServerMsg::JeuxRefus { message: message.into() });
+            }
+        },
         ClientMsg::Musique { commande } => {
             use ki_protocol::CommandeMusique as C;
             // Piloter demande la permission ; chercher et ajouter en fin de
@@ -3170,8 +3187,9 @@ fn handle_msg(
                             // souvent reprendre un compte qui a fuité : la
                             // session ouverte avec l'ancien ne doit pas
                             // survivre. Sauf la sienne propre.
+                            // Ni son jeu, que son ki-chat soit ouvert ou non.
                             if target != actor {
-                                if let Some(cible) = id_of_connected(&state, &target) {
+                                if let Some(cible) = state.accounts.id_de(&target) {
                                     state.congedier(cible, ki_protocol::FERMETURE_MOT_DE_PASSE, "");
                                 }
                             }
@@ -3248,15 +3266,9 @@ fn handle_msg(
                             );
                             // Un compte banni alors qu'il est en ligne s'en
                             // va tout de suite : sans ça, il reste jusqu'à ce
-                            // qu'il se déconnecte de lui-même.
-                            let online = {
-                                let users = state.users.lock().unwrap();
-                                users
-                                    .iter()
-                                    .find(|(_, u)| u.username == target)
-                                    .map(|(id, _)| *id)
-                            };
-                            if let Some(target_id) = online {
+                            // qu'il se déconnecte de lui-même. Son jeu aussi,
+                            // que son ki-chat soit ouvert ou non.
+                            if let Some(target_id) = state.accounts.id_de(&target) {
                                 state.send_to(
                                     target_id,
                                     &ServerMsg::Kicked {
