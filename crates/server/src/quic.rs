@@ -91,7 +91,9 @@ pub(crate) fn ouvrir(
         .with_no_client_auth()
         .with_single_cert(vec![cert], key)
         .context("certificat TLS")?;
-    crypto.alpn_protocols = vec![b"ki-chat".to_vec()];
+    // ki-chat, et les jeux qu'il lance : deux protocoles, un seul port. Celui
+    // que la poignée de main retient décide de la suite.
+    crypto.alpn_protocols = vec![b"ki-chat".to_vec(), ki_protocol::ALPN_SALLE.to_vec()];
 
     let mut server_config = quinn::ServerConfig::with_crypto(Arc::new(
         quinn::crypto::rustls::QuicServerConfig::try_from(crypto)?,

@@ -22,6 +22,16 @@ pub async fn patienter<F: std::future::Future>(quoi: &str, f: F) -> F::Output {
     }
 }
 
+/// Attend qu'une condition devienne vraie.
+pub async fn jusqu_a(quoi: &str, mut vrai: impl FnMut() -> bool) {
+    patienter(quoi, async {
+        while !vrai() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+}
+
 /// Le code maître du serveur d'essai : il crée les comptes.
 const CODE: &str = "code-du-banc-d-essai";
 const MOT_DE_PASSE: &str = "un-mot-de-passe-d-essai";
@@ -85,6 +95,13 @@ impl rustls::client::danger::ServerCertVerifier for ToutCertificat {
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         self.0.signature_verification_algorithms.supported_schemes()
     }
+}
+
+/// Le certificat du banc, pour un point d'écoute sans serveur autour.
+pub fn certificat() -> (rustls::pki_types::CertificateDer<'static>, rustls::pki_types::PrivateKeyDer<'static>) {
+    let fait = rcgen::generate_simple_self_signed(vec!["ki-chat".into()]).unwrap();
+    let cle = rustls::pki_types::PrivatePkcs8KeyDer::from(fait.signing_key.serialize_der());
+    (fait.cert.der().clone(), cle.into())
 }
 
 /// Un client QUIC nu : le protocole qu'il annonce, et son silence toléré.
@@ -171,5 +188,110 @@ impl Membre {
 
     pub async fn suivant(&mut self) -> ServerMsg {
         self.peut_etre().await.expect("le serveur a raccroché")
+    }
+
+    /// Lit jusqu'au premier message que `choix` retient.
+    pub async fn attendre<T>(&mut self, mut choix: impl FnMut(ServerMsg) -> Option<T>) -> T {
+        loop {
+            let msg = self.suivant().await;
+            if let Some(v) = choix(msg) {
+                return v;
+            }
+        }
+    }
+}
+
+/// Un jeu d'essai, réduit au protocole de salle : des trames `longueur u32,
+/// type u8, corps`, et des datagrammes.
+#[derive(Debug)]
+pub struct Jeu {
+    pub conn: quinn::Connection,
+    pub envoi: quinn::SendStream,
+    recu: quinn::RecvStream,
+    _endpoint: quinn::Endpoint,
+}
+
+impl Jeu {
+    /// Connecté, sans avoir encore rien dit.
+    pub async fn connecter(addr: SocketAddr) -> Self {
+        Self::par(client(Some(ki_protocol::ALPN_SALLE), Duration::from_secs(6)), addr).await
+    }
+
+    pub async fn par(endpoint: quinn::Endpoint, addr: SocketAddr) -> Self {
+        let conn = patienter("la poignée de main", endpoint.connect(addr, "ki-salle").unwrap()).await.unwrap();
+        let (envoi, recu) = patienter("le fil", conn.open_bi()).await.unwrap();
+        Self { conn, envoi, recu, _endpoint: endpoint }
+    }
+
+    /// Montre son billet. Rend son numéro, ou la raison du refus.
+    pub async fn entrer(addr: SocketAddr, billet: &[u8]) -> Result<(Self, u16), u8> {
+        let mut jeu = Self::connecter(addr).await;
+        let trame = [&33u32.to_be_bytes()[..], &[0x01], billet].concat();
+        let _ = jeu.envoi.write_all(&trame).await;
+        match jeu.trame().await {
+            Some((0x02, n)) => Ok((jeu, u16::from_be_bytes([n[0], n[1]]))),
+            Some((0x03, raison)) => Err(raison[0]),
+            None => Err(jeu.fermeture().await),
+            autre => panic!("ni bienvenue ni refus : {autre:?}"),
+        }
+    }
+
+    pub async fn dire(&mut self, genre: u8, corps: &[u8]) {
+        let trame = [&(1 + corps.len() as u32).to_be_bytes()[..], &[genre], corps].concat();
+        patienter("l'envoi d'une trame", self.envoi.write_all(&trame)).await.unwrap();
+    }
+
+    pub async fn paquet(&mut self, a: u16, contenu: &[u8]) {
+        self.dire(0x10, &[&a.to_be_bytes()[..], contenu].concat()).await;
+    }
+
+    /// La prochaine trame, `None` quand le fil est fini ou perdu.
+    pub async fn trame(&mut self) -> Option<(u8, Vec<u8>)> {
+        patienter("une trame", async {
+            let mut longueur = [0; 4];
+            self.recu.read_exact(&mut longueur).await.ok()?;
+            let mut trame = vec![0; u32::from_be_bytes(longueur) as usize];
+            self.recu.read_exact(&mut trame).await.ok()?;
+            Some((trame.remove(0), trame))
+        })
+        .await
+    }
+
+    /// Le prochain paquet : son expéditeur et son contenu.
+    pub async fn paquet_recu(&mut self) -> (u16, Vec<u8>) {
+        match self.trame().await {
+            Some((0x10, mut corps)) => {
+                let contenu = corps.split_off(2);
+                (u16::from_be_bytes([corps[0], corps[1]]), contenu)
+            }
+            autre => panic!("pas un paquet : {autre:?}"),
+        }
+    }
+
+    pub fn rapide(&self, a: u16, contenu: &[u8]) {
+        self.conn.send_datagram([&a.to_be_bytes()[..], contenu].concat().into()).unwrap();
+    }
+
+    pub async fn rapide_recu(&self) -> (u16, Vec<u8>) {
+        let recu = patienter("un datagramme", self.conn.read_datagram()).await.unwrap();
+        (u16::from_be_bytes([recu[0], recu[1]]), recu[2..].to_vec())
+    }
+
+    /// Le nombre avec lequel le relais a fermé.
+    pub async fn fermeture(&mut self) -> u8 {
+        match patienter("la fermeture", self.conn.closed()).await {
+            quinn::ConnectionError::ApplicationClosed(f) => {
+                assert!(f.reason.is_empty());
+                f.error_code.into_inner() as u8
+            }
+            autre => panic!("fermé autrement : {autre:?}"),
+        }
+    }
+
+    /// S'en va comme il se doit : le fil fini et lu, puis la connexion.
+    pub async fn partir(&mut self) {
+        self.envoi.finish().unwrap();
+        let _ = patienter("la fin du fil", self.envoi.stopped()).await;
+        self.conn.close(0u32.into(), b"");
     }
 }

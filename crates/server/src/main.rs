@@ -85,6 +85,8 @@ mod quic;
 mod relance;
 mod reseau;
 mod roles;
+#[cfg(test)]
+mod salle;
 mod sauvegarde;
 mod state;
 mod store;

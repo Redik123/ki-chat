@@ -632,9 +632,17 @@ pub fn secret_eq(a: &str, b: &str) -> bool {
 /// (voir `salle`) — tous passent par cette même porte. Les délais de `quic.rs`
 /// bornent chaque étape de la traversée ; ce plafond-ci borne combien la font
 /// en même temps.
-#[derive(Default)]
 pub struct Sas {
     en_attente: Mutex<Attente>,
+    /// Combien, en tout et d'une même adresse.
+    max: u32,
+    max_par_ip: u32,
+}
+
+impl Default for Sas {
+    fn default() -> Self {
+        Self::borne(SAS_MAX, SAS_MAX_PAR_IP)
+    }
 }
 
 #[derive(Default)]
@@ -675,6 +683,10 @@ pub enum Accueil {
 }
 
 impl Sas {
+    pub fn borne(max: u32, max_par_ip: u32) -> Self {
+        Self { en_attente: Default::default(), max, max_par_ip }
+    }
+
     /// Fait entrer une connexion, ou refuse si son adresse — ou tout le
     /// monde ensemble — en fait déjà trop attendre. Le jeton rendu libère la
     /// place en tombant : c'est ce qui garantit que tous les chemins de
@@ -693,7 +705,7 @@ impl Sas {
         let cle = cle_d_adresse(ip);
         let mut attente = self.en_attente.lock().unwrap();
         let la = attente.par_adresse.get(&cle).copied().unwrap_or(0);
-        if attente.total >= SAS_MAX || la >= SAS_MAX_PAR_IP {
+        if attente.total >= self.max || la >= self.max_par_ip {
             return Accueil::Refuser;
         }
         if !prouvee && (attente.total >= SAS_SANS_PREUVE || la >= SAS_SANS_PREUVE_PAR_IP) {
