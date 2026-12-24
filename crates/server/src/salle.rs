@@ -119,7 +119,9 @@ const INVITE_AVANCE: f64 = 3.0;
 const SORTIE_SALLE: f64 = 1024.0 * 1024.0;
 /// Son avance : une partie qui commence envoie tout son état d'un coup, à
 /// chacun — quelques centaines de Kio par invité pour un millier d'objets.
-const SORTIE_SALLE_AVANCE: f64 = 4.0 * 1024.0 * 1024.0;
+/// En deçà d'[`ATTENTE_MAX`] : même versée d'un trait à un seul invité, elle
+/// ne le fait pas sortir comme trop lent.
+const SORTIE_SALLE_AVANCE: f64 = 3.0 * 1024.0 * 1024.0;
 /// Les paquets d'un hôte, par seconde : de quoi parler vingt fois par seconde
 /// à chacun de quinze invités, plusieurs fois.
 const HOTE_NOMBRE: f64 = 2000.0;
