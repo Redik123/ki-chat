@@ -114,6 +114,7 @@ impl KiApp {
             | ServerMsg::Jeux { .. }
             | ServerMsg::JeuxBillet { .. }
             | ServerMsg::JeuxRefus { .. }
+            | ServerMsg::JeuxInvitations { .. }
             | ServerMsg::MonJournal { .. }
             | ServerMsg::Soiree { .. }
             | ServerMsg::MatchsDuGroupe { .. }
@@ -452,6 +453,7 @@ impl KiApp {
                     reply_to,
                     reactions: Vec::new(),
                     edited: false,
+                    partie: None,
                 }));
                 if self.session.messages.len() > 500 {
                     self.session.messages.remove(0);
@@ -895,7 +897,7 @@ impl KiApp {
                 self.tactique.lock().unwrap().refuser(ki_protocol::safe_display(&message, 200));
             }
             // Pas encore : le panneau des jeux arrive avec `parties.rs`.
-            ServerMsg::Jeux { .. } | ServerMsg::JeuxBillet { .. } | ServerMsg::JeuxRefus { .. } => {}
+            ServerMsg::Jeux { .. } | ServerMsg::JeuxBillet { .. } | ServerMsg::JeuxRefus { .. } | ServerMsg::JeuxInvitations { .. } => {}
             ServerMsg::MonJournal { jours } => {
                 self.donnees_valo.mon_journal = Some(std::sync::Arc::new(jours));
             }

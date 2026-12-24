@@ -1722,6 +1722,7 @@ impl AppState {
             reply_to: None,
             reactions: Vec::new(),
             edited: false,
+            partie: None,
         };
         self.history.append(channel, &rec);
         self.diffuser_message(channel, &rec);
