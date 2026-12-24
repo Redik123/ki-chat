@@ -1191,7 +1191,7 @@ mod tests {
 
         // Le billet d'une partie n'ouvre que la sienne.
         let (autre, mut hote_autre) = b.salle(5, 2, 1).await;
-        let (_, numero) = b.invite(5, 2, &mut hote_autre).await;
+        let (_invite, numero) = b.invite(5, 2, &mut hote_autre).await;
         assert_eq!(numero, 2);
         assert_eq!(autre.apercu().dedans, [1, 2]);
         assert_eq!(salle.apercu().dedans, [1, 2]);
