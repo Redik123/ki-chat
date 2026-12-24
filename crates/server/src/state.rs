@@ -1411,6 +1411,7 @@ impl AppState {
                 ts: rec.ts,
                 reply_to: rec.reply_to.clone(),
                 channel,
+                partie: rec.partie.clone(),
             },
         );
         // L'auteur d'un message est par construction dans le salon (il y
@@ -1683,6 +1684,7 @@ impl AppState {
             reply_to: None,
             reactions: Vec::new(),
             edited: false,
+            partie: None,
         };
         self.history.append(channel, &rec);
         self.diffuser_message(channel, &rec);

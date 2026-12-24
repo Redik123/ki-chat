@@ -369,7 +369,7 @@ impl Etat {
                     }
                 }
             }
-            ServerMsg::Chat { user_id, username, text, ts, reply_to, channel } => {
+            ServerMsg::Chat { user_id, username, text, ts, reply_to, channel, partie } => {
                 let de_moi = Some(user_id) == self.moi;
                 let prevenir = |salon, mention| Effet::Prevenir {
                     salon,
@@ -412,6 +412,7 @@ impl Etat {
                     reply_to,
                     reactions: Vec::new(),
                     edited: false,
+                    partie,
                 }));
                 if self.messages.len() > MESSAGES_MAX {
                     self.messages.remove(0);
@@ -654,6 +655,7 @@ mod tests {
             ts,
             reply_to: None,
             channel,
+            partie: None,
         }
     }
 
@@ -796,6 +798,7 @@ mod tests {
             reply_to: None,
             reactions: vec![],
             edited: false,
+            partie: None,
         };
         e.appliquer(ServerMsg::HistoryPage {
             messages: vec![ancien(100, "vieux"), ancien(200, "récent")],

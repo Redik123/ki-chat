@@ -1007,6 +1007,9 @@ pub enum ServerMsg {
         /// client antérieur ignore le champ.
         #[serde(default)]
         channel: ChannelId,
+        /// La fiche d'invitation qu'il porte ([`ChatRecord::partie`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        partie: Option<CartePartie>,
     },
     /// Un message vient d'être écrit dans un salon que le destinataire
     /// **peut voir mais ne lit pas** : de quoi poser une pastille, sonner
@@ -1110,6 +1113,10 @@ pub enum ServerMsg {
     JeuxBillet { partie: u64, billet: String },
     /// Un geste refusé sur la partie, et pourquoi — à celui qui l'a fait.
     JeuxRefus { message: String },
+    /// Les parties où une fiche m'invite, d'un salon textuel que je vois :
+    /// toutes, à la connexion et à chaque changement. Celle de mon salon
+    /// vocal y est aussi si elle a une fiche.
+    JeuxInvitations { parties: Vec<PartieJeux> },
     /// Toutes les fiches du groupe, pour la page de stats — et les
     /// prochains matchs d'esport, si le serveur les a.
     ///
@@ -2631,6 +2638,24 @@ pub struct ChatRecord {
     /// Modifié par son auteur après coup. Absent d'un journal antérieur.
     #[serde(default, skip_serializing_if = "is_false")]
     pub edited: bool,
+    /// Ce message invite à une partie de jeu : ki-chat le montre comme une
+    /// fiche, avec de quoi rejoindre. Posé par le serveur seul
+    /// ([`ActionJeux::Inviter`]). Un client antérieur lit le texte, qui dit
+    /// la même chose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partie: Option<CartePartie>,
+}
+
+/// Ce qu'une fiche d'invitation retient de sa partie. Où elle en est (qui
+/// joue, s'il reste une place) vient de [`ServerMsg::JeuxInvitations`] ; une
+/// partie qui n'y est plus est finie.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CartePartie {
+    pub id: u64,
+    /// Le jeu, tel que la liste des jeux le nomme ([`id_de_jeu_valide`]).
+    pub jeu: String,
+    /// Son nom à l'écran, pour qui n'a pas (ou plus) ce jeu dans sa liste.
+    pub nom: String,
 }
 
 /// Ce qu'un membre n'a pas encore lu dans un salon, tel que le serveur le
@@ -5684,7 +5709,7 @@ pub fn hex_decode(s: &str) -> Option<Vec<u8>> {
 // ---------------------------------------------------------------------
 // --- Les jeux du salon vocal ---
 //
-// Un jeu est un programme à part (un module), que ki-chat lance. Un joueur
+// Un jeu est un programme à part, que ki-chat installe et lance. Un joueur
 // héberge : son PC calcule la partie. Le serveur ne fait que réunir les
 // joueurs dans une salle et passer leurs paquets, sans les lire : personne
 // n'ouvre de port chez soi.
@@ -5702,7 +5727,9 @@ pub const BILLET_JEUX: usize = 32;
 pub const MAX_PLACES_JEUX: u8 = 16;
 /// L'identifiant d'un jeu, au plus, en octets.
 pub const MAX_JEU_ID: usize = 32;
-/// La version d'un module de jeux, au plus, en octets.
+/// Le nom d'un jeu à l'écran, au plus, en caractères.
+pub const MAX_NOM_JEU: usize = 60;
+/// La version d'un jeu, au plus, en octets.
 pub const MAX_VERSION_JEUX: usize = 32;
 
 /// Un identifiant de jeu : des minuscules, des chiffres et des tirets. Il
@@ -5711,7 +5738,7 @@ pub fn id_de_jeu_valide(id: &str) -> bool {
     (1..=MAX_JEU_ID).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// Une version de module : des lettres, des chiffres, des points et des
+/// Une version de jeu : des lettres, des chiffres, des points et des
 /// tirets.
 pub fn version_de_jeux_valide(version: &str) -> bool {
     (1..=MAX_VERSION_JEUX).contains(&version.len())
@@ -5725,16 +5752,28 @@ pub enum ActionJeux {
     /// Ouvrir une partie dans mon salon : c'est mon PC qui l'hébergera. Le
     /// serveur répond par mon billet d'hôte ([`ServerMsg::JeuxBillet`]).
     Ouvrir {
-        /// Le jeu, tel que le module le nomme ([`id_de_jeu_valide`]).
+        /// Le jeu, tel que la liste des jeux le nomme ([`id_de_jeu_valide`]).
         jeu: String,
-        /// La version du module : tous doivent avoir la même.
+        /// La version du jeu : tous doivent avoir la même.
         version: String,
         /// Les places, la mienne comprise (2 à [`MAX_PLACES_JEUX`]).
         places: u8,
     },
     /// Demander mon billet pour cette partie : pour y entrer, y revenir, ou
-    /// relancer mon jeu si je l'héberge et qu'il n'a pas démarré.
+    /// relancer mon jeu si je l'héberge et qu'il n'a pas démarré. Il faut
+    /// être dans son salon vocal, ou voir un salon textuel où une fiche y
+    /// invite : le vocal n'est pas obligatoire.
     Entrer { partie: u64 },
+    /// Poster une fiche d'invitation dans un salon textuel où je peux
+    /// écrire. À qui est dans la partie. Effacer le message retire
+    /// l'invitation.
+    Inviter {
+        partie: u64,
+        salon: ChannelId,
+        /// Le nom du jeu à l'écran : le serveur ne connaît que son
+        /// identifiant. Au plus [`MAX_NOM_JEU`] caractères.
+        nom: String,
+    },
     /// Fermer la partie que j'héberge.
     Fermer { partie: u64 },
     /// Un geste d'une version plus récente.
@@ -5754,11 +5793,17 @@ pub enum PhaseJeux {
     Inconnue,
 }
 
-/// La partie d'un salon vocal, la même pour tous ceux qui y sont.
+/// La partie d'un salon vocal, la même pour tous ceux qui y sont — à
+/// [`salon`](Self::salon) près.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartieJeux {
-    /// Son numéro : jamais deux fois le même tant que le serveur tourne.
+    /// Son numéro. Jamais deux fois le même, **même après un redémarrage du
+    /// serveur** : une vieille fiche ne doit pas mener à une autre partie.
     pub id: u64,
+    /// Le salon vocal où elle se joue. `None` pour qui ne le voit pas : une
+    /// fiche peut inviter plus largement que lui.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub salon: Option<ChannelId>,
     pub jeu: String,
     pub version: String,
     pub hote: UserId,
@@ -5813,6 +5858,7 @@ mod tests {
             reply_to: Some(ReplyRef { user_id: 1, ts: 42, username: "kevin".into(), excerpt: "yo".into() }),
             reactions: vec![Reaction { emoji: "👍".into(), users: vec![1, 3] }],
             edited: false,
+            partie: None,
         };
         let ligne = serde_json::to_string(&nouveau).unwrap();
         let relu: ChatRecord = serde_json::from_str(&ligne).unwrap();
@@ -7090,6 +7136,7 @@ mod tests {
             ts: 42,
             reply_to: None,
             channel: 7,
+            partie: None,
         };
         let json = serde_json::to_string(&chat).unwrap();
         assert!(json.contains("\"channel\":7"));
@@ -7982,6 +8029,7 @@ mod tests {
     fn la_partie_de_jeu_fait_l_aller_retour() {
         let partie = PartieJeux {
             id: 7,
+            salon: Some(2),
             jeu: "meules".into(),
             version: "2026.12.24".into(),
             hote: 3,
@@ -8003,5 +8051,23 @@ mod tests {
         ));
         let geste: ClientMsg = serde_json::from_str(r#"{"type":"jeux","action":{"op":"danser"}}"#).unwrap();
         assert!(matches!(geste, ClientMsg::Jeux { action: ActionJeux::Inconnu }));
+    }
+
+    #[test]
+    fn une_fiche_de_partie_reste_un_message_pour_un_ancien_client() {
+        let message = ChatRecord {
+            user_id: 3,
+            username: "Ana".into(),
+            text: "Ana t'invite à jouer".into(),
+            ts: 10,
+            partie: Some(CartePartie { id: 7, jeu: "meules".into(), nom: "Meules et Merveilles".into() }),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&message).unwrap();
+        assert_eq!(serde_json::from_str::<ChatRecord>(&json).unwrap().partie, message.partie);
+        // Et un message d'avant se lit sans fiche, sans écrire le champ.
+        let avant = r#"{"user_id":3,"username":"Ana","text":"salut","ts":9}"#;
+        let relu: ChatRecord = serde_json::from_str(avant).unwrap();
+        assert!(relu.partie.is_none() && !serde_json::to_string(&relu).unwrap().contains("partie"));
     }
 }
