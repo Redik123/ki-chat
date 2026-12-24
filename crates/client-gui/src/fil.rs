@@ -7,16 +7,17 @@
 use ki_ui::typo::Texte;
 use eframe::egui::{self, Color32, RichText, Sense, Vec2};
 use ki_core::markup;
-use ki_protocol::{ChannelId, ChatRecord, ClientMsg, MsgRef, Reaction, ReplyRef, UserId};
+use ki_protocol::{CartePartie, ChannelId, ChatRecord, ClientMsg, MsgRef, Reaction, ReplyRef, UserId};
 use ki_ui::jetons::{espace, marge, rayon, texte};
 use ki_ui::liste::Liste;
 
 use crate::{
-    icons, images, medias, porte_ui, prendre_echap, safe_name, theme, ui, visionneuse, KiApp,
+    icons, images, jeux_fiche, jeux_ui, medias, porte_ui, prendre_echap, safe_name, theme, ui, visionneuse, KiApp,
     COMPTES_TUS_MAX, PIED_MARGE,
 };
 use crate::formats::{date_complete, day_key, day_label, format_time, shorten};
 use crate::icons::Icon;
+use crate::jeux_page::Action;
 use crate::membres::{empreinte_compte, est_bot, pastille_bot};
 use crate::mise_en_page::Colonne;
 use crate::theme::{color_for, ACCENT, TEXT, TEXT_DIM, TEXT_FAINT};
@@ -32,7 +33,21 @@ pub(crate) fn clean_record(mut record: ChatRecord) -> ChatRecord {
     record.text = ki_protocol::safe_display(&record.text, ki_protocol::MAX_CHAT_TEXT);
     record.reply_to = record.reply_to.map(clean_reply);
     record.reactions.retain(|r| ki_protocol::clean_emoji(&r.emoji).is_some());
+    record.partie = record.partie.and_then(clean_partie);
     record
+}
+
+/// Une fiche d'invitation : un identifiant qui n'en est pas un ne mène à aucun
+/// jeu, et le message redevient son texte.
+fn clean_partie(mut carte: CartePartie) -> Option<CartePartie> {
+    if !ki_protocol::id_de_jeu_valide(&carte.jeu) {
+        return None;
+    }
+    carte.nom = ki_protocol::safe_display(&carte.nom, ki_protocol::MAX_NOM_JEU);
+    if carte.nom.trim().is_empty() {
+        carte.nom = "Un jeu".into();
+    }
+    Some(carte)
 }
 
 /// Le rappel d'une réponse vient du serveur, qui l'a composé d'après
@@ -105,6 +120,9 @@ pub(crate) enum MessageAction {
     Aller(u64),
     /// Clic sur une image ou une vidéo : l'ouvrir dans la visionneuse.
     Ouvrir(visionneuse::Cible),
+    /// « Rejoindre » sur une fiche d'invitation : la partie, et son salon vocal
+    /// si on le veut.
+    RejoindreUnJeu { partie: u64, vocal: bool },
 }
 
 /// Séparateur de journée dans la conversation.
@@ -218,6 +236,9 @@ pub(crate) struct MessageRow<'a> {
     pub(crate) moi: Option<&'a str>,
     /// Son identifiant, pour reconnaître ses propres réactions.
     pub(crate) moi_id: Option<UserId>,
+    /// La fiche d'une invitation à jouer : elle remplace le texte, qui dit la
+    /// même chose à ceux qui ne la voient pas.
+    pub(crate) fiche: Option<jeux_fiche::Fiche>,
 }
 
 pub(crate) fn message_block(
@@ -225,7 +246,7 @@ pub(crate) fn message_block(
     row: MessageRow<'_>,
     previews: &mut images::Previews,
 ) -> MessageAction {
-    let MessageRow { msg, with_header, photo, color, membres, moi, moi_id } = row;
+    let MessageRow { msg, with_header, photo, color, membres, moi, moi_id, fiche } = row;
     const GUTTER: f32 = 36.0;
     let bg_slot = ui.painter().add(egui::Shape::Noop);
     let mut action = MessageAction::Rien;
@@ -277,7 +298,15 @@ pub(crate) fn message_block(
                         action = MessageAction::Aller(r.ts);
                     }
                 }
-                message_body(ui, &msg.text, membres, moi, (msg.user_id, msg.ts));
+                match (&msg.partie, &fiche) {
+                    (Some(carte), Some(fiche)) => {
+                        let choix = ui.push_id(("fiche", msg.ts), |ui| jeux_fiche::dessiner(ui, fiche)).inner;
+                        if let Some(vocal) = choix {
+                            action = MessageAction::RejoindreUnJeu { partie: carte.id, vocal };
+                        }
+                    }
+                    _ => message_body(ui, &msg.text, membres, moi, (msg.user_id, msg.ts)),
+                }
                 if msg.edited {
                     ui.label(Texte::Minuscule.riche(ui, "(modifié)"));
                 }
@@ -362,7 +391,8 @@ pub(crate) fn message_block(
                 TEXT_FAINT,
             );
         }
-        if let Some(geste) = barre_d_actions(ui, row, moi_id == Some(msg.user_id)) {
+        // Une fiche ne se modifie pas : son texte ne se voit pas ici.
+        if let Some(geste) = barre_d_actions(ui, row, moi_id == Some(msg.user_id) && msg.partie.is_none()) {
             action = geste;
         }
         // Clic droit n'importe où sur le message : son menu. Détecté à la
@@ -1225,6 +1255,9 @@ impl KiApp {
                         });
                 }
 
+                // --- Jeux : une partie dans mon salon, où l'on m'attend ---
+                self.bandeau_des_jeux(ui);
+
                 // --- Le journal des parties, proposé une fois ---
                 if self.donnees_valo.serveur_journal
                     && !self.reglages.journal_propose
@@ -1374,6 +1407,9 @@ impl KiApp {
             .and_then(|id| membres_source.iter().find(|m| m.user_id == id))
             .map(|m| m.username.clone());
         let moi_id = self.session.my_id;
+        let vocal_permis = self.can(ki_protocol::perm::CONNECT_VOICE);
+        // Les images des jeux dont une fiche se voit, et qui ne sont pas là.
+        let mut images_de_jeux: Vec<String> = Vec::new();
         // PageHaut, PageBas, Échap : lus ici, la saisie étant déjà passée.
         let pages = self.fil_au_clavier(ui.ctx());
         // Ce qu'un clic sur un message a demandé : exécuté après le
@@ -1392,6 +1428,15 @@ impl KiApp {
         let previews = &mut self.previews;
         let avatars = &self.avatars;
         let author_colors = &self.author_colors;
+        let regard = moi_id.map(|moi| jeux_ui::Regard {
+            jeux: &self.jeux,
+            membres: &membres_source,
+            photos: avatars,
+            salons: &self.session.channels,
+            moi,
+            vocal: self.session.voice_channel,
+            vocal_permis,
+        });
 
         // Le fil : un en-tête, les messages, un pied. Seul ce qui est à
         // l'écran est construit — on construisait jusqu'à cinq cents blocs
@@ -1495,6 +1540,10 @@ impl KiApp {
                     if nouveaux == Some(k) {
                         separateur_nouveaux(ui);
                     }
+                    let fiche = msg.partie.as_ref().zip(regard.as_ref()).map(|(carte, regard)| regard.fiche(carte));
+                    if let Some(f) = fiche.as_ref().filter(|f| f.image.is_none()) {
+                        images_de_jeux.push(f.jeu.clone());
+                    }
                     let action = message_block(
                         ui,
                         MessageRow {
@@ -1505,6 +1554,7 @@ impl KiApp {
                             membres: &membres,
                             moi: moi.as_deref(),
                             moi_id,
+                            fiche,
                         },
                         previews,
                     );
@@ -1517,6 +1567,9 @@ impl KiApp {
         drop(membres);
         self.session.members = membres_source;
         self.perf.fin_fil(sortie.dessines, self.session.messages.len());
+        for jeu in images_de_jeux {
+            self.executer_jeux(Action::Image { jeu, grande: false }, &ui.ctx().clone());
+        }
 
         if let Some((message, action)) = demande {
             match action {
@@ -1561,6 +1614,9 @@ impl KiApp {
                     }
                 }
                 MessageAction::Ouvrir(cible) => self.ouvrir_visionneuse(cible),
+                MessageAction::RejoindreUnJeu { partie, vocal } => {
+                    self.executer_jeux(Action::Rejoindre { partie, vocal }, &ui.ctx().clone());
+                }
                 MessageAction::Rien => {}
             }
         }
@@ -1760,6 +1816,7 @@ impl KiApp {
                     // Les siens seulement : le serveur refuse le reste, et
                     // un bouton qui échoue n'apprend rien.
                     if Some(msg.user_id) == self.session.my_id
+                        && msg.partie.is_none()
                         && ui::Bouton::new("Modifier").icone(Icon::Pencil).largeur(largeur).show(ui).clicked()
                     {
                         self.commencer_edition(&msg);
