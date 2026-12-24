@@ -71,11 +71,11 @@ const MAX_NOUVEAUTE: usize = 200;
 const MAX_NOUVEAUTES: usize = 8;
 const MAX_PROGRAMME: usize = 80;
 
-/// La clé publique des jeux. Vide tant que le propriétaire n'a pas créé la
-/// sienne (`ki-signer --creer-cle-jeux`, voir deploy/JEUX.md) : la page
-/// « Jeux » dit alors que la liste n'est pas encore ouverte, et ki-chat ne
-/// demande rien à personne.
-pub const CLE_JEUX_HEX: &str = "";
+/// La clé publique des jeux. La privée est chez le propriétaire, jamais ici ni
+/// sur GitHub (`ki-signer --creer-cle-jeux`, voir deploy/JEUX.md). Vide, la page
+/// « Jeux » dirait que la liste n'est pas encore ouverte, et ki-chat ne
+/// demanderait rien à personne.
+pub const CLE_JEUX_HEX: &str = "6136123781daeeaa28620c424b6a82691db84d2528fe9c754f97e6226773f5c8";
 
 /// Une clé d'essai, pour les builds de développement seulement, comme
 /// [`crate::VARIABLE_CLE_ESSAI`]. Avec elle, et avec elle seulement, une

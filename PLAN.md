@@ -41,9 +41,6 @@ le commit qui le corrige dit ce qu'il corrige.
 
 ## Jeux
 
-- **La clé des jeux** : la créer (`deploy/JEUX.md`) et coller sa partie
-  publique dans `CLE_JEUX_HEX` (`crates/modules/src/jeux.rs`). D'ici là, la
-  page dit qu'il n'y a pas encore de jeux et ne demande rien à Internet.
 - **macOS** : la page ne s'y ouvre pas. Le format de la liste prévoit une
   plateforme par jeu, une seule pour l'instant (`windows`).
 
