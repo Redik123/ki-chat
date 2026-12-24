@@ -1469,6 +1469,7 @@ impl AppState {
                 ts: rec.ts,
                 reply_to: rec.reply_to.clone(),
                 channel,
+                partie: rec.partie.clone(),
             },
         );
         // L'auteur d'un message est par construction dans le salon (il y
