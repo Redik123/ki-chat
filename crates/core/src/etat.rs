@@ -412,6 +412,7 @@ impl Etat {
                     reply_to,
                     reactions: Vec::new(),
                     edited: false,
+                    partie: None,
                 }));
                 if self.messages.len() > MESSAGES_MAX {
                     self.messages.remove(0);
@@ -796,6 +797,7 @@ mod tests {
             reply_to: None,
             reactions: vec![],
             edited: false,
+            partie: None,
         };
         e.appliquer(ServerMsg::HistoryPage {
             messages: vec![ancien(100, "vieux"), ancien(200, "récent")],

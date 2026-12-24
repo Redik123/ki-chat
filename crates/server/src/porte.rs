@@ -2374,6 +2374,7 @@ mod tests {
             reply_to: None,
             reactions: Vec::new(),
             edited: false,
+            partie: None,
         };
 
         let chat = lu(&ligne(&ServerMsg::Chat {

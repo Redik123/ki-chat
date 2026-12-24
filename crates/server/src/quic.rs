@@ -1614,6 +1614,7 @@ fn handle_msg(
                 reply_to,
                 reactions: Vec::new(),
                 edited: false,
+                partie: None,
             };
             state.history.append(channel, &rec);
             // Aux lecteurs le message, aux autres voyants un `Nouveau` :

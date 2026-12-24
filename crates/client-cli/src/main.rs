@@ -176,6 +176,7 @@ async fn main() -> anyhow::Result<()> {
                 | ServerMsg::Jeux { .. }
                 | ServerMsg::JeuxBillet { .. }
                 | ServerMsg::JeuxRefus { .. }
+                | ServerMsg::JeuxInvitations { .. }
                 | ServerMsg::Soiree { .. }
                 | ServerMsg::MonJournal { .. }
                 | ServerMsg::ValorantChange
