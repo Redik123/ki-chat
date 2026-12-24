@@ -408,7 +408,7 @@ fn pages_web(ui: &mut egui::Ui) {
 /// désigne `KI_ESSAI_CATALOGUE`.
 fn choisir_catalogue() -> Option<std::path::PathBuf> {
     #[cfg(all(debug_assertions, windows))]
-    if crate::mcp::demande() {
+    if crate::essai::actif() {
         if let Some(chemin) = std::env::var_os("KI_ESSAI_CATALOGUE") {
             return Some(chemin.into());
         }

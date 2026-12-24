@@ -150,9 +150,13 @@ impl Updater {
     /// Lance la vérification en tâche de fond. Ne bloque jamais le démarrage :
     /// l'application s'ouvre pendant que la requête part.
     pub fn start(skipped: Option<String>, ctx: egui::Context) -> Self {
-        plateforme::sweep();
-
         let state = Arc::new(Mutex::new(Status::Idle));
+        // Le ki-chat de test ne se met pas à jour : son exécutable est celui
+        // d'une compilation, pas d'une version publiée.
+        if crate::essai::actif() {
+            return Self { state, skipped };
+        }
+        plateforme::sweep();
         let slot = state.clone();
         let refused = skipped.clone();
         std::thread::spawn(move || {
@@ -253,8 +257,8 @@ pub fn relaunch_if_requested(reduit: bool) {
             // son profil à part : sans ça il s'ouvrirait sur les réglages de
             // l'utilisateur, et se connecterait avec son compte.
             let args: Vec<String> = std::env::args().collect();
-            if args.iter().any(|a| a == "--mcp") {
-                cmd.arg("--mcp");
+            if let Some(essai) = args.iter().find(|a| crate::essai::est_l_argument(a)) {
+                cmd.arg(essai);
                 cmd.args(args.iter().any(|a| a == crate::instance::ARG_NOUVELLE).then_some(crate::instance::ARG_NOUVELLE));
             }
             if let Err(e) = cmd.spawn() {

@@ -15,8 +15,9 @@
 //!
 //! - **absent des versions publiées** : compilé en debug seulement ;
 //! - **éteint par défaut** : il faut lancer `ki-chat --mcp` ;
-//! - **sur un profil à part** ([`profil`]) : le ki-chat de test ne connaît ni
-//!   les serveurs ni les mots de passe mémorisés de l'utilisateur ;
+//! - **à part** ([`crate::essai`]) : le ki-chat de test ne connaît ni les
+//!   serveurs ni les mots de passe mémorisés de l'utilisateur, et n'ouvre ni
+//!   son micro ni son casque ;
 //! - **local** : un tube nommé de Windows, pas un port. Un navigateur ne peut
 //!   pas l'ouvrir, une autre machine non plus (`reject_remote_clients`), et
 //!   un autre compte Windows n'a pas le droit d'y écrire.
@@ -42,12 +43,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 
-use super::KiApp;
-
-/// L'argument qui l'allume.
-pub const ARG: &str = "--mcp";
-/// Le tube que tient l'appli, et qu'ouvre le relais.
-pub const TUBE: &str = r"\\.\pipe\ki-chat-mcp";
+use super::{essai, KiApp};
 
 /// Une demande reste sans réponse au plus ce temps : au-delà, l'interface ne
 /// tourne pas (fenêtre minimisée, appli figée) et il vaut mieux le dire.
@@ -57,19 +53,6 @@ const DELAI: Duration = Duration::from_secs(20);
 const REPOS: u32 = 3;
 /// La plus grande ligne de journal ou de message rendue telle quelle.
 const LARGEUR_TEXTE: usize = 300;
-
-pub fn demande() -> bool {
-    std::env::args().any(|a| a == ARG)
-}
-
-/// Où le ki-chat de test range ses réglages : à part de ceux de
-/// l'utilisateur, et gardés d'un essai à l'autre (le serveur d'essai y reste
-/// enregistré).
-pub fn profil() -> std::path::PathBuf {
-    let dossier = std::env::temp_dir().join("ki-chat-mcp");
-    let _ = std::fs::create_dir_all(&dossier);
-    dossier.join("app.ron")
-}
 
 struct Demande {
     outil: String,
@@ -121,7 +104,7 @@ impl Serveur {
         let (tx, rx) = mpsc::channel();
         let lance = std::thread::Builder::new().name("mcp".into()).spawn(move || ecouter(tx, ctx));
         match lance {
-            Ok(_) => tracing::warn!("MCP de test actif sur {TUBE} — à ne jamais lancer chez un joueur"),
+            Ok(_) => tracing::warn!("MCP de test actif sur {} — à ne jamais lancer chez un joueur", essai::tube()),
             Err(e) => tracing::error!("MCP : le fil n'a pas démarré : {e}"),
         }
         Self {
@@ -182,15 +165,16 @@ fn ecouter(tx: mpsc::Sender<Demande>, ctx: egui::Context) {
             return;
         }
     };
+    let nom = essai::tube();
     rt.block_on(async move {
         // `first_pipe_instance` : si un autre programme tient déjà ce nom,
         // on échoue plutôt que de lui parler sans le savoir.
         let mut premier = true;
         loop {
-            let tube = match ServerOptions::new().first_pipe_instance(premier).reject_remote_clients(true).create(TUBE) {
+            let tube = match ServerOptions::new().first_pipe_instance(premier).reject_remote_clients(true).create(&nom) {
                 Ok(t) => t,
                 Err(e) => {
-                    tracing::error!("MCP : le tube {TUBE} ne s'ouvre pas ({e}) — un autre ki-chat --mcp tourne ?");
+                    tracing::error!("MCP : le tube {nom} ne s'ouvre pas ({e}) — un autre ki-chat --mcp tourne ?");
                     return;
                 }
             };

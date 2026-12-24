@@ -898,7 +898,7 @@ impl KiApp {
     /// Garde les deux versions de l'essai en WAV dans le dossier de ki-chat,
     /// sur un fil : quelques mégaoctets à écrire, rien pour l'interface.
     fn garder_essai(&mut self, brute: Vec<f32>, envoyee: Vec<f32>) {
-        let Some(dossier) = eframe::storage_dir("ki-chat").map(|d| d.join("essais")) else { return };
+        let Some(dossier) = crate::essai::dossier().map(|d| d.join("essais")) else { return };
         self.vocal.essai_dossier = Some(dossier.clone());
         std::thread::spawn(move || {
             let ecrire = || -> anyhow::Result<()> {

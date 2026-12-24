@@ -58,6 +58,7 @@ mod valo_detache;
 mod reglages_audio;
 mod reglages_casque;
 mod egaliseur_ui;
+mod essai;
 mod studio_ui;
 mod changeur_ui;
 mod voix_ia;
@@ -184,6 +185,11 @@ fn main() -> eframe::Result {
     if let Some(dossier) = valo::banc::demande() {
         return valo::banc::lancer(dossier);
     }
+    // Le ki-chat de test se met à part avant tout le reste : le journal, déjà,
+    // ne s'écrit pas au même endroit.
+    if !essai::preparer() {
+        return Ok(());
+    }
     // Traces sur stderr ET dans un fichier, plus un panic hook : compilée
     // `panic = "abort"` sans console, l'application mourait sans témoin.
     let journal = secours::installer();
@@ -231,7 +237,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1120.0, 720.0])
             .with_min_inner_size(reglages::FENETRE_MIN)
-            .with_title("ki-chat")
+            .with_title(format!("ki-chat{}", essai::suffixe_du_titre()))
             .with_icon(std::sync::Arc::new(theme::app_icon())),
         // eframe mémorisait la géométrie et la remettait au lancement — y
         // compris une origine sur un écran secondaire débranché depuis,
@@ -255,15 +261,19 @@ fn main() -> eframe::Result {
     // Le ki-chat de test a son propre profil : ni les serveurs ni les mots
     // de passe mémorisés de l'utilisateur, donc aucune connexion à son
     // compte sans qu'on la demande — et rien d'écrit dans ses réglages.
-    #[cfg(all(debug_assertions, windows))]
-    let options = if mcp::demande() {
-        eframe::NativeOptions { persistence_path: Some(mcp::profil()), ..options }
+    // Il s'ouvre aussi sans prendre le clavier à qui se sert du PC.
+    let options = if essai::actif() {
+        eframe::NativeOptions {
+            persistence_path: essai::dossier().map(|d| d.join("app.ron")),
+            viewport: options.viewport.clone().with_active(false),
+            ..options
+        }
     } else {
         options
     };
     // Les réglages, avant qu'eframe ne les ouvre : une copie quand ki-chat a
     // changé de version depuis qu'ils ont été écrits, puis leur migration.
-    if let Some(chemin) = options.persistence_path.clone().or_else(|| Some(eframe::storage_dir("ki-chat")?.join("app.ron"))) {
+    if let Some(chemin) = options.persistence_path.clone().or_else(|| Some(essai::dossier()?.join("app.ron"))) {
         prefs::avant_demarrage(&chemin, update::current());
         prefs::designer(chemin);
     }
@@ -980,7 +990,7 @@ impl KiApp {
             avis_enregistrement: Default::default(),
             envoi_en_attente: None,
             #[cfg(all(debug_assertions, windows))]
-            mcp: mcp::demande().then(|| mcp::Serveur::demarrer(cc.egui_ctx.clone())),
+            mcp: essai::actif().then(|| mcp::Serveur::demarrer(cc.egui_ctx.clone())),
             brouillons: Default::default(),
             sounds: HashMap::new(),   // rempli par reload_sounds() ci-dessous
             custom_sfx: std::collections::HashSet::new(),
@@ -1199,10 +1209,7 @@ impl KiApp {
         // La place d'avant, si elle touche encore un écran ; sa taille seule
         // sinon. Le ki-chat de test s'ouvre toujours à la même taille — ses
         // captures en dépendent — sauf si l'on essaie justement ceci.
-        #[cfg(all(debug_assertions, windows))]
-        let rendre_la_place = !mcp::demande() || std::env::var_os("KI_ESSAI_FENETRE").is_some();
-        #[cfg(not(all(debug_assertions, windows)))]
-        let rendre_la_place = true;
+        let rendre_la_place = !essai::actif() || std::env::var_os("KI_ESSAI_FENETRE").is_some();
         if rendre_la_place && !app.restore_maximized {
             app.place_a_rendre = app.place.map(|p| place::Rendu::depuis(p, p.sur_un_ecran()));
         }
@@ -3899,6 +3906,10 @@ fn sound_dirs() -> Vec<std::path::PathBuf> {
             dirs.push(parent.join("sons"));
         }
     }
+    if essai::actif() {
+        dirs.extend(essai::dossier().map(|d| d.join("sons")));
+        return dirs;
+    }
     if let Some(appdata) = std::env::var_os("APPDATA") {
         dirs.push(std::path::PathBuf::from(appdata).join("ki-chat").join("sons"));
     }
@@ -4338,8 +4349,8 @@ impl KiApp {
         // Le titre compte les non-lus : « (3) ki-chat » se lit dans la barre
         // des tâches sans ouvrir la fenêtre. Renvoyé seulement s'il change.
         let titre = match self.total_non_lus() {
-            0 => "ki-chat".to_string(),
-            n => format!("({n}) ki-chat"),
+            0 => format!("ki-chat{}", essai::suffixe_du_titre()),
+            n => format!("({n}) ki-chat{}", essai::suffixe_du_titre()),
         };
         if titre != self.titre_fenetre {
             self.titre_fenetre = titre.clone();

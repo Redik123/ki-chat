@@ -196,7 +196,7 @@ fn secret_machine() -> Vec<u8> {
     static SECRET: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     SECRET
         .get_or_init(|| {
-            let chemin = eframe::storage_dir("ki-chat").map(|d| d.join("machine.secret"));
+            let chemin = crate::essai::dossier().map(|d| d.join("machine.secret"));
             if let Some(Ok(lu)) = chemin.as_ref().map(std::fs::read) {
                 if lu.len() == 32 {
                     return lu;

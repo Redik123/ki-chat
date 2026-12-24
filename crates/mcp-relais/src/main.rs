@@ -8,8 +8,12 @@
 //! (`lancer_ki_chat`).
 //!
 //! ```text
-//! ki-chat-relais [--ki-chat <chemin de ki-chat.exe>]
+//! ki-chat-relais [--ki-chat <chemin de ki-chat.exe>] [--essai <nom>]
 //! ```
+//!
+//! `--essai ana` parle au ki-chat ouvert avec `--mcp=ana`, qui a son profil et
+//! son tube : deux relais, un par nom, mettent deux personnes dans le même
+//! salon sur une seule machine.
 //!
 //! Sans `--ki-chat`, c'est le `ki-chat.exe` posé à côté du relais — celui de
 //! `target/debug`, le seul qui porte le serveur de test.
@@ -26,7 +30,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-/// Le tube que tient ki-chat (voir `client-gui/src/mcp.rs`).
+/// Le tube que tient ki-chat ouvert avec `--mcp` (voir
+/// `client-gui/src/essai.rs`) ; `--mcp=ana` y ajoute `-ana`.
 const TUBE: &str = r"\\.\pipe\ki-chat-mcp";
 const LANCER: &str = "lancer_ki_chat";
 const AUTRE: &str = "autre_membre";
@@ -41,14 +46,31 @@ const DELAI_LANCEMENT: Duration = Duration::from_secs(90);
 const FERME: &str = "ki-chat n'est pas ouvert avec --mcp : lancer_ki_chat l'ouvre, puis réessayer. \
     (Seule une version de debug porte le serveur de test.)";
 
+/// Le nom de l'essai que sert ce relais, d'après `--essai` ; rien pour
+/// `--mcp` seul. Il est relu à chaque appel : les arguments ne changent pas.
+fn essai(args: &[String]) -> Option<&str> {
+    let i = args.iter().position(|a| a == "--essai")?;
+    args.get(i + 1).map(String::as_str).filter(|n| !n.is_empty())
+}
+
+/// Le tube de cet essai.
+fn tube_de(essai: Option<&str>) -> String {
+    essai.map_or_else(|| TUBE.into(), |nom| format!("{TUBE}-{nom}"))
+}
+
+/// L'argument qui ouvre ki-chat pour cet essai.
+fn argument_de(essai: Option<&str>) -> String {
+    essai.map_or_else(|| "--mcp".into(), |nom| format!("--mcp={nom}"))
+}
+
 /// Ce que Claude doit savoir avant de s'en servir.
 const MODE_D_EMPLOI: &str = "ki-chat est un client de discussion vocale et écrite. Ces outils pilotent \
     une fenêtre de TEST (version de debug lancée avec --mcp), pas le ki-chat de l'utilisateur. \
     Pour voir : capture (une image, un pixel par point) et etat (du JSON). Pour agir : cliquer aux \
     coordonnées lues sur la capture, taper dans le champ qui a le focus, touche pour Enter, Escape, etc. \
     Chaque action laisse quelques images à l'interface avant la suivante : capture ou etat juste après \
-    montrent son effet. Ne jamais rejoindre un salon vocal ni jouer de son sans que l'utilisateur le \
-    demande : le micro et le casque sont les siens.";
+    montrent son effet. Cette fenêtre n'ouvre ni le micro ni le casque : rejoindre un salon vocal ne \
+    dérange personne, et n'y fait rien entendre.";
 
 fn outils() -> Value {
     let point = |quoi: &str| {
@@ -250,11 +272,12 @@ enum Echec {
 }
 
 /// Passe un appel d'outil à ki-chat et rend sa réponse.
-fn appeler(outil: &str, arguments: &Value) -> Result<Value, Echec> {
+fn appeler(essai: Option<&str>, outil: &str, arguments: &Value) -> Result<Value, Echec> {
+    let nom = tube_de(essai);
     // Le tube ne sert qu'un client à la fois : occupé (231), on patiente.
     let debut = Instant::now();
     let tube = loop {
-        match std::fs::OpenOptions::new().read(true).write(true).open(TUBE) {
+        match std::fs::OpenOptions::new().read(true).write(true).open(&nom) {
             Ok(t) => break t,
             Err(e) if e.raw_os_error() == Some(231) && debut.elapsed() < Duration::from_secs(10) => {
                 std::thread::sleep(Duration::from_millis(100));
@@ -302,7 +325,8 @@ fn chemin_de_ki_chat(args: &[String]) -> Option<PathBuf> {
 }
 
 fn lancer(args: &[String]) -> Value {
-    if appeler("etat", &Value::Null).is_ok() {
+    let essai = essai(args);
+    if appeler(essai, "etat", &Value::Null).is_ok() {
         return texte("ki-chat de test est déjà ouvert.", false);
     }
     let Some(exe) = chemin_de_ki_chat(args) else {
@@ -314,7 +338,7 @@ fn lancer(args: &[String]) -> Value {
     };
     let mut commande = std::process::Command::new(&exe);
     commande
-        .args(["--mcp", "--nouvelle-instance"])
+        .args([argument_de(essai).as_str(), "--nouvelle-instance"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -333,7 +357,7 @@ fn lancer(args: &[String]) -> Value {
     let debut = Instant::now();
     while debut.elapsed() < DELAI_LANCEMENT {
         std::thread::sleep(Duration::from_millis(500));
-        if appeler("etat", &Value::Null).is_ok() {
+        if appeler(essai, "etat", &Value::Null).is_ok() {
             return texte(format!("ki-chat de test ouvert ({}).", exe.display()), false);
         }
     }
@@ -518,7 +542,7 @@ fn repondre(message: &Value, args: &[String]) -> Option<Value> {
             } else if !outils().as_array().is_some_and(|o| o.iter().any(|t| t["name"] == nom)) {
                 texte(format!("outil inconnu : {nom}"), true)
             } else {
-                match appeler(nom, &arguments) {
+                match appeler(essai(args), nom, &arguments) {
                     Ok(reponse) => en_resultat(&reponse),
                     Err(Echec::Ferme) => texte(FERME, true),
                     Err(Echec::Autre(e)) => texte(e, true),
@@ -612,6 +636,18 @@ mod tests {
         let cliquer = liste.iter().find(|t| t["name"] == "cliquer").unwrap();
         assert_eq!(cliquer["inputSchema"]["required"], json!(["x", "y"]));
         assert!(cliquer["inputSchema"]["properties"]["bouton"].is_object());
+    }
+
+    /// Un nom d'essai change le tube et l'argument ensemble : l'un sans
+    /// l'autre, le relais parlerait au ki-chat d'à côté.
+    #[test]
+    fn un_essai_nomme_a_son_tube_et_son_argument() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(essai(&args(&["--ki-chat", "x"])), None);
+        assert_eq!(essai(&args(&["--essai"])), None);
+        assert_eq!(essai(&args(&["--ki-chat", "x", "--essai", "ana"])), Some("ana"));
+        assert_eq!((tube_de(None).as_str(), argument_de(None).as_str()), (r"\\.\pipe\ki-chat-mcp", "--mcp"));
+        assert_eq!((tube_de(Some("ana")).as_str(), argument_de(Some("ana")).as_str()), (r"\\.\pipe\ki-chat-mcp-ana", "--mcp=ana"));
     }
 
     #[test]

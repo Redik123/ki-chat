@@ -205,15 +205,7 @@ const AGENT: &str = concat!("ki-chat/", env!("CARGO_PKG_VERSION"));
 
 /// Où vivent les modules. Le ki-chat de test (`--mcp`) a les siens, à part.
 pub(crate) fn racine() -> Option<PathBuf> {
-    #[cfg(all(debug_assertions, windows))]
-    if crate::mcp::demande() {
-        return Some(std::env::temp_dir().join("ki-chat-mcp").join("modules"));
-    }
-    let base = match std::env::var_os("LOCALAPPDATA") {
-        Some(local) => PathBuf::from(local).join("ki-chat"),
-        None => eframe::storage_dir("ki-chat")?,
-    };
-    Some(base.join("modules"))
+    Some(crate::essai::dossier_local()?.join("modules"))
 }
 
 // ---------------------------------------------------------------------

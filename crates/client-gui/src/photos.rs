@@ -22,7 +22,7 @@ const MAX_FILES: usize = 200;
 
 /// Dossier du cache, créé au besoin.
 fn dir() -> Option<PathBuf> {
-    let dir = eframe::storage_dir("ki-chat")?.join("avatars");
+    let dir = crate::essai::dossier()?.join("avatars");
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir)
 }

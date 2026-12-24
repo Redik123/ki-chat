@@ -139,6 +139,11 @@ fn parser_lockfile(contenu: &str) -> Option<Lockfile> {
 }
 
 pub(crate) fn lire_lockfile() -> Option<Lockfile> {
+    // Le client Riot est celui de l'utilisateur : un ki-chat de test ne
+    // raconte pas ses parties, ni ne lit son compte.
+    if crate::essai::actif() {
+        return None;
+    }
     let base = std::env::var_os("LOCALAPPDATA")?;
     let chemin = std::path::PathBuf::from(base)
         .join("Riot Games")

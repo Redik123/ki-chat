@@ -118,9 +118,9 @@ mod natif {
     const APRES_FORCE: Duration = Duration::from_secs(5);
 
     /// Les noms des objets partagés. Ceux de la session sont ceux de la
-    /// 0.1.44 — une 0.1.44 et une 0.1.45 se reconnaissent ; les tests
-    /// prennent les leurs, pour ne jamais sonner le vrai ki-chat de la
-    /// machine.
+    /// 0.1.44 — une 0.1.44 et une 0.1.45 se reconnaissent ; les tests et le
+    /// ki-chat de test (`essai`) prennent les leurs, pour ne jamais sonner le
+    /// vrai ki-chat de la machine.
     pub struct Noms {
         verrou: HSTRING,
         reveil: HSTRING,
@@ -130,7 +130,7 @@ mod natif {
 
     impl Noms {
         pub fn session() -> Self {
-            Self::de("ki-chat")
+            Self::de(&crate::essai::racine_des_noms())
         }
 
         pub fn de(racine: &str) -> Self {
@@ -470,7 +470,14 @@ pub fn prendre() -> Demarrage {
             tracing::info!("instance : {ARG_NOUVELLE} — pas de verrou");
             return Demarrage::Premiere(Verrou { mutex: 0, affiche: 0 });
         }
-        natif::prendre(&natif::Noms::session(), natif::ATTENTE)
+        let trouve = natif::prendre(&natif::Noms::session(), natif::ATTENTE);
+        // Un ki-chat de test ne propose pas de fermer les autres : parmi eux,
+        // il y a celui de l'utilisateur. Il se retire.
+        if crate::essai::actif() && matches!(trouve, Demarrage::Bloquee(_)) {
+            tracing::warn!("instance : cet essai tourne déjà et ne répond pas — celui-ci se retire");
+            return Demarrage::DejaLancee;
+        }
+        trouve
     }
     #[cfg(not(windows))]
     {

@@ -249,7 +249,7 @@ pub fn ligne(j: &JeuStatut) -> String {
 }
 
 fn dossier() -> Option<PathBuf> {
-    eframe::storage_dir("ki-chat").map(|d| d.join("valorant"))
+    crate::essai::dossier().map(|d| d.join("valorant"))
 }
 
 /// Le disque si la version du jeu n'a pas changé, sinon les quatre

@@ -129,12 +129,12 @@ pub fn installer() -> Option<PathBuf> {
 /// Chemin du journal, recalculé — pour l'afficher à l'utilisateur sans avoir
 /// à faire voyager celui rendu par [`installer`].
 pub fn chemin_journal() -> Option<PathBuf> {
-    Some(eframe::storage_dir("ki-chat")?.join("ki-chat.log"))
+    Some(crate::essai::dossier()?.join("ki-chat.log"))
 }
 
 /// Chemin du rapport de plantage, à côté du journal.
 pub fn chemin_crash() -> Option<PathBuf> {
-    Some(eframe::storage_dir("ki-chat")?.join("ki-chat.crash"))
+    Some(crate::essai::dossier()?.join("ki-chat.crash"))
 }
 
 /// Le marqueur d'une diffusion en cours, à côté du journal. Posé quand le
@@ -143,7 +143,7 @@ pub fn chemin_crash() -> Option<PathBuf> {
 /// diffusion — ki-chat tué, ou la machine entière (écran bleu), ce que ni
 /// le panic hook ni le journal audio ne peuvent raconter.
 fn chemin_diffusion() -> Option<PathBuf> {
-    Some(eframe::storage_dir("ki-chat")?.join("diffusion.en-cours"))
+    Some(crate::essai::dossier()?.join("diffusion.en-cours"))
 }
 
 /// Pose le marqueur : `quoi` dit avec quel encodeur (« Nvenc », « Auto »,
@@ -175,7 +175,7 @@ pub fn diffusion_interrompue() -> Option<String> {
 /// démarrage suivant, il dit que la session est morte l'enregistreur en
 /// marche — NVENC tournait, comme en diffusion.
 fn chemin_clips() -> Option<PathBuf> {
-    Some(eframe::storage_dir("ki-chat")?.join("clips.en-cours"))
+    Some(crate::essai::dossier()?.join("clips.en-cours"))
 }
 
 pub fn marquer_clips() {
@@ -401,7 +401,7 @@ fn arguments_du_successeur(essais: u32, reduit: bool, retour: Option<Retour>, ar
         suite.push(ARG_RETOUR.to_string());
         suite.push(format!("{}:{}:{}", r.serveur, r.salon.unwrap_or(0), r.vocal.unwrap_or(0)));
     }
-    suite.extend(args.filter(|a| a == "--mcp" || a == crate::instance::ARG_NOUVELLE));
+    suite.extend(args.filter(|a| crate::essai::est_l_argument(a) || a == crate::instance::ARG_NOUVELLE));
     suite
 }
 
@@ -690,6 +690,9 @@ mod tests {
         let suite =
             arguments_du_successeur(1, true, Some(ici), args(&["ki-chat.exe", "--relance", "4", "--mcp", "--nouvelle-instance", "--reduit"]));
         assert_eq!(suite, ["--relance", "1", "--reduit", "--retour", "3:2:7", "--mcp", "--nouvelle-instance"]);
+        // Un essai qui a un nom le garde : sans lui, son successeur
+        // s'ouvrirait dans le profil d'un autre.
+        assert_eq!(arguments_du_successeur(1, false, None, args(&["ki-chat.exe", "--mcp=ana"])), ["--relance", "1", "--mcp=ana"]);
         // Relus par le successeur.
         let relus = std::iter::once("ki-chat.exe".to_string()).chain(suite);
         let relus: Vec<String> = relus.collect();

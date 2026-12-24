@@ -356,7 +356,13 @@ impl Zone {
     /// que `CreationContext` la donne (0 si inconnue : `attacher` plus tard).
     pub fn creer(hwnd: isize, ctx: egui::Context) -> Self {
         let (tx, rx) = mpsc::channel();
-        let plateforme = plateforme::Icone::creer(tx, ctx.clone());
+        // Le ki-chat de test n'a pas d'icône : à côté de l'horloge, on la
+        // prendrait pour celle du vrai. Sa croix ferme donc.
+        let plateforme = if crate::essai::actif() {
+            plateforme::Icone::muette()
+        } else {
+            plateforme::Icone::creer(tx, ctx.clone())
+        };
         let zone = Self::assembler(plateforme, rx, hwnd);
         let v = zone.veille.clone();
         if let Err(e) = std::thread::Builder::new()
@@ -764,7 +770,6 @@ mod plateforme {
         }
 
         /// Sans icône ni barre : pour les essais.
-        #[cfg(test)]
         pub fn muette() -> Self {
             Self {
                 icone: None,
@@ -842,7 +847,6 @@ mod plateforme {
             Self
         }
         pub fn retirer(&mut self) {}
-        #[cfg(test)]
         pub fn muette() -> Self {
             Self
         }
