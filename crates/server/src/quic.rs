@@ -20,13 +20,41 @@ use ki_protocol::{parse_voice_packet, ChatRecord, ClientMsg, ServerMsg, UserId};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::mpsc;
 
-use crate::state::{now_millis, AppState, ConnectedUser};
+use crate::state::{now_millis, Accueil, AppState, ConnectedUser, JetonSas};
 
 /// Longueur maximale d'un motif de modération ou d'une étiquette
 /// d'invitation. Ces chaînes viennent du client et finissent dans un fichier
 /// de journal ainsi que dans l'interface des autres : elles se bornent et se
 /// nettoient comme n'importe quel texte reçu.
 const MAX_REASON: usize = 200;
+
+/// Ce qu'un inconnu peut nous faire garder, par connexion : de quoi
+/// s'identifier, rien de plus. Les vraies bornes viennent une fois qu'on sait
+/// qui parle ([`elargir`] pour un membre, `salle` pour un jeu) — quinn laisse
+/// relever ces deux-là en cours de route, et le client reçoit la suite sans
+/// rien avoir à demander. Un pair qui en envoie davantage d'ici là n'est pas
+/// refusé : il attend.
+const FENETRE_INCONNU: u32 = 16 * 1024;
+/// La première ligne d'un client, `Auth` : pseudo, mot de passe et code
+/// d'invitation, chacun à sa longueur maximale et tous leurs caractères
+/// échappés, en font moins de trois Kio.
+const LIGNE_INCONNU: usize = 8 * 1024;
+/// La poignée de main finie, ou la connexion abandonnée.
+const DELAI_POIGNEE: Duration = Duration::from_secs(10);
+/// Les datagrammes reçus et pas encore lus : ils se lisent à mesure, celui
+/// qui attend est en retard. Une seconde de voix et de son de jeu en fait
+/// trente Kio ; au-delà, les plus vieux partent. Ce réglage-ci ne se change
+/// pas en cours de route.
+const DATAGRAMMES_RECUS: usize = 128 * 1024;
+
+/// Les bornes d'un membre identifié : la place de la vidéo.
+fn elargir(conn: &quinn::Connection) {
+    // Le défaut est ILLIMITÉ : un pair authentifié pouvait faire tamponner
+    // des centaines de Mo par le serveur sans qu'il accepte un seul flux.
+    conn.set_receive_window(quinn::VarInt::from_u32(16 * 1024 * 1024));
+    // Le défaut (100) plafonnerait le relais vidéo à 100 trames en vol.
+    conn.set_max_concurrent_uni_streams(quinn::VarInt::from_u32(256));
+}
 
 /// Le certificat est **reçu** et non chargé ici : il est aussi celui du
 /// partage de fichiers, et le charger de chaque côté en produisait deux
@@ -35,10 +63,22 @@ const MAX_REASON: usize = 200;
 /// puis refusait de redémarrer sur la paire incohérente restée sur le disque.
 pub async fn run(
     state: Arc<AppState>,
-    port: u16,
+    ecoute: std::net::SocketAddr,
     cert: rustls::pki_types::CertificateDer<'static>,
     key: rustls::pki_types::PrivateKeyDer<'static>,
 ) -> anyhow::Result<()> {
+    let endpoint = ouvrir(ecoute, cert, key)?;
+    tracing::info!("QUIC en écoute sur {ecoute}/udp (contrôle + voix)");
+    accueillir(state, endpoint).await;
+    Ok(())
+}
+
+/// Le point d'écoute, réglé.
+pub(crate) fn ouvrir(
+    ecoute: std::net::SocketAddr,
+    cert: rustls::pki_types::CertificateDer<'static>,
+    key: rustls::pki_types::PrivateKeyDer<'static>,
+) -> anyhow::Result<quinn::Endpoint> {
     // *ring*, comme le client (`ki_client_quic::fournisseur_tls`) : rustls
     // 0.23.48 le dit obsolète faute d'échange de clés post-quantique, mais
     // il reste sûr pour l'échange classique ; le passage à aws-lc se fera
@@ -51,11 +91,18 @@ pub async fn run(
         .with_no_client_auth()
         .with_single_cert(vec![cert], key)
         .context("certificat TLS")?;
-    crypto.alpn_protocols = vec![b"ki-chat".to_vec()];
+    // ki-chat, et les jeux qu'il lance : deux protocoles, un seul port. Celui
+    // que la poignée de main retient décide de la suite.
+    crypto.alpn_protocols = vec![b"ki-chat".to_vec(), ki_protocol::ALPN_SALLE.to_vec()];
 
     let mut server_config = quinn::ServerConfig::with_crypto(Arc::new(
         quinn::crypto::rustls::QuicServerConfig::try_from(crypto)?,
     ));
+    // Une arrivée attend ici le temps que la boucle d'accueil la prenne :
+    // quelques microsecondes. Ces files n'ont pas à être profondes.
+    server_config.max_incoming(crate::state::SAS_MAX as usize);
+    server_config.incoming_buffer_size(u64::from(FENETRE_INCONNU));
+    server_config.incoming_buffer_size_total(4 * 1024 * 1024);
     let transport = Arc::get_mut(&mut server_config.transport).expect("transport config unique");
     // L'inactivité tolérée est le plus court des deux délais annoncés. Le PC
     // annonce quinze secondes et bat lui-même toutes les deux (voir le
@@ -70,11 +117,13 @@ pub async fn run(
     // Anti-bufferbloat : le défaut d'1 Mio peut mettre ~2 minutes de voix en
     // file sous congestion. 32 Kio ≈ 1 s d'audio : au-delà, on jette du vieux.
     transport.datagram_send_buffer_size(32 * 1024);
-    // Le défaut est ILLIMITÉ : un pair authentifié pouvait faire tamponner
-    // des centaines de Mo par le serveur sans qu'il accepte un seul flux.
-    transport.receive_window(quinn::VarInt::from_u32(16 * 1024 * 1024));
-    // Le défaut (100) plafonnerait le relais vidéo à 100 trames en vol.
-    transport.max_concurrent_uni_streams(quinn::VarInt::from_u32(256));
+    transport.datagram_receive_buffer_size(Some(DATAGRAMMES_RECUS));
+    // Petit d'abord, large une fois identifié : voir [`elargir`]. Un client
+    // n'ouvre jamais qu'un flux bidirectionnel, celui du contrôle ; un jeu,
+    // de même, un seul fil.
+    transport.receive_window(quinn::VarInt::from_u32(FENETRE_INCONNU));
+    transport.max_concurrent_bidi_streams(quinn::VarInt::from_u32(1));
+    transport.max_concurrent_uni_streams(quinn::VarInt::from_u32(0));
     // Ce que le serveur peut avoir envoyé sans accusé de réception : le
     // défaut (10 Mio) laissait, vers un spectateur dont le lien ne suit pas
     // la vidéo, s'empiler dix secondes de trames périmées — et la voix de
@@ -87,19 +136,47 @@ pub async fn run(
     // tampons pleins, c'est du retard pour chaque paquet de voix.
     transport.congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default()));
 
-    let endpoint = quinn::Endpoint::server(server_config, ([0, 0, 0, 0], port).into())?;
+    let endpoint = quinn::Endpoint::server(server_config, ecoute)?;
     tune_socket();
-    tracing::info!("QUIC en écoute sur le port {port}/udp (contrôle + voix)");
+    Ok(endpoint)
+}
 
+/// La boucle d'accueil : chaque arrivée passe par le sas, puis vit dans sa
+/// tâche.
+pub(crate) async fn accueillir(state: Arc<AppState>, endpoint: quinn::Endpoint) {
+    // Les refus se disent une fois toutes les dix secondes au plus, avec
+    // leur nombre : le journal d'un serveur assailli reste lisible. Sans
+    // adresse : elle peut être celle d'un joueur dont le jeu frappe ici.
+    let mut refus = 0u32;
+    let mut dit: Option<Instant> = None;
     while let Some(incoming) = endpoint.accept().await {
+        let peer = incoming.remote_address().ip();
+        let jeton = match state.sas.accueillir(peer, incoming.remote_address_validated()) {
+            Accueil::Entrer(jeton) => jeton,
+            Accueil::Prouver => {
+                // Déjà prouvée, `retry` rendrait l'arrivée en erreur, et la
+                // lâcher la refuse : rien de plus à faire.
+                let _ = incoming.retry();
+                continue;
+            }
+            Accueil::Refuser => {
+                incoming.refuse();
+                refus += 1;
+                if dit.is_none_or(|d| d.elapsed() >= Duration::from_secs(10)) {
+                    tracing::warn!("sas plein : {refus} connexion(s) refusée(s)");
+                    refus = 0;
+                    dit = Some(Instant::now());
+                }
+                continue;
+            }
+        };
         let state = state.clone();
         tokio::spawn(async move {
-            if let Err(e) = handle_connection(state, incoming).await {
+            if let Err(e) = handle_connection(state, incoming, jeton).await {
                 tracing::debug!("connexion terminée : {e:#}");
             }
         });
     }
-    Ok(())
 }
 
 /// Le marquage DSCP EF et les buffers sont gérés par quinn/OS ; ce point
@@ -117,13 +194,21 @@ async fn read_line<R>(reader: &mut R) -> anyhow::Result<Option<String>>
 where
     R: tokio::io::AsyncBufRead + Unpin,
 {
+    read_line_max(reader, ki_protocol::MAX_LINE).await
+}
+
+/// Comme [`read_line`], avec sa propre borne.
+async fn read_line_max<R>(reader: &mut R, max: usize) -> anyhow::Result<Option<String>>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
     use tokio::io::AsyncReadExt as _;
 
     let mut buf = Vec::new();
-    let limit = ki_protocol::MAX_LINE as u64 + 1;
+    let limit = max as u64 + 1;
     reader.take(limit).read_until(b'\n', &mut buf).await?;
 
-    if buf.len() > ki_protocol::MAX_LINE {
+    if buf.len() > max {
         anyhow::bail!("ligne de contrôle trop longue");
     }
     // Pas de saut de ligne : le flux s'est refermé (éventuellement au
@@ -138,19 +223,32 @@ where
     Ok(Some(String::from_utf8(buf)?))
 }
 
-async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> anyhow::Result<()> {
-    let conn = incoming.await.context("poignée de main QUIC")?;
-    let peer = conn.remote_address().ip();
+/// Le protocole retenu par la poignée de main (ALPN).
+fn protocole_de(conn: &quinn::Connection) -> Option<Vec<u8>> {
+    let donnees = conn.handshake_data()?.downcast::<quinn::crypto::rustls::HandshakeData>().ok()?;
+    donnees.protocol
+}
 
-    // Le sas : place réservée le temps de s'authentifier, rendue par le
-    // `Drop` du jeton — donc sur TOUS les chemins de sortie de la phase 1,
-    // refus et erreurs compris. Sans plafond, une seule adresse pouvait
-    // garer autant de connexions non authentifiées qu'elle voulait.
-    let Some(jeton) = state.sas.entrer(peer) else {
-        tracing::warn!("sas plein pour {peer} : connexion refusée");
-        conn.close(0u32.into(), b"trop de connexions en attente");
+/// Une connexion, de la poignée de main à la fin.
+///
+/// `jeton` : sa place dans le sas, réservée le temps de s'authentifier et
+/// rendue par son `Drop` — donc sur TOUS les chemins de sortie de la phase 1,
+/// refus et erreurs compris.
+async fn handle_connection(
+    state: Arc<AppState>,
+    incoming: quinn::Incoming,
+    jeton: JetonSas,
+) -> anyhow::Result<()> {
+    let conn = tokio::time::timeout(DELAI_POIGNEE, incoming)
+        .await
+        .context("poignée de main trop longue")?
+        .context("poignée de main QUIC")?;
+    if protocole_de(&conn).as_deref() == Some(ki_protocol::ALPN_SALLE) {
+        let relais = &state.jeux.relais;
+        crate::salle::servir(relais, conn, jeton, |partie| crate::jeux::salle_a_change(&state, partie)).await;
         return Ok(());
-    };
+    }
+    let peer = conn.remote_address().ip();
 
     // Le client ouvre le flux de contrôle et parle en premier (Auth).
     //
@@ -169,7 +267,7 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
     let mut lines = BufReader::new(recv);
 
     // --- Phase 1 : authentification ---
-    let first = tokio::time::timeout(Duration::from_secs(10), read_line(&mut lines))
+    let first = tokio::time::timeout(Duration::from_secs(10), read_line_max(&mut lines, LIGNE_INCONNU))
         .await
         .context("délai d'authentification dépassé")?
         .context("flux fermé")?
@@ -344,6 +442,7 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
     }
 
     // --- Phase 2 : enregistrement + tâches ---
+    elargir(&conn);
     use rand::RngExt;
     let voice_token: u64 = rand::rng().random();
     let (raw_tx, mut rx) = mpsc::channel::<crate::state::Line>(crate::state::OUTBOX_CAP);
@@ -487,8 +586,8 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
         journal_parties: true,
         // Et la carte tactique de son salon vocal.
         tactique: true,
-        // Pas encore : le relais des parties arrive avec `jeux.rs`.
-        jeux: false,
+        // Et les parties de jeu de son salon vocal, avec leur relais.
+        jeux: true,
         // Et le fil de la soirée du groupe.
         soiree: true,
         // Et la relecture de son journal des parties.
@@ -554,6 +653,7 @@ async fn handle_connection(state: Arc<AppState>, incoming: quinn::Incoming) -> a
     let _ = tx.send(ServerMsg::MusiqueEtat {
         etat: crate::musique::etat_pour(&state, user_id),
     });
+    crate::jeux::accueillir(&state, user_id, &tx);
 
     // Tâche d'écriture : verse sur le flux de contrôle des lignes **déjà
     // prêtes**.
@@ -1728,6 +1828,8 @@ fn handle_msg(
                 None,
                 &ServerMsg::MessageDeleted { channel, message },
             );
+            // C'était peut-être une invitation à une partie.
+            crate::jeux::message_efface(state, channel, message);
         }
         ClientMsg::EditMessage { message, text } => {
             // Réécrire, c'est écrire : sans ce droit, un membre privé de
@@ -2111,9 +2213,15 @@ fn handle_msg(
                 let _ = tx.send(ServerMsg::TactiqueRefus { message: message.into() });
             }
         }
-        ClientMsg::Jeux { .. } => {
-            let _ = tx.send(ServerMsg::JeuxRefus { message: "ce serveur ne tient pas encore de partie".into() });
-        }
+        ClientMsg::Jeux { action } => match crate::jeux::agir(state, user_id, jeton, action) {
+            Ok(None) => {}
+            Ok(Some(reponse)) => {
+                let _ = tx.send(reponse);
+            }
+            Err(message) => {
+                let _ = tx.send(ServerMsg::JeuxRefus { message: message.into() });
+            }
+        },
         ClientMsg::Musique { commande } => {
             use ki_protocol::CommandeMusique as C;
             // Piloter demande la permission ; chercher et ajouter en fin de
@@ -3082,8 +3190,9 @@ fn handle_msg(
                             // souvent reprendre un compte qui a fuité : la
                             // session ouverte avec l'ancien ne doit pas
                             // survivre. Sauf la sienne propre.
+                            // Ni son jeu, que son ki-chat soit ouvert ou non.
                             if target != actor {
-                                if let Some(cible) = id_of_connected(&state, &target) {
+                                if let Some(cible) = state.accounts.id_de(&target) {
                                     state.congedier(cible, ki_protocol::FERMETURE_MOT_DE_PASSE, "");
                                 }
                             }
@@ -3160,15 +3269,9 @@ fn handle_msg(
                             );
                             // Un compte banni alors qu'il est en ligne s'en
                             // va tout de suite : sans ça, il reste jusqu'à ce
-                            // qu'il se déconnecte de lui-même.
-                            let online = {
-                                let users = state.users.lock().unwrap();
-                                users
-                                    .iter()
-                                    .find(|(_, u)| u.username == target)
-                                    .map(|(id, _)| *id)
-                            };
-                            if let Some(target_id) = online {
+                            // qu'il se déconnecte de lui-même. Son jeu aussi,
+                            // que son ki-chat soit ouvert ou non.
+                            if let Some(target_id) = state.accounts.id_de(&target) {
                                 state.send_to(
                                     target_id,
                                     &ServerMsg::Kicked {
@@ -4202,4 +4305,79 @@ fn refresh_everyone(state: &Arc<AppState>) {
 /// par son numéro.
 fn nom_de_role(state: &AppState, id: ki_protocol::RoleId) -> String {
     state.roles.get(id).map_or_else(|| format!("rôle {id}"), |r| r.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::essai::{client, patienter, serveur, Membre};
+    use crate::state::SAS_MAX_PAR_IP;
+
+    /// Avant de savoir qui parle, le serveur n'accepte aucun flux de média ;
+    /// le membre identifié en a, sans rien demander.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn les_bornes_s_elargissent_une_fois_identifie() {
+        let s = serveur("bornes");
+        let endpoint = client(Some(b"ki-chat"), Duration::from_secs(15));
+        let conn = patienter("la poignée de main", endpoint.connect(s.addr, "ki-chat").unwrap()).await.unwrap();
+        let ouvert = tokio::time::timeout(Duration::from_millis(300), conn.open_uni()).await;
+        assert!(ouvert.is_err(), "un inconnu n'ouvre pas de flux vidéo");
+        // Ce qu'il envoie quand même s'arrête à la fenêtre, et le serveur
+        // tient bon.
+        let (mut envoi, _recv) = conn.open_bi().await.unwrap();
+        let trop = vec![b'x'; 4 * 1024 * 1024];
+        let _ = tokio::time::timeout(Duration::from_millis(300), envoi.write_all(&trop)).await;
+        let recus = conn.stats().frame_tx.stream;
+        assert!(recus < 200, "{recus} trames parties : la fenêtre ne retient rien");
+
+        let membre = Membre::entrer(s.addr, "kevin").await;
+        patienter("un flux vidéo", membre.conn.open_uni()).await.unwrap();
+    }
+
+    /// Le sas presque plein demande à chacun de prouver son adresse (`Retry`)
+    /// : un client ordinaire le fait de lui-même et entre. Plein, il refuse ;
+    /// une place rendue, on entre de nouveau.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn on_entre_encore_quand_le_sas_se_remplit() {
+        let s = serveur("sas");
+        let ip = s.addr.ip();
+        let mut places: Vec<_> = (1..SAS_MAX_PAR_IP).map(|_| s.state.sas.entrer(ip).unwrap()).collect();
+        let membre = Membre::entrer(s.addr, "kevin").await;
+        assert!(membre.id > 0);
+        assert_eq!(s.state.sas.en_attente(ip), SAS_MAX_PAR_IP - 1, "identifié, il a rendu sa place");
+
+        places.push(s.state.sas.entrer(ip).unwrap());
+        let endpoint = client(Some(b"ki-chat"), Duration::from_secs(15));
+        let refus = patienter("le refus", endpoint.connect(s.addr, "ki-chat").unwrap()).await.unwrap_err();
+        assert!(matches!(refus, quinn::ConnectionError::ConnectionClosed(_)), "{refus:?}");
+
+        places.pop();
+        Membre::entrer(s.addr, "nono").await;
+    }
+
+    /// Un jeu annonce toujours `ki-salle` comme nom de serveur. Il doit
+    /// recevoir le certificat que ki-chat a épinglé : son code en porte
+    /// l'empreinte, et il n'en accepte pas d'autre.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn un_jeu_recoit_le_certificat_de_ki_chat() {
+        let s = serveur("certificat");
+        let (attendu, _) = load_or_create_cert(&s.state.data_dir).unwrap();
+        for (alpn, nom) in [(&b"ki-chat"[..], "ki-chat"), (ki_protocol::ALPN_SALLE, "ki-salle")] {
+            let endpoint = client(Some(alpn), Duration::from_secs(6));
+            let conn = patienter("la poignée de main", endpoint.connect(s.addr, nom).unwrap()).await.unwrap();
+            let recu = conn.peer_identity().unwrap().downcast::<Vec<rustls::pki_types::CertificateDer>>().unwrap();
+            assert_eq!(recu[0], attendu, "{nom}");
+        }
+    }
+
+    /// Un protocole que le serveur ne parle pas, ou pas de protocole du tout :
+    /// la poignée de main échoue.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sans_protocole_connu_on_n_entre_pas() {
+        let s = serveur("alpn");
+        for alpn in [None, Some(b"h3".as_slice())] {
+            let endpoint = client(alpn, Duration::from_secs(15));
+            assert!(patienter("le refus", endpoint.connect(s.addr, "ki-chat").unwrap()).await.is_err(), "{alpn:?}");
+        }
+    }
 }

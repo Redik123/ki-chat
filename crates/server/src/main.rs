@@ -5,6 +5,10 @@
 //!   KI_TOKEN            jeton d'accès partagé (obligatoire en prod)
 //!   KI_HTTP_PORT        port HTTP (partage de fichiers, défaut 8080)
 //!   KI_UDP_PORT         port QUIC (contrôle + voix, défaut 9987)
+//!   KI_ECOUTE           adresse IP sur laquelle le serveur écoute, pour toutes
+//!                       ses écoutes : QUIC, HTTPS et l'écoute publique (défaut
+//!                       0.0.0.0, toutes les cartes réseau IPv4) ; 127.0.0.1
+//!                       pour un serveur d'essai que personne d'autre ne voit
 //!   KI_DATA_DIR         dossier de persistance (défaut ./data)
 //!   KI_SAUVEGARDES      0 : pas d'instantané automatique de data/ (défaut :
 //!                       un par nuit dans data/sauvegardes/, et un avant
@@ -60,9 +64,12 @@ mod channels;
 mod claude;
 mod clips;
 mod diag;
+#[cfg(test)]
+mod essai;
 mod export;
 mod files;
 mod history;
+mod jeux;
 mod limites_http;
 mod lus;
 mod pokes;
@@ -79,6 +86,7 @@ mod quic;
 mod relance;
 mod reseau;
 mod roles;
+mod salle;
 mod sauvegarde;
 mod state;
 mod store;
@@ -144,6 +152,7 @@ async fn main() -> anyhow::Result<()> {
     };
     let http_port: u16 = env_port("KI_HTTP_PORT", 8080);
     let udp_port: u16 = env_port("KI_UDP_PORT", 9987);
+    let ecoute = adresse_d_ecoute(std::env::var("KI_ECOUTE").ok().as_deref())?;
     let data_dir = std::env::var("KI_DATA_DIR").unwrap_or_else(|_| "data".into());
     let files_quota = files::Quota {
         max_bytes: env_u64("KI_FILES_MAX_BYTES", files::DEFAULT_MAX_BYTES),
@@ -192,7 +201,7 @@ async fn main() -> anyhow::Result<()> {
     let (quic_cert, quic_key) = (cert.clone(), key.clone_key());
     let arret_state = state.clone();
     tokio::spawn(async move {
-        match quic::run(quic_state, udp_port, quic_cert, quic_key).await {
+        match quic::run(quic_state, SocketAddr::new(ecoute, udp_port), quic_cert, quic_key).await {
             Ok(()) => tracing::error!("transport QUIC terminé sans erreur — arrêt"),
             Err(e) => tracing::error!("transport QUIC arrêté : {e:#}"),
         }
@@ -211,6 +220,7 @@ async fn main() -> anyhow::Result<()> {
             // Ceux qui sont là apprennent pourquoi la connexion tombe, avant
             // qu'elle tombe : le temps que la ligne parte.
             state.broadcast_all(&ki_protocol::ServerMsg::Info { message: relance::AVIS_ARRET.into() });
+            jeux::tout_fermer(&state);
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
             quitter(&state, 0).await;
         });
@@ -249,6 +259,7 @@ async fn main() -> anyhow::Result<()> {
     // Les tables de cartes des salons vocaux : le tour qui expire, l'absent
     // qui ne revient pas.
     tokio::spawn(cartes::boucle(state.clone()));
+    tokio::spawn(jeux::boucle(state.clone()));
     // Le débit réseau du tableau de bord : un petit fichier du noyau relu
     // toutes les cinq secondes, rien sur le chemin des paquets.
     tokio::spawn(reseau::boucle(state.clone()));
@@ -516,7 +527,7 @@ async fn main() -> anyhow::Result<()> {
         .merge(porte::routes(mandataire_web()))
         .with_state(state);
 
-    let addr = SocketAddr::from(([0, 0, 0, 0], http_port));
+    let addr = SocketAddr::new(ecoute, http_port);
     tracing::info!(
         "ki-chat en écoute : QUIC {udp_port}/udp (contrôle + voix), fichiers HTTPS {addr}"
     );
@@ -532,7 +543,7 @@ async fn main() -> anyhow::Result<()> {
     // Les deux partagent un même plafond de connexions, posé sous TLS, et
     // hyper reçoit son horloge (voir `limites_http`).
     let limiteur = limites_http::Limiteur::default();
-    ecouter_publique(app.clone(), env_port("KI_TLS_PORT", 8443), limiteur.clone());
+    ecouter_publique(app.clone(), SocketAddr::new(ecoute, env_port("KI_TLS_PORT", 8443)), limiteur.clone());
     let mut serveur = axum_server::bind_rustls(addr, tls).map(|rustls| rustls.acceptor(limiteur));
     limites_http::borner(serveur.http_builder());
     serveur
@@ -585,7 +596,7 @@ const TLS_REESSAI: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// illisibles ou port pris, le journal le dit et le serveur continue sur
 /// son écoute principale — les portes y restent joignables, avec
 /// l'avertissement du navigateur.
-fn ecouter_publique(app: Router, port: u16, limiteur: limites_http::Limiteur) {
+fn ecouter_publique(app: Router, addr: SocketAddr, limiteur: limites_http::Limiteur) {
     let variable = |nom: &str| std::env::var(nom).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
     let (cert, key) = match (variable("KI_TLS_CERT"), variable("KI_TLS_KEY")) {
         (Some(cert), Some(key)) => (cert, key),
@@ -621,7 +632,6 @@ fn ecouter_publique(app: Router, port: u16, limiteur: limites_http::Limiteur) {
                 }
             }
         };
-        let addr = SocketAddr::from(([0, 0, 0, 0], port));
         tracing::info!(
             "écoute HTTPS publique {addr} avec le certificat {cert} (relu toutes les {} min)",
             TLS_RELECTURE.as_secs() / 60
@@ -724,6 +734,16 @@ fn purger_en_boucle(state: &Arc<AppState>, root: std::path::PathBuf, quota: file
     });
 }
 
+/// L'adresse de toutes les écoutes (`KI_ECOUTE`). Illisible, le serveur
+/// s'arrête : qui la pose veut se restreindre, et retomber sur « toutes les
+/// cartes réseau » ferait en silence le contraire de ce qu'il a demandé.
+fn adresse_d_ecoute(valeur: Option<&str>) -> anyhow::Result<IpAddr> {
+    match valeur.map(str::trim).filter(|v| !v.is_empty()) {
+        None => Ok(IpAddr::from([0, 0, 0, 0])),
+        Some(v) => v.parse().map_err(|_| anyhow::anyhow!("KI_ECOUTE doit être une adresse IP, sans port : « {v} » n'en est pas une")),
+    }
+}
+
 fn env_port(var: &str, default: u16) -> u16 {
     std::env::var(var)
         .ok()
@@ -736,4 +756,20 @@ fn env_u64(var: &str, default: u64) -> u64 {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(default)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn l_adresse_d_ecoute() {
+        let toutes = IpAddr::from([0, 0, 0, 0]);
+        assert_eq!(adresse_d_ecoute(None).unwrap(), toutes);
+        assert_eq!(adresse_d_ecoute(Some("  ")).unwrap(), toutes, "vide, comme absente");
+        assert_eq!(adresse_d_ecoute(Some(" 127.0.0.1 ")).unwrap(), IpAddr::from([127, 0, 0, 1]));
+        assert!(adresse_d_ecoute(Some("::1")).unwrap().is_ipv6());
+        assert!(adresse_d_ecoute(Some("127.0.0.1:9987")).is_err());
+        assert!(adresse_d_ecoute(Some("localhost")).is_err());
+    }
 }

@@ -624,24 +624,34 @@ pub fn secret_eq(a: &str, b: &str) -> bool {
             == 0
 }
 
-/// Connexions arrivées mais pas encore authentifiées, comptées par adresse.
+/// Connexions arrivées mais pas encore identifiées, comptées par adresse et
+/// en tout.
 ///
-/// Le délai de dix secondes de la phase d'authentification ne couvrait que la
-/// **première ligne** — pas l'ouverture du flux qui la porte. Une connexion
-/// qui ne demandait jamais de flux bidirectionnel restait donc parquée
-/// indéfiniment, et les keep-alives de QUIC empêchaient l'expiration
-/// d'inactivité de jouer. Des dizaines de milliers de connexions sans
-/// authentification, pour le prix d'autant de poignées de main.
-///
-/// Deux verrous répondent, et ils sont complémentaires : un délai autour de
-/// l'ouverture du flux (voir `quic.rs`), et ce plafond-ci, qui borne ce qu'une
-/// seule adresse peut faire attendre en même temps.
-#[derive(Default)]
+/// Une place se prend **avant** la poignée de main, et se rend dès que l'on
+/// sait qui parle : un compte par son mot de passe, un jeu par son billet
+/// (voir `salle`) — tous passent par cette même porte. Les délais de `quic.rs`
+/// bornent chaque étape de la traversée ; ce plafond-ci borne combien la font
+/// en même temps.
 pub struct Sas {
-    en_attente: Mutex<HashMap<std::net::IpAddr, u32>>,
+    en_attente: Mutex<Attente>,
+    /// Combien, en tout et d'une même adresse.
+    max: u32,
+    max_par_ip: u32,
 }
 
-/// Connexions non authentifiées tolérées d'une même adresse, en même temps.
+impl Default for Sas {
+    fn default() -> Self {
+        Self::borne(SAS_MAX, SAS_MAX_PAR_IP)
+    }
+}
+
+#[derive(Default)]
+struct Attente {
+    par_adresse: HashMap<std::net::IpAddr, u32>,
+    total: u32,
+}
+
+/// Connexions non identifiées tolérées d'une même adresse, en même temps.
 ///
 /// Généreux à dessein : trente joueurs derrière la box d'un même foyer ou
 /// d'un cybercafé partagent une adresse publique, et le client ouvre en plus
@@ -650,53 +660,94 @@ pub struct Sas {
 ///
 /// Il ne borne que la traversée du sas, qui dure au plus le délai
 /// d'authentification : une fois entré, on ne compte plus.
-pub(crate) const SAS_MAX_PAR_IP: u32 = 32;
+pub(crate) const SAS_MAX_PAR_IP: u32 = 48;
+/// Et toutes adresses confondues : ce que le serveur accepte de tenir pour
+/// des inconnus. Un serveur de quelques dizaines de membres qui reviennent
+/// tous d'un coup après un redémarrage en est loin.
+pub(crate) const SAS_MAX: u32 = 512;
+/// Au-delà, une adresse qui n'a pas prouvé qu'elle est la sienne doit le
+/// faire (paquet `Retry` de QUIC) : un aller-retour de plus, que tout client
+/// QUIC fait de lui-même, et le serveur ne retient rien en l'attendant. En
+/// temps ordinaire personne ne le paie.
+const SAS_SANS_PREUVE: u32 = 32;
+/// La même chose pour une seule adresse : bien en deçà de sa part, pour que
+/// des paquets envoyés sous l'adresse d'un autre ne la lui prennent pas.
+const SAS_SANS_PREUVE_PAR_IP: u32 = 8;
+
+/// Ce que le sas répond à une connexion qui se présente.
+pub enum Accueil {
+    Entrer(JetonSas),
+    /// Qu'elle prouve d'abord son adresse.
+    Prouver,
+    Refuser,
+}
 
 impl Sas {
-    /// Fait entrer une connexion, ou refuse si l'adresse en fait déjà trop
-    /// attendre. Le jeton rendu libère la place en tombant — c'est ce qui
-    /// garantit que tous les chemins de sortie de l'authentification, y
-    /// compris les refus et les erreurs, rendent leur place.
+    pub fn borne(max: u32, max_par_ip: u32) -> Self {
+        Self { en_attente: Default::default(), max, max_par_ip }
+    }
+
+    /// Fait entrer une connexion, ou refuse si son adresse — ou tout le
+    /// monde ensemble — en fait déjà trop attendre. Le jeton rendu libère la
+    /// place en tombant : c'est ce qui garantit que tous les chemins de
+    /// sortie de l'authentification, y compris les refus et les erreurs,
+    /// rendent leur place.
     pub fn entrer(self: &Arc<Self>, ip: std::net::IpAddr) -> Option<JetonSas> {
-        let mut en_attente = self.en_attente.lock().unwrap();
-        let place = en_attente.entry(ip).or_insert(0);
-        if *place >= SAS_MAX_PAR_IP {
-            return None;
+        match self.accueillir(ip, true) {
+            Accueil::Entrer(jeton) => Some(jeton),
+            _ => None,
         }
-        *place += 1;
-        Some(JetonSas {
-            sas: self.clone(),
-            ip,
-        })
+    }
+
+    /// Comme [`Self::entrer`], pour une connexion dont l'adresse est
+    /// peut-être encore à prouver.
+    pub fn accueillir(self: &Arc<Self>, ip: std::net::IpAddr, prouvee: bool) -> Accueil {
+        let cle = cle_d_adresse(ip);
+        let mut attente = self.en_attente.lock().unwrap();
+        let la = attente.par_adresse.get(&cle).copied().unwrap_or(0);
+        if attente.total >= self.max || la >= self.max_par_ip {
+            return Accueil::Refuser;
+        }
+        if !prouvee && (attente.total >= SAS_SANS_PREUVE || la >= SAS_SANS_PREUVE_PAR_IP) {
+            return Accueil::Prouver;
+        }
+        attente.par_adresse.insert(cle, la + 1);
+        attente.total += 1;
+        Accueil::Entrer(JetonSas { sas: self.clone(), cle })
     }
 
     #[cfg(test)]
-    fn en_attente(&self, ip: std::net::IpAddr) -> u32 {
-        self.en_attente
-            .lock()
-            .unwrap()
-            .get(&ip)
-            .copied()
-            .unwrap_or(0)
+    pub(crate) fn en_attente(&self, ip: std::net::IpAddr) -> u32 {
+        self.en_attente.lock().unwrap().par_adresse.get(&cle_d_adresse(ip)).copied().unwrap_or(0)
+    }
+}
+
+/// L'adresse telle qu'on la compte. En IPv6, un foyer reçoit au moins un
+/// préfixe de 64 bits : c'est lui qui vaut une adresse IPv4.
+fn cle_d_adresse(ip: std::net::IpAddr) -> std::net::IpAddr {
+    match ip.to_canonical() {
+        std::net::IpAddr::V6(v6) => std::net::Ipv6Addr::from_bits(v6.to_bits() & !(u128::MAX >> 64)).into(),
+        v4 => v4,
     }
 }
 
 /// Place occupée dans le sas, rendue à la destruction.
 pub struct JetonSas {
     sas: Arc<Sas>,
-    ip: std::net::IpAddr,
+    cle: std::net::IpAddr,
 }
 
 impl Drop for JetonSas {
     fn drop(&mut self) {
-        let mut en_attente = self.sas.en_attente.lock().unwrap();
-        if let Some(place) = en_attente.get_mut(&self.ip) {
+        let mut attente = self.sas.en_attente.lock().unwrap();
+        attente.total = attente.total.saturating_sub(1);
+        if let Some(place) = attente.par_adresse.get_mut(&self.cle) {
             *place = place.saturating_sub(1);
             // L'entrée disparaît avec la dernière connexion : sans ça, la
             // table garderait une ligne par adresse ayant jamais touché le
             // serveur, ce qui est une fuite lente mais sûre.
             if *place == 0 {
-                en_attente.remove(&self.ip);
+                attente.par_adresse.remove(&self.cle);
             }
         }
     }
@@ -758,7 +809,7 @@ pub struct AppState {
     pub meta: ServerMeta,
     /// Limiteur des tentatives d'authentification.
     pub throttle: Throttle,
-    /// Plafond des connexions non authentifiées, par adresse.
+    /// Plafond des connexions pas encore identifiées.
     pub sas: Arc<Sas>,
     /// Bornes du partage de fichiers (plafond global, durée de vie).
     pub files_quota: crate::files::Quota,
@@ -809,6 +860,8 @@ pub struct AppState {
     pub cartes: crate::cartes::Cartes,
     /// Les cartes tactiques, une par salon vocal. En mémoire seulement.
     pub tactique: crate::tactique::Tactiques,
+    /// Les parties de jeu, une par salon vocal, et le relais qui les porte.
+    pub jeux: crate::jeux::Jeux,
     /// Les jetons des hachages Argon2id : voir [`ARGON2_SIMULTANES`].
     pub argon2: Arc<tokio::sync::Semaphore>,
     /// Les comptes expulsés il y a peu, tenus dehors jusqu'à l'échéance.
@@ -882,6 +935,7 @@ impl AppState {
             portes: Default::default(),
             cartes: Default::default(),
             tactique: Default::default(),
+            jeux: Default::default(),
             argon2: Arc::new(tokio::sync::Semaphore::new(ARGON2_SIMULTANES)),
             expulsions: Mutex::new(HashMap::new()),
             envois_http: Arc::new(tokio::sync::Semaphore::new(
@@ -1017,6 +1071,9 @@ impl AppState {
         crate::cartes::accorder(self);
         // Et la carte tactique de même : ses traits suivent leurs auteurs.
         crate::tactique::accorder(self);
+        // La partie du salon se montre à l'arrivant ; elle ne finit pas avec
+        // lui.
+        crate::jeux::accorder(self);
     }
 
     /// Vrai si le salon existe **et** est de la nature attendue : on ne
@@ -1318,6 +1375,7 @@ impl AppState {
         for jeton in &autres {
             self.remove_session(user_id, Some(*jeton), code, motif);
         }
+        crate::jeux::couper(self, user_id, Some(garde));
         autres.len()
     }
 
@@ -1833,8 +1891,12 @@ impl AppState {
     /// fermait dans la foulée : la ligne n'était jamais écrite. Le client ne
     /// voyait qu'une coupure, se reconnectait dans la seconde — et une
     /// expulsion ne durait qu'une seconde.
+    ///
+    /// Son jeu, s'il en a un d'ouvert, est coupé de même — y compris quand
+    /// son ki-chat, lui, n'est plus connecté.
     pub fn congedier(&self, user_id: UserId, code: u32, motif: &str) {
         self.remove_session(user_id, None, code, motif);
+        crate::jeux::couper(self, user_id, None);
     }
 
     fn remove_session(&self, user_id: UserId, only_if_token: Option<u64>, code: u32, motif: &str) {
@@ -2220,6 +2282,50 @@ mod tests {
         drop(jetons);
         assert_eq!(sas.en_attente(ip), 0, "la table ne doit rien retenir");
         assert!(sas.entrer(ip).is_some(), "la place est rendue");
+    }
+
+    /// Peu de monde : on entre sans rien prouver. Passé quelques places, une
+    /// adresse doit montrer qu'elle est la sienne ; et le tout a une fin.
+    #[test]
+    fn le_sas_demande_une_preuve_quand_il_se_remplit() {
+        let sas = Arc::new(Sas::default());
+        let adresse = |n: u32| std::net::IpAddr::from(std::net::Ipv4Addr::from_bits(0xc633_6400 + n));
+        let entrer = |n, prouvee| match sas.accueillir(adresse(n), prouvee) {
+            Accueil::Entrer(jeton) => Ok(jeton),
+            Accueil::Prouver => Err("prouver"),
+            Accueil::Refuser => Err("refuser"),
+        };
+        let mut jetons: Vec<_> = (0..SAS_SANS_PREUVE_PAR_IP).map(|_| entrer(0, false).unwrap()).collect();
+        assert_eq!(entrer(0, false).err(), Some("prouver"), "cette adresse-ci en a déjà beaucoup");
+        jetons.push(entrer(0, true).unwrap());
+        // Les autres entrent encore sans preuve, jusqu'à ce que le sas entier
+        // se remplisse.
+        let mut n = 1;
+        while (jetons.len() as u32) < SAS_SANS_PREUVE {
+            jetons.push(entrer(n, false).unwrap());
+            n += 1;
+        }
+        assert_eq!(entrer(n, false).err(), Some("prouver"));
+        while (jetons.len() as u32) < SAS_MAX {
+            jetons.push(entrer(n, true).unwrap());
+            n += 1;
+        }
+        assert_eq!(entrer(n, true).err(), Some("refuser"), "plein pour tout le monde");
+        jetons.pop();
+        assert!(entrer(n, true).is_ok(), "une place rendue se reprend");
+        drop(jetons);
+        assert!(entrer(n, false).is_ok(), "vide, il ne demande plus rien");
+    }
+
+    /// Deux adresses du même foyer IPv6 comptent pour une.
+    #[test]
+    fn le_sas_compte_une_ipv6_par_foyer() {
+        let sas = Arc::new(Sas::default());
+        let _jeton = sas.entrer("2001:db8:1:2::7".parse().unwrap()).unwrap();
+        assert_eq!(sas.en_attente("2001:db8:1:2:aaaa::1".parse().unwrap()), 1);
+        assert_eq!(sas.en_attente("2001:db8:1:3::7".parse().unwrap()), 0);
+        let _v4 = sas.entrer("::ffff:203.0.113.7".parse().unwrap()).unwrap();
+        assert_eq!(sas.en_attente("203.0.113.7".parse().unwrap()), 1);
     }
 
     /// Médailles et journal des parties, redits à chaque connexion, vidaient

@@ -794,6 +794,11 @@ impl Accounts {
         inner.users.iter().find(|(_, u)| u.id == user_id).map(|(nom, _)| nom.clone())
     }
 
+    /// L'identifiant d'un compte, par pseudo, connecté ou non.
+    pub fn id_de(&self, username: &str) -> Option<UserId> {
+        self.inner.lock().unwrap().users.get(username).map(|u| u.id)
+    }
+
     /// Photo de profil d'un compte, par identifiant.
     pub fn avatar_of(&self, user_id: UserId) -> Option<String> {
         let inner = self.inner.lock().unwrap();
