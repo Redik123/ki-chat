@@ -586,8 +586,8 @@ async fn handle_connection(
         journal_parties: true,
         // Et la carte tactique de son salon vocal.
         tactique: true,
-        // Pas encore : le relais des parties arrive avec `jeux.rs`.
-        jeux: false,
+        // Et les parties de jeu de son salon vocal, avec leur relais.
+        jeux: true,
         // Et le fil de la soirée du groupe.
         soiree: true,
         // Et la relecture de son journal des parties.

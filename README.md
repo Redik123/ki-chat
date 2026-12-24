@@ -47,6 +47,7 @@ Serveur de chat privé façon Discord, 100 % Rust, taillé pour le jeu entre ami
 - **Intégration VALORANT** : Statut en jeu en direct (partie en cours, score, carte, taille d'escouade) lu en lecture seule sur le client Riot local ; fiches de joueurs qui s'accumulent (soixante matchs, cent points de RR) avec courbe de progression, ADR, KAST, premiers sangs, clutchs, agents et cartes ; page du groupe en onglets avec records, classement triable, fil des matchs joués ensemble, duos et heures de jeu ; boutique de skins du jour et **fil de jeu automatique** annonçant les victoires dans le salon textuel.
 - **Bot musique de groupe** : Membre virtuel pilotable par une bannière épurée au-dessus du chat. Recherche YouTube/SoundCloud sans publicité, streaming Opus direct par le serveur (aucun fichier temporaire sur disque ni chez le client), playlists partagées, mise en pause automatique en salon vide et reprise après redémarrage.
 - **Soundboard** : Des sons à la touche (un clic, ou les touches 1 à 9), entendus par tout le salon vocal — mixés à la voix, ou seuls micro fermé, sans rien de plus dans le protocole. Chacun dépose ses .wav ou .mp3 (30 s au plus) dans son dossier `sons\soundboard`.
+- **Jeux du salon vocal** : Un membre héberge une partie sur son PC, les autres du salon la rejoignent, ou ceux qu'une fiche postée dans un salon textuel y invite. Le serveur fait passer les paquets des jeux sans les lire, par le port de ki-chat : personne n'ouvre de port chez soi.
 - **Souveraineté & Respect de la vie privée** : Tout est chiffré en transit (QUIC TLS 1.3), et la voix et la vidéo le sont une seconde fois en XChaCha20-Poly1305 ; **ce n'est pas du bout en bout** : le serveur distribue ces clés et les détient (il en a besoin pour le bot musique et la voix des invités web). La confidentialité d'un salon privé repose donc sur le serveur, qui est le vôtre. Mots de passe hachés en Argon2id, secrets protégés par le coffre natif du système (DPAPI Windows / Trousseau macOS). Zéro pistage, zéro télémétrie commerciale.
 
 ---
@@ -295,6 +296,8 @@ Le protocole repose sur une unique connexion QUIC par client :
 - **Flux unidirectionnels par trame vidéo** : Évite le blocage de tête de ligne entre images successives du partage d'écran.
 - **Migration de connexion** : Basculez d'une connexion Wi-Fi à un câble Ethernet (ou partage 4G/5G) sans déconnexion ni coupure vocale.
 
+Les jeux du salon vocal se connectent au même port, sous un autre protocole (ALPN `ki-salle/1`) : un billet remis par ki-chat leur ouvre une partie, et rien d'autre. Leur trafic a son propre plafond, sous celui de la voix.
+
 ### Mesurer la charge (ki-load & benchmarks)
 
 Pour valider le comportement du serveur sans mobiliser 30 personnes réelles :
@@ -302,6 +305,9 @@ Pour valider le comportement du serveur sans mobiliser 30 personnes réelles :
 ```bash
 # Simuler 30 clients virtuels avec connexions réelles, authentification et voix chiffrée
 cargo run --release -p ki-load -- 127.0.0.1 --clients 30 --invite "$KI_TOKEN" --secondes 60 --muets 20
+
+# Une partie de jeu à huit, sans jeu : 25 Ko/s vers chaque invité, par le relais du serveur
+cargo run --release -p ki-load --example partie_jeux -- 127.0.0.1 --invite "$KI_TOKEN" --salon 101 --invites 7 --octets 625 --secondes 60
 
 # Benchmarks des chemins critiques audio et protocole
 cargo bench -p ki-voice
