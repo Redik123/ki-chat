@@ -201,7 +201,7 @@ pub(crate) const PLATEFORME: &str = "linux";
 pub(crate) const PRIS_EN_CHARGE: bool = cfg!(windows);
 
 /// GitHub et les autres refusent les requêtes sans agent identifié.
-const AGENT: &str = concat!("ki-chat/", env!("CARGO_PKG_VERSION"));
+pub(crate) const AGENT: &str = concat!("ki-chat/", env!("CARGO_PKG_VERSION"));
 
 /// Où vivent les modules. Le ki-chat de test (`--mcp`) a les siens, à part.
 pub(crate) fn racine() -> Option<PathBuf> {

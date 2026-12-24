@@ -24,6 +24,7 @@ mod graphes;
 mod icons;
 mod images;
 mod instance;
+mod bibliotheque;
 mod jeux;
 mod loupedeck;
 // Le serveur de test pour Claude : jamais dans une version publiée.
