@@ -279,12 +279,13 @@ struct Membre {
 }
 
 impl Membre {
-    /// Il n'est plus dans la salle : sa tâche l'apprend, et ferme.
+    /// Il n'est plus dans la salle : sa tâche l'apprend, et ferme. La raison
+    /// d'abord : sa file finie, sa tâche la lit aussitôt.
     fn sortir(&self, raison: Raison, vider: bool) {
-        let _ = self.file.send(Envoi::Fin);
         if let Some(fin) = self.fin.lock().unwrap().take() {
             let _ = fin.send(Fin { raison, vider });
         }
+        let _ = self.file.send(Envoi::Fin);
     }
 }
 

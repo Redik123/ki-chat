@@ -201,6 +201,17 @@ impl Membre {
     }
 }
 
+/// Le nombre avec lequel le relais a fermé, sans un mot.
+fn raison_de(fin: quinn::ConnectionError) -> u8 {
+    match fin {
+        quinn::ConnectionError::ApplicationClosed(f) => {
+            assert!(f.reason.is_empty());
+            f.error_code.into_inner() as u8
+        }
+        autre => panic!("fermé autrement : {autre:?}"),
+    }
+}
+
 /// Un jeu d'essai, réduit au protocole de salle : des trames `longueur u32,
 /// type u8, corps`, et des datagrammes.
 #[derive(Debug)]
@@ -218,14 +229,22 @@ impl Jeu {
     }
 
     pub async fn par(endpoint: quinn::Endpoint, addr: SocketAddr) -> Self {
+        Self::ouvrir(endpoint, addr).await.unwrap()
+    }
+
+    /// Connecté, son fil ouvert. Le relais peut fermer dès la poignée de main,
+    /// avant même le fil : c'est un refus comme un autre, avec sa raison.
+    async fn ouvrir(endpoint: quinn::Endpoint, addr: SocketAddr) -> Result<Self, u8> {
         let conn = patienter("la poignée de main", endpoint.connect(addr, "ki-salle").unwrap()).await.unwrap();
-        let (envoi, recu) = patienter("le fil", conn.open_bi()).await.unwrap();
-        Self { conn, envoi, recu, _endpoint: endpoint }
+        match patienter("le fil", conn.open_bi()).await {
+            Ok((envoi, recu)) => Ok(Self { conn, envoi, recu, _endpoint: endpoint }),
+            Err(e) => Err(raison_de(e)),
+        }
     }
 
     /// Montre son billet. Rend son numéro, ou la raison du refus.
     pub async fn entrer(addr: SocketAddr, billet: &[u8]) -> Result<(Self, u16), u8> {
-        let mut jeu = Self::connecter(addr).await;
+        let mut jeu = Self::ouvrir(client(Some(ki_protocol::ALPN_SALLE), Duration::from_secs(6)), addr).await?;
         let trame = [&33u32.to_be_bytes()[..], &[0x01], billet].concat();
         let _ = jeu.envoi.write_all(&trame).await;
         match jeu.trame().await {
@@ -279,13 +298,7 @@ impl Jeu {
 
     /// Le nombre avec lequel le relais a fermé.
     pub async fn fermeture(&mut self) -> u8 {
-        match patienter("la fermeture", self.conn.closed()).await {
-            quinn::ConnectionError::ApplicationClosed(f) => {
-                assert!(f.reason.is_empty());
-                f.error_code.into_inner() as u8
-            }
-            autre => panic!("fermé autrement : {autre:?}"),
-        }
+        raison_de(patienter("la fermeture", self.conn.closed()).await)
     }
 
     /// S'en va comme il se doit : le fil fini et lu, puis la connexion.
