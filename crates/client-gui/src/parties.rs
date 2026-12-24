@@ -240,7 +240,11 @@ impl Parties {
         if moi.installee == version {
             if p.phase == PhaseJeux::Ouverte { Acces::Prete } else { Acces::HoteArrive }
         } else if moi.proposee == version {
-            if moi.installee.is_some() { Acces::AMettreAJour } else { Acces::AInstaller }
+            // On n'entre pas chez un hôte dont le jeu n'est pas là : même pour
+            // installer d'abord, le bouton attend.
+            if p.phase != PhaseJeux::Ouverte {
+                Acces::HoteArrive
+            } else if moi.installee.is_some() { Acces::AMettreAJour } else { Acces::AInstaller }
         } else if moi.liste_en_lecture {
             Acces::Verification
         } else if moi.proposee.is_some() {
@@ -440,6 +444,9 @@ mod tests {
         assert_eq!(ici(&p, &a_jour()), None);
         p.recevoir(Some(partie(1, KEVIN, PhaseJeux::Preparation)), MOI);
         assert_eq!(ici(&p, &a_jour()), Some(Acces::HoteArrive));
+        for installee in [None, Some("1.0")] {
+            assert_eq!(ici(&p, &Moi { installee, ..a_jour() }), Some(Acces::HoteArrive));
+        }
         p.recevoir(Some(partie(1, KEVIN, PhaseJeux::Ouverte)), MOI);
         let avec = |installee, proposee, liste_en_lecture| {
             ici(&p, &Moi { installee, proposee, liste_en_lecture, ..a_jour() }).unwrap()
