@@ -558,7 +558,7 @@ fn taille(apercu: &Preview) -> Option<[usize; 2]> {
 
 /// Ramène une image dans `borne` en gardant ses proportions ; ne l'agrandit
 /// jamais.
-fn reduire(image: image::RgbaImage, borne: Option<[u32; 2]>) -> image::RgbaImage {
+pub(crate) fn reduire(image: image::RgbaImage, borne: Option<[u32; 2]>) -> image::RgbaImage {
     let Some([max_l, max_h]) = borne else { return image };
     let (l, h) = image.dimensions();
     if l <= max_l && h <= max_h {

@@ -242,9 +242,19 @@ mod windows_seul {
             .find(|p| p.is_file())
     }
 
+    /// Les réglages de RustDesk : ceux de l'utilisateur, sauf pour un ki-chat
+    /// de test, qui les cherche — et les écrirait — chez lui.
+    fn reglages_rustdesk() -> Option<PathBuf> {
+        let base = if crate::essai::actif() {
+            crate::essai::dossier()?
+        } else {
+            PathBuf::from(std::env::var_os("APPDATA")?)
+        };
+        Some(base.join("RustDesk").join("config"))
+    }
+
     fn fichier_options() -> Option<PathBuf> {
-        let appdata = std::env::var_os("APPDATA")?;
-        Some(PathBuf::from(appdata).join("RustDesk").join("config").join("RustDesk2.toml"))
+        Some(reglages_rustdesk()?.join("RustDesk2.toml"))
     }
 
     /// Le serveur sur lequel RustDesk est réglé sur ce PC, s'il l'est. Il
@@ -445,8 +455,7 @@ mod windows_seul {
     /// Les réglages que RustDesk garde pour un PC distant (taille de la
     /// fenêtre, qualité, clavier…), à côté de `RustDesk2.toml`.
     fn fichier_pair(id: &str) -> Option<PathBuf> {
-        let appdata = std::env::var_os("APPDATA")?;
-        Some(PathBuf::from(appdata).join("RustDesk").join("config").join("peers").join(format!("{id}.toml")))
+        Some(reglages_rustdesk()?.join("peers").join(format!("{id}.toml")))
     }
 
     /// La première fois qu'on aide un PC : le clavier en mode « Traduire »,

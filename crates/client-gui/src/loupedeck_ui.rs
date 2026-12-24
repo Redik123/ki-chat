@@ -221,6 +221,11 @@ impl KiApp {
     /// À chaque image : l'interrupteur, les commandes reçues, et ce que
     /// l'appareil doit montrer.
     pub(crate) fn tick_loupedeck(&mut self, ctx: &egui::Context, voice: &VoiceSnapshot) {
+        // L'appareil branché sert peut-être au ki-chat de l'utilisateur, et ne
+        // se partage pas : un essai n'y touche pas.
+        if crate::essai::actif() {
+            return;
+        }
         let touche_ptt = &self.touche_ptt;
         let l = self.loupedeck.get_or_insert_with(|| {
             let l = Loupedeck::demarrer(ctx.clone());

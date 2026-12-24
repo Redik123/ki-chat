@@ -117,12 +117,7 @@ impl Meta {
 
 /// Le dossier du cache, créé au besoin.
 pub fn dossier_cache() -> Option<PathBuf> {
-    let base = if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        PathBuf::from(local).join("ki-chat")
-    } else {
-        eframe::storage_dir("ki-chat")?
-    };
-    let dir = base.join("cache").join("medias");
+    let dir = crate::essai::dossier_local()?.join("cache").join("medias");
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir)
 }

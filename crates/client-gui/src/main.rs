@@ -24,7 +24,13 @@ mod graphes;
 mod icons;
 mod images;
 mod instance;
+mod bibliotheque;
 mod jeux;
+mod jeux_fiche;
+mod jeux_page;
+mod jeux_ui;
+mod lancement;
+mod parties;
 mod loupedeck;
 // Le serveur de test pour Claude : jamais dans une version publiée.
 #[cfg(all(debug_assertions, windows))]
@@ -58,6 +64,7 @@ mod valo_detache;
 mod reglages_audio;
 mod reglages_casque;
 mod egaliseur_ui;
+mod essai;
 mod studio_ui;
 mod changeur_ui;
 mod voix_ia;
@@ -184,6 +191,11 @@ fn main() -> eframe::Result {
     if let Some(dossier) = valo::banc::demande() {
         return valo::banc::lancer(dossier);
     }
+    // Le ki-chat de test se met à part avant tout le reste : le journal, déjà,
+    // ne s'écrit pas au même endroit.
+    if !essai::preparer() {
+        return Ok(());
+    }
     // Traces sur stderr ET dans un fichier, plus un panic hook : compilée
     // `panic = "abort"` sans console, l'application mourait sans témoin.
     let journal = secours::installer();
@@ -231,7 +243,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1120.0, 720.0])
             .with_min_inner_size(reglages::FENETRE_MIN)
-            .with_title("ki-chat")
+            .with_title(format!("ki-chat{}", essai::suffixe_du_titre()))
             .with_icon(std::sync::Arc::new(theme::app_icon())),
         // eframe mémorisait la géométrie et la remettait au lancement — y
         // compris une origine sur un écran secondaire débranché depuis,
@@ -255,15 +267,22 @@ fn main() -> eframe::Result {
     // Le ki-chat de test a son propre profil : ni les serveurs ni les mots
     // de passe mémorisés de l'utilisateur, donc aucune connexion à son
     // compte sans qu'on la demande — et rien d'écrit dans ses réglages.
-    #[cfg(all(debug_assertions, windows))]
-    let options = if mcp::demande() {
-        eframe::NativeOptions { persistence_path: Some(mcp::profil()), ..options }
+    // Il s'ouvre aussi sans prendre le clavier à qui se sert du PC.
+    let options = if essai::actif() {
+        eframe::NativeOptions {
+            persistence_path: essai::dossier().map(|d| d.join("app.ron")),
+            viewport: {
+                let fenetre = options.viewport.clone().with_active(false);
+                if essai::hors_ecran() { fenetre.with_position([-12000.0, -12000.0]).with_taskbar(false) } else { fenetre }
+            },
+            ..options
+        }
     } else {
         options
     };
     // Les réglages, avant qu'eframe ne les ouvre : une copie quand ki-chat a
     // changé de version depuis qu'ils ont été écrits, puis leur migration.
-    if let Some(chemin) = options.persistence_path.clone().or_else(|| Some(eframe::storage_dir("ki-chat")?.join("app.ron"))) {
+    if let Some(chemin) = options.persistence_path.clone().or_else(|| Some(essai::dossier()?.join("app.ron"))) {
         prefs::avant_demarrage(&chemin, update::current());
         prefs::designer(chemin);
     }
@@ -703,6 +722,9 @@ struct KiApp {
     veilleur_valorant: Option<valorant::Veilleur>,
     /// Le fil qui regarde les fenêtres, tant que l'option est cochée.
     veilleur_jeux: Option<jeux::Veilleur>,
+    /// Les jeux du groupe : la page, ce qui est installé, la partie de mon
+    /// salon et le jeu ouvert.
+    jeux: jeux_ui::Jeux,
     /// Le statut de jeu que le serveur connaît : on ne lui envoie que les
     /// changements.
     jeu_envoye: Option<ki_protocol::JeuStatut>,
@@ -980,7 +1002,7 @@ impl KiApp {
             avis_enregistrement: Default::default(),
             envoi_en_attente: None,
             #[cfg(all(debug_assertions, windows))]
-            mcp: mcp::demande().then(|| mcp::Serveur::demarrer(cc.egui_ctx.clone())),
+            mcp: essai::actif().then(|| mcp::Serveur::demarrer(cc.egui_ctx.clone())),
             brouillons: Default::default(),
             sounds: HashMap::new(),   // rempli par reload_sounds() ci-dessous
             custom_sfx: std::collections::HashSet::new(),
@@ -1113,6 +1135,7 @@ impl KiApp {
             barre_sombre: false,
             veilleur_valorant: None,
             veilleur_jeux: None,
+            jeux: jeux_ui::Jeux::charger(),
             jeu_envoye: None,
             show_docteur: false,
             docteur: None,
@@ -1199,10 +1222,7 @@ impl KiApp {
         // La place d'avant, si elle touche encore un écran ; sa taille seule
         // sinon. Le ki-chat de test s'ouvre toujours à la même taille — ses
         // captures en dépendent — sauf si l'on essaie justement ceci.
-        #[cfg(all(debug_assertions, windows))]
-        let rendre_la_place = !mcp::demande() || std::env::var_os("KI_ESSAI_FENETRE").is_some();
-        #[cfg(not(all(debug_assertions, windows)))]
-        let rendre_la_place = true;
+        let rendre_la_place = !essai::actif() || std::env::var_os("KI_ESSAI_FENETRE").is_some();
         if rendre_la_place && !app.restore_maximized {
             app.place_a_rendre = app.place.map(|p| place::Rendu::depuis(p, p.sur_un_ecran()));
         }
@@ -1591,6 +1611,7 @@ impl KiApp {
     fn retour_au_chat(&mut self) {
         self.claude.ouvert = false;
         self.prives.ouvert = None;
+        self.fermer_les_jeux();
         // Détachée, la page n'a pris la place de rien : le chat est déjà
         // là, et elle reste où elle est.
         if !self.valo.detachee {
@@ -2842,6 +2863,9 @@ impl KiApp {
         // La table de cartes : celle d'un salon de ce serveur.
         self.cartes.lock().unwrap().effacer();
         self.serveur_cartes = false;
+        // La partie du salon aussi. Le jeu ouvert, lui, continue : il a sa
+        // propre connexion.
+        self.jeux.parties.oublier();
         // La carte tactique : celle d'un salon de ce serveur.
         self.tactique.lock().unwrap().recevoir_etat(None);
         self.serveur_tactique = false;
@@ -3100,10 +3124,12 @@ impl KiApp {
             }
         }
         self.tick_medailles(valorant.as_ref().map(|j| j.etat));
+        // Puis le jeu lancé d'ici, dont on connaît le vrai nom ; puis celui
+        // qu'on reconnaît à sa fenêtre.
+        let lance_d_ici = self.jeux.nom_du_jeu_ouvert().filter(|_| self.reglages.presence_jeux);
         let voulu = valorant.or_else(|| {
-            self.veilleur_jeux
-                .as_ref()
-                .and_then(|v| v.releve())
+            lance_d_ici
+                .or_else(|| self.veilleur_jeux.as_ref().and_then(|v| v.releve()))
                 .map(ki_protocol::JeuStatut::autre_jeu)
         });
         if voulu != self.jeu_envoye {
@@ -3573,7 +3599,13 @@ impl KiApp {
         // Sous 900 points, une page (VALORANT, les réglages) prend toute la
         // largeur : à côté des salons, il ne lui restait pas 400 points.
         // « Fermer » ou Échap ramènent au chat, et la colonne avec lui.
-        let pleine_page = self.rupture < Rupture::Normale && (reglages_en_page || self.valo_au_centre());
+        // Une autre page s'est ouverte depuis : celle des jeux lui cède la
+        // place (elle-même ferme les autres en s'ouvrant).
+        if self.valo_au_centre() || (self.claude.ouvert && self.claude.servi) || self.prives.ouvert.is_some() {
+            self.fermer_les_jeux();
+        }
+        let pleine_page =
+            self.rupture < Rupture::Normale && (reglages_en_page || self.valo_au_centre() || self.jeux_au_centre());
         if !pleine_page && self.reglages.colonnes.tenue(Colonne::Salons, self.rupture) == Tenue::EnPlace {
             self.sidebar(ui, voice);
         }
@@ -3584,6 +3616,8 @@ impl KiApp {
             self.reglages_panel(ui, voice);
         } else if self.valo_au_centre() {
             self.valo_panel(ui);
+        } else if self.jeux_au_centre() {
+            self.jeux_panel(ui);
         } else if self.claude.ouvert && self.claude.servi {
             self.claude_panel(ui);
         } else if let Some(avec) = self.prives.ouvert.filter(|_| self.prives.servi) {
@@ -3873,6 +3907,8 @@ mod sfx {
     pub const PORTE: &str = "porte";
     /// Quelqu'un de mon salon vocal lance un stream : on peut aller voir.
     pub const DIFFUSION: &str = "diffusion";
+    /// Quelqu'un ouvre un jeu dans mon salon vocal : on peut le rejoindre.
+    pub const JEU: &str = "jeu";
     /// À moi de jouer aux cartes.
     pub const CARTES_TOUR: &str = "cartes-tour";
     /// Une manche de cartes est gagnée.
@@ -3898,6 +3934,10 @@ fn sound_dirs() -> Vec<std::path::PathBuf> {
         if let Some(parent) = exe.parent() {
             dirs.push(parent.join("sons"));
         }
+    }
+    if essai::actif() {
+        dirs.extend(essai::dossier().map(|d| d.join("sons")));
+        return dirs;
     }
     if let Some(appdata) = std::env::var_os("APPDATA") {
         dirs.push(std::path::PathBuf::from(appdata).join("ki-chat").join("sons"));
@@ -4338,8 +4378,8 @@ impl KiApp {
         // Le titre compte les non-lus : « (3) ki-chat » se lit dans la barre
         // des tâches sans ouvrir la fenêtre. Renvoyé seulement s'il change.
         let titre = match self.total_non_lus() {
-            0 => "ki-chat".to_string(),
-            n => format!("({n}) ki-chat"),
+            0 => format!("ki-chat{}", essai::suffixe_du_titre()),
+            n => format!("({n}) ki-chat{}", essai::suffixe_du_titre()),
         };
         if titre != self.titre_fenetre {
             self.titre_fenetre = titre.clone();
@@ -4358,6 +4398,7 @@ impl KiApp {
         self.valo_alimenter(ctx, true);
         self.tenir_la_tactique(ctx);
         self.tenir_les_cartes(ctx);
+        self.tick_jeux(ctx);
     }
 
     /// Ce que l'image dessine. eframe ne l'appelle que si la fenêtre se
@@ -4368,6 +4409,11 @@ impl KiApp {
     fn tenir_la_place(&mut self, ctx: &egui::Context) {
         let (dehors, dedans, minimisee) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect, i.viewport().minimized == Some(true)));
         if minimisee {
+            return;
+        }
+        // Hors de l'écran, ni place à retenir, ni ancienne place à rendre.
+        if essai::hors_ecran() {
+            self.place_a_rendre = None;
             return;
         }
         let pixels_par_point = ctx.pixels_per_point();
@@ -4500,6 +4546,12 @@ impl KiApp {
                     self.donnees_valo.comparee = None;
                 } else {
                     self.retour_au_chat();
+                }
+                prendre_echap(ctx);
+            } else if self.session.welcomed && self.jeux_au_centre() {
+                let jeux = self.jeux.nombre();
+                if !self.jeux.page.echap(jeux) {
+                    self.fermer_les_jeux();
                 }
                 prendre_echap(ctx);
             } else if self.session.welcomed && self.claude.ouvert {

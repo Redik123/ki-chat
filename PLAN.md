@@ -39,6 +39,14 @@ Le dépôt GitHub est public : les durcissements encore ouverts sont suivis
 les fonctions neuves. Quand l'un est corrigé, il sort de la liste locale ;
 le commit qui le corrige dit ce qu'il corrige.
 
+## Jeux
+
+- **La clé des jeux** : la créer (`deploy/JEUX.md`) et coller sa partie
+  publique dans `CLE_JEUX_HEX` (`crates/modules/src/jeux.rs`). D'ici là, la
+  page dit qu'il n'y a pas encore de jeux et ne demande rien à Internet.
+- **macOS** : la page ne s'y ouvre pas. Le format de la liste prévoit une
+  plateforme par jeu, une seule pour l'instant (`windows`).
+
 ## Porte web
 
 - **Les portes au tableau de bord** : le serveur envoie déjà
@@ -379,6 +387,14 @@ Elles viennent des anciens plans et gouvernent encore le code.
 - Modules natifs sur desktop uniquement : Windows d'abord, macOS ensuite,
   Linux si simple. Pour une nouvelle version de RustDesk, attendre quelques
   jours et vérifier les remontées antivirus avant de la proposer.
+
+**Jeux**
+
+- ki-chat ne connaît aucun jeu d'avance : tout vient de la liste signée. Sa
+  clé ne signe que des jeux, jamais un ki-chat.
+- Un code d'entrée dans une partie ne s'écrit nulle part : ni journal, ni
+  ligne de commande, ni état de l'essai.
+- Rien ne se lance tout seul : une invitation se voit, on clique.
 
 **Partage d'écran**
 

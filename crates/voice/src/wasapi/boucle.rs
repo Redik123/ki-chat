@@ -200,6 +200,7 @@ pub fn open_loopback(
     tx: LoopTx,
     alive: Arc<AtomicBool>,
 ) -> anyhow::Result<NativeStream> {
+    crate::coupe::permise()?;
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = stop.clone();
     let (ready_tx, ready_rx) = mpsc::channel::<anyhow::Result<()>>();

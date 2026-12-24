@@ -72,6 +72,8 @@ pub(crate) struct Reglages {
     /// Dire aux membres à quoi je joue — le jeu reconnu à sa fenêtre,
     /// sans rien lire dedans. Coché de base : c'est un nom, pas une partie.
     pub(crate) presence_jeux: bool,
+    /// Les jeux installés se mettent à jour tout seuls (page « Jeux »).
+    pub(crate) jeux_maj_auto: bool,
     /// Partager son activité VALORANT (lue dans son propre client Riot).
     /// Désactivé de base : personne ne partage sans l'avoir choisi.
     pub(crate) valorant_presence: bool,
@@ -110,6 +112,7 @@ impl Reglages {
             reduire_zone: get("reduire_zone", "on") == "on",
             zone_avertie: get("zone_avertie", "off") == "on",
             presence_jeux: get("presence_jeux", "on") == "on",
+            jeux_maj_auto: get("jeux_maj_auto", "on") == "on",
             valorant_presence: get("valorant_presence", "off") == "on",
             valorant_medailles: get("valorant_medailles", "on") == "on",
             comptes_tus: liste(&get("comptes_tus", "")).collect(),
@@ -142,6 +145,7 @@ impl Reglages {
         storage.set_string("reduire_zone", on_off(self.reduire_zone));
         storage.set_string("zone_avertie", on_off(self.zone_avertie));
         storage.set_string("presence_jeux", on_off(self.presence_jeux));
+        storage.set_string("jeux_maj_auto", on_off(self.jeux_maj_auto));
         storage.set_string("valorant_presence", on_off(self.valorant_presence));
         storage.set_string("valorant_medailles", on_off(self.valorant_medailles));
         storage.set_string("comptes_tus", self.comptes_tus.join(","));
@@ -196,7 +200,7 @@ mod tests {
         assert_eq!(r.sfx_volume, 0.6);
         assert_eq!(r.notif, Notif::Tout);
         assert!(r.pokes_accepter && r.reduire_zone && !r.zone_avertie);
-        assert!(r.presence_jeux && !r.valorant_presence && r.valorant_medailles);
+        assert!(r.presence_jeux && r.jeux_maj_auto && !r.valorant_presence && r.valorant_medailles);
         assert!(r.comptes_tus.is_empty() && !r.journal_parties && !r.journal_propose);
     }
 
@@ -205,7 +209,7 @@ mod tests {
     #[test]
     fn ce_qui_se_sauve_se_relit_tel_quel() {
         let origine = sauver(&lire(&EnMemoire::default()));
-        assert_eq!(origine.0.len(), 17, "une clé de plus ou de moins : mettre ce test à jour");
+        assert_eq!(origine.0.len(), 18, "une clé de plus ou de moins : mettre ce test à jour");
 
         let mut r = lire(&EnMemoire::default());
         r.sfx_muted = HashSet::from(["poke".to_string(), "join".to_string()]);
@@ -217,6 +221,7 @@ mod tests {
         r.reduire_zone = false;
         r.zone_avertie = true;
         r.presence_jeux = false;
+        r.jeux_maj_auto = false;
         r.valorant_presence = true;
         r.valorant_medailles = false;
         r.comptes_tus = vec!["a1b2".into(), "c3d4".into()];

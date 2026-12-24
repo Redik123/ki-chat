@@ -26,6 +26,7 @@ Serveur de chat privé façon Discord, 100 % Rust, taillé pour le jeu entre ami
    - [Intégration VALORANT](#intégration-valorant)
    - [Bot musique de groupe](#bot-musique-de-groupe)
    - [Porte web : inviter sans compte](#porte-web--inviter-sans-compte)
+   - [Jeux : jouer avec son salon](#jeux--jouer-avec-son-salon)
    - [Sécurité, Rôles & Modération](#sécurité-rôles--modération)
 5. [Architecture & Développement](#architecture--développement)
    - [Organisation des crates](#organisation-des-crates)
@@ -253,6 +254,15 @@ Membre virtuel autonome pour animer vos sessions de jeu :
 
 - **Porte web (0.1.44)** : Un membre qui peut créer des invitations ouvre une porte (`salon1`, 30 min à 6 h) depuis le bouton « Portes » de la barre latérale, et donne le lien — complet, `https://` compris, par exemple `https://ts.baws.fun:8080/invite` (ou `/s/invite`), avec son QR code — à quelqu'un qui n'a ni compte ni l'application. La page (servie par le serveur, sans dépendance, mobile d'abord) reprend la fenêtre de ki-chat en plus léger — la colonne des salons à gauche, le fil avec ses avatars et ses pseudos aux mêmes couleurs que dans l'application, la colonne « En ligne » à droite (les membres qui lisent le salon et les invités, tenue à jour par le serveur), le vocal et ses occupants sous le salon vocal ; sur un téléphone, une colonne et deux tiroirs. Elle demande un nom ; les membres qui peuvent expulser voient « Kevin veut rejoindre par le web », acceptent ou refusent en un clic ; et l'invité lit et écrit, marqué « (web) », dans un salon textuel temporaire — rien d'autre : ni la liste des salons, ni celle des membres. Un membre peut aussi l'amener dans **son** salon vocal : la voix passe par la même WebSocket (Opus via WebCodecs), le serveur chiffre et déchiffre à sa place. Le salon est effacé à la fermeture, dix minutes sans invité ou six heures au plus. L'adresse dont les liens sont faits se règle dans **Admin → Serveur → Adresse web publique** (`ts.baws.fun:8080` suffit, le `https://` est ajouté) ; sans elle, le client prend l'adresse par laquelle il joint le serveur, en HTTPS sur le port 8080. Tout est borné (cinq portes, vingt invités, une demande par adresse, limiteur, sas, budget d'écriture) et journalisé dans l'audit. « Lui offrir ki-chat » poste le lien de téléchargement dans le salon et pousse à la page de l'invité — à lui seul, jamais dans le salon lu par les autres invités — un code d'invitation à usage unique de sept jours.
 
+### Jeux : jouer avec son salon
+
+Sous Windows, le bouton **Jeux** ouvre la bibliothèque du groupe, à la place du fil :
+- **Installer, jouer, tenir à jour** : chaque jeu s'installe d'un clic dans un dossier à lui (`%LOCALAPPDATA%\ki-chat\jeux\`), sans droits d'administrateur, et se met à jour tout seul — jamais pendant qu'on y joue ; le réglage est en bas de la page. « Désinstaller » rend la place.
+- **À plusieurs, sans rien ouvrir sur sa box** : dans un salon vocal, « Jouer avec le salon » ouvre une partie ; les autres voient « Rejoindre » dans la barre. Le jeu passe par le serveur de ki-chat, sur le même port UDP que la voix. Une partie par salon vocal ; quitter le salon ne coupe pas le jeu.
+- **Une invitation dans le fil** : qui est dans la partie peut poster une fiche dans un salon textuel, au moment de l'ouvrir ou plus tard. « Rejoindre » amène dans le salon vocal et dans le jeu ; « Sans le vocal », dans le jeu seulement. S'il manque, le jeu s'installe d'abord, puis s'ouvre. La fiche montre qui joue et les places, et dit quand la partie est finie.
+- **Une liste signée, pas une mise à jour de ki-chat** : les jeux viennent d'un fichier signé, lu sur GitHub. En ajouter un ou publier une nouvelle version ne demande ni nouveau ki-chat ni nouveau serveur : [deploy/JEUX.md](deploy/JEUX.md). Chaque archive est vérifiée (taille, SHA-256) puis déballée avec méfiance avant d'être mise en place.
+- **Un jeu reste un programme à part** : ki-chat le lance avec un pseudo et, à plusieurs, un code d'entrée qui passe par son entrée standard — jamais par la ligne de commande, que d'autres programmes peuvent lire. Fermer ki-chat ne ferme pas le jeu. S'il s'arrête mal, une phrase le dit, et ses derniers messages d'erreur vont dans le journal.
+
 ### Sécurité, Rôles & Modération
 
 - **Authentification forte** : Mots de passe salés et hachés via **Argon2id**. Protection contre les attaques par force brute avec délais exponentiels calculés *avant* tout calcul lourd de hachage.
@@ -285,6 +295,9 @@ crates/
   client-quic/  Gestion de la connexion cliente QUIC (contrôle fiable + datagrammes)
   client-cli/   Client léger en ligne de commande (chat et vocal)
   client-gui/   ki-chat : application graphique egui/eframe complète
+  modules/      Catalogue des modules et liste des jeux : format, signature
+  signer/       ki-signer : signe les versions, le catalogue et la liste des jeux
+  mcp-relais/   Le relais des outils de test (ki-chat ouvert avec `--mcp`)
   load/         ki-load : outil de test de charge simulant N clients virtuels réalistes
 ```
 
@@ -327,6 +340,14 @@ cargo run -p ki-server
 
 # Lancer l'application de bureau
 cargo run -p ki-client-gui
+
+# Un ki-chat d'essai, à part du vrai : ses réglages, ses caches et son journal
+# sont dans le dossier temporaire, et il n'ouvre ni micro ni casque. Un nom en
+# ouvre un second, pour essayer à deux sur une seule machine. Avec la variable
+# KI_ESSAI_HORS_ECRAN, sa fenêtre s'ouvre hors des écrans : il se pilote sans
+# rien poser devant personne.
+cargo run -p ki-client-gui -- --mcp
+cargo run -p ki-client-gui -- --mcp=ana
 ```
 
 **Procédure de publication (Release)** :

@@ -351,7 +351,8 @@ impl KiApp {
                         // --- Salons textuels : on les ouvre ---
                         ui::section_label(ui, "Salons textuels");
                         let ailleurs = (self.claude.ouvert && self.claude.servi)
-                            || (self.prives.ouvert.is_some() && self.prives.servi);
+                            || (self.prives.ouvert.is_some() && self.prives.servi)
+                            || self.jeux_au_centre();
                         for i in 0..self.session.channels.len() {
                             let Some(ch) = self.session.channels.get(i) else { break };
                             if ch.kind != ChannelKind::Text || ch.expire_le.is_some() {

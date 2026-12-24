@@ -216,6 +216,11 @@ impl Reglages {
 
 /// `Vidéos\ki-chat` — là où l'Explorateur range les vidéos.
 pub fn dossier_par_defaut() -> PathBuf {
+    // Un ki-chat de test garde ses clips chez lui, pas parmi ceux de
+    // l'utilisateur.
+    if crate::essai::actif() {
+        return crate::essai::dossier().unwrap_or_default().join("videos");
+    }
     let base = std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .map(|p| p.join("Videos"))
@@ -1257,7 +1262,7 @@ fn ecreter(x: f32) -> f32 {
 
 /// Le dossier des vignettes de clips, créé au besoin.
 fn dossier_vignettes() -> Option<PathBuf> {
-    let dir = eframe::storage_dir("ki-chat")?.join("clips");
+    let dir = crate::essai::dossier()?.join("clips");
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir)
 }

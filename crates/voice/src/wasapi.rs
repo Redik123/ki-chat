@@ -136,7 +136,10 @@ fn ensure_com() {
     DONE.with(|_| {});
 }
 
+/// La porte de tout ce qui touche un périphérique — flux, volumes, noms : un
+/// ki-chat de test, carte son coupée, n'en passe aucune.
 pub(crate) fn enumerator() -> anyhow::Result<IMMDeviceEnumerator> {
+    crate::coupe::permise()?;
     ensure_com();
     unsafe {
         CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
@@ -210,6 +213,9 @@ static NOTIFICATIONS: OnceLock<()> = OnceLock::new();
 /// depuis un fil STA sans pompe de messages ne livrerait jamais de rappels,
 /// et l'apartment doit survivre à l'enregistreur.
 pub fn ensure_notifications() {
+    if crate::coupe::est_coupee() {
+        return;
+    }
     NOTIFICATIONS.get_or_init(|| {
         let spawned = std::thread::Builder::new()
             .name("audio-events".into())

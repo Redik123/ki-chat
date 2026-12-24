@@ -7,8 +7,11 @@
 //! du fichier — le serveur sert des tranches (`Range`) — pour montrer ce
 //! qu'il y a dedans. Rien n'est extrait : on montre, on n'ouvre pas.
 //!
-//! Une seule exception, [`extraire`] : le paquet d'un module, déjà vérifié
-//! contre le catalogue signé, que l'on déballe à plat et sous plafonds.
+//! Deux exceptions, pour ce qu'une liste signée annonce et que l'on vient de
+//! vérifier contre elle : [`extraire`] déballe à plat, en mémoire, le petit
+//! paquet d'un pilote ; [`extraire_arbre`] déballe avec ses dossiers, de
+//! disque à disque, un jeu qui peut peser des centaines de Mo. Toutes deux
+//! sous plafonds, et sans croire l'archive sur parole.
 //!
 //! Les archives de plus de 4 Go ou de plus de 65 535 fichiers (ZIP64) sont
 //! comprises, tant que leurs enregistrements tiennent dans la fin lue.
@@ -78,20 +81,20 @@ fn u64_a(octets: &[u8], i: usize) -> Option<u64> {
     Some(u64::from_le_bytes(octets.get(i..i + 8)?.try_into().ok()?))
 }
 
+/// Où est l'EOCD dans `fin`, les derniers octets d'une archive. C'est le
+/// dernier : on le cherche depuis la fin, en vérifiant que son commentaire
+/// mène pile au bout — une signature peut traîner dans un commentaire.
+fn position_eocd(fin: &[u8]) -> Option<usize> {
+    (0..=fin.len().checked_sub(22)?)
+        .rev()
+        .find(|&i| u32_a(fin, i) == Some(SIG_EOCD) && u16_a(fin, i + 20).is_some_and(|n| i + 22 + n as usize == fin.len()))
+}
+
 /// Trouve le répertoire central dans `fin`, les derniers octets d'un fichier
 /// de `total` octets.
 pub(crate) fn repertoire(fin: &[u8], total: u64) -> Result<Repertoire, String> {
     let pas_un_zip = || "ce n'est pas une archive ZIP lisible".to_string();
-    if fin.len() < 22 {
-        return Err(pas_un_zip());
-    }
-    // L'EOCD est le dernier : on le cherche depuis la fin, en vérifiant que
-    // son commentaire mène pile au bout — une signature peut traîner dans
-    // un commentaire.
-    let ou = (0..=fin.len() - 22)
-        .rev()
-        .find(|&i| u32_a(fin, i) == Some(SIG_EOCD) && u16_a(fin, i + 20).is_some_and(|n| i + 22 + n as usize == fin.len()))
-        .ok_or_else(pas_un_zip)?;
+    let ou = position_eocd(fin).ok_or_else(pas_un_zip)?;
     let mut rep = Repertoire {
         debut: u32_a(fin, ou + 16).ok_or_else(pas_un_zip)? as u64,
         taille: u32_a(fin, ou + 12).ok_or_else(pas_un_zip)? as u64,
@@ -258,6 +261,341 @@ pub(crate) fn extraire(archive: &[u8], dest: &std::path::Path) -> Result<Vec<Str
     Ok(fichiers.into_iter().map(|(nom, _)| nom).collect())
 }
 
+// ---------------------------------------------------------------------
+// Avec ses dossiers
+// ---------------------------------------------------------------------
+
+/// Les plafonds d'une archive déballée avec ses dossiers. Ses noms sont jugés
+/// un morceau à la fois ([`ki_modules::nom_de_fichier_sur`]).
+pub(crate) struct Bornes {
+    /// Le poids de tous les fichiers, une fois déballés.
+    pub(crate) octets: u64,
+    pub(crate) fichiers: usize,
+    /// Les dossiers qui se suivent au-dessus d'un fichier.
+    pub(crate) profondeur: usize,
+    /// La longueur d'un nom dans l'archive, dossiers compris.
+    pub(crate) nom: usize,
+}
+
+/// Un fichier de l'archive, dont le nom et la place sont vérifiés.
+struct ADeballer {
+    nom: String,
+    /// Où commence son en-tête local.
+    locale: u64,
+    compresse: u64,
+    taille: u64,
+    somme: u32,
+    methode: u16,
+}
+
+/// Lit et vérifie tout le sommaire : ce qu'il faut créer, sans rien créer.
+/// Rend les dossiers vides à part, eux n'ont pas de contenu.
+fn sommaire_de_l_arbre(central: &[u8], rep: Repertoire, bornes: &Bornes) -> Result<(Vec<ADeballer>, Vec<String>), String> {
+    use std::collections::HashSet;
+    let abime = || "cette archive est abîmée".to_string();
+    let refuse = |nom: &str| format!("un fichier de l'archive porte un nom refusé (« {} »)", nom.escape_debug());
+    let (mut fichiers, mut dossiers, mut total, mut lus, mut i) = (Vec::new(), Vec::new(), 0u64, 0u64, 0usize);
+    // Windows ne distingue pas les majuscules : « A.txt » et « a.txt » sont le
+    // même fichier. On compare donc en minuscules, et un nom ne sert pas à la
+    // fois de fichier et de dossier.
+    let (mut pris, mut parents) = (HashSet::<String>::new(), HashSet::<String>::new());
+    while i < central.len() {
+        if u32_a(central, i) != Some(SIG_ENTREE) {
+            return Err(abime());
+        }
+        let drapeaux = u16_a(central, i + 8).ok_or_else(abime)?;
+        let methode = u16_a(central, i + 10).ok_or_else(abime)?;
+        let somme = u32_a(central, i + 16).ok_or_else(abime)?;
+        let compresse = u32_a(central, i + 20).ok_or_else(abime)?;
+        let taille = u32_a(central, i + 24).ok_or_else(abime)?;
+        let n_nom = u16_a(central, i + 28).ok_or_else(abime)? as usize;
+        let n_extra = u16_a(central, i + 30).ok_or_else(abime)? as usize;
+        let n_comm = u16_a(central, i + 32).ok_or_else(abime)? as usize;
+        let disque = u16_a(central, i + 34).ok_or_else(abime)?;
+        let attributs = u32_a(central, i + 38).ok_or_else(abime)?;
+        let locale = u32_a(central, i + 42).ok_or_else(abime)?;
+        let nom = central.get(i + 46..i + 46 + n_nom).ok_or_else(abime)?;
+        let nom = std::str::from_utf8(nom).map_err(|_| abime())?;
+        i += 46 + n_nom + n_extra + n_comm;
+        lus += 1;
+
+        // Le nom, et ses dossiers un par un.
+        let (chemin, est_dossier) = match nom.strip_suffix('/') {
+            Some(d) => (d, true),
+            None => (nom, false),
+        };
+        let morceaux: Vec<&str> = chemin.split('/').collect();
+        let profondeur = morceaux.len() - usize::from(!est_dossier);
+        if nom.len() > bornes.nom || profondeur > bornes.profondeur || !morceaux.iter().all(|m| ki_modules::nom_de_fichier_sur(m)) {
+            return Err(refuse(nom));
+        }
+        let cle = chemin.to_ascii_lowercase();
+        for (fin, _) in cle.match_indices('/') {
+            if pris.contains(&cle[..fin]) {
+                return Err(refuse(nom));
+            }
+            parents.insert(cle[..fin].to_string());
+        }
+
+        // Ce qu'il est. Les 16 bits hauts des attributs portent la nature du
+        // fichier quand l'archive vient d'Unix : un fichier, un dossier, ou
+        // rien — un lien mènerait ailleurs. Drapeaux 0, 6 et 13 : chiffré ; 5 :
+        // un correctif à appliquer.
+        let nature = (attributs >> 16) & 0o170_000;
+        let attendue = if est_dossier { 0o040_000 } else { 0o100_000 };
+        if drapeaux & 0b0010_0000_0110_0001 != 0
+            || [compresse, taille, locale].contains(&0xFFFF_FFFF)
+            || disque != 0
+            || !matches!(methode, 0 | 8)
+            || (nature != 0 && nature != attendue)
+        {
+            return Err(format!("« {nom} » est rangé d'une façon que ki-chat ne déballe pas"));
+        }
+        if est_dossier {
+            if taille != 0 || pris.contains(&cle) {
+                return Err(refuse(nom));
+            }
+            parents.insert(cle);
+            dossiers.push(chemin.to_string());
+        } else {
+            if parents.contains(&cle) || !pris.insert(cle) {
+                return Err(refuse(nom));
+            }
+            total += u64::from(taille);
+            fichiers.push(ADeballer {
+                nom: chemin.to_string(),
+                locale: u64::from(locale),
+                compresse: u64::from(compresse),
+                taille: u64::from(taille),
+                somme,
+                methode,
+            });
+        }
+        if fichiers.len() > bornes.fichiers || dossiers.len() > bornes.fichiers || total > bornes.octets {
+            return Err("cette archive est trop grosse pour être déballée ici".into());
+        }
+    }
+    if lus != rep.entrees || fichiers.is_empty() {
+        return Err(abime());
+    }
+    // Deux fichiers ne partagent pas les mêmes octets : c'est ainsi qu'une
+    // petite archive en annonce d'énormes. L'en-tête local fait 30 octets et
+    // son nom ; ce qui déborde sur le suivant se voit déjà ici.
+    fichiers.sort_by_key(|f: &ADeballer| f.locale);
+    let fin_de = |f: &ADeballer| f.locale + 30 + f.nom.len() as u64 + f.compresse;
+    let bornees = fichiers.windows(2).all(|p| fin_de(&p[0]) <= p[1].locale);
+    if !bornees || fichiers.last().is_some_and(|f| fin_de(f) > rep.debut) {
+        return Err(abime());
+    }
+    Ok((fichiers, dossiers))
+}
+
+/// Déballe l'archive `archive` dans `dest`, un dossier qui ne doit pas encore
+/// exister. Soit tout y est, soit `dest` n'existe pas.
+///
+/// Même méfiance que [`extraire`], pour une archive avec des dossiers : aucun
+/// chemin absolu, ni `..`, ni `\`, ni lien, ni nom réservé de Windows ; pas
+/// deux fois le même nom, même à la casse près ; ni chiffré ni ZIP64. Tout le
+/// sommaire est jugé avant qu'un seul fichier ne soit créé. Le contenu passe
+/// ensuite de disque à disque, par petits morceaux : ce qui dépasse la taille
+/// annoncée s'arrête là, et la somme de contrôle est tenue.
+///
+/// `progression` reçoit les octets posés et le total.
+pub(crate) fn extraire_arbre(
+    archive: &std::path::Path,
+    dest: &std::path::Path,
+    bornes: &Bornes,
+    progression: &dyn Fn(u64, u64),
+) -> Result<(), String> {
+    let mut source = std::fs::File::open(archive).map_err(|e| format!("l'archive ne s'ouvre pas : {e}"))?;
+    let (fichiers, dossiers) = lire_le_sommaire(&mut source, bornes)?;
+    std::fs::create_dir(dest).map_err(|e| format!("le dossier ne se crée pas : {e}"))?;
+    let fait = deballer_dans(&mut source, &fichiers, &dossiers, dest, progression);
+    if fait.is_err() {
+        let _ = std::fs::remove_dir_all(dest);
+    }
+    fait
+}
+
+fn lire_le_sommaire(source: &mut std::fs::File, bornes: &Bornes) -> Result<(Vec<ADeballer>, Vec<String>), String> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let illisible = |e: std::io::Error| format!("l'archive ne se lit pas : {e}");
+    let total = source.metadata().map_err(illisible)?.len();
+    let mut lire = |debut: u64, taille: u64| -> Result<Vec<u8>, String> {
+        let mut octets = vec![0u8; taille as usize];
+        source.seek(SeekFrom::Start(debut)).map_err(illisible)?;
+        source.read_exact(&mut octets).map_err(illisible)?;
+        Ok(octets)
+    };
+    let a_la_fin = total.min(FIN_A_LIRE);
+    let fin = lire(total - a_la_fin, a_la_fin)?;
+    let rep = repertoire(&fin, total)?;
+    // Une archive ZIP64 le dit par des champs à leur maximum.
+    let ou = position_eocd(&fin).ok_or("ce n'est pas une archive ZIP lisible")?;
+    if u16_a(&fin, ou + 10) == Some(0xFFFF) || [12, 16].iter().any(|d| u32_a(&fin, ou + d) == Some(0xFFFF_FFFF)) {
+        return Err("cette archive est rangée d'une façon que ki-chat ne déballe pas (ZIP64)".into());
+    }
+    if rep.taille > REPERTOIRE_MAX {
+        return Err("cette archive est trop grosse pour être déballée ici".into());
+    }
+    sommaire_de_l_arbre(&lire(rep.debut, rep.taille)?, rep, bornes)
+}
+
+fn deballer_dans(
+    source: &mut std::fs::File,
+    fichiers: &[ADeballer],
+    dossiers: &[String],
+    dest: &std::path::Path,
+    progression: &dyn Fn(u64, u64),
+) -> Result<(), String> {
+    use std::io::{BufReader, Read, Seek as _, SeekFrom, Write as _};
+    let abime = || "cette archive est abîmée".to_string();
+    let total = fichiers.iter().map(|f| f.taille).sum();
+    let (mut pose, mut tampon) = (0u64, vec![0u8; 64 * 1024]);
+    for d in dossiers {
+        std::fs::create_dir_all(dest.join(d)).map_err(|e| format!("« {d} » ne se crée pas : {e}"))?;
+    }
+    for f in fichiers {
+        // L'en-tête local redit ce que dit le sommaire. Un autre nom, une
+        // autre méthode : l'archive ne montre pas la même chose à tous.
+        let mut tete = [0u8; 30];
+        source.seek(SeekFrom::Start(f.locale)).and_then(|_| source.read_exact(&mut tete)).map_err(|_| abime())?;
+        let (n_nom, n_extra) = (u16_a(&tete, 26).ok_or_else(abime)?, u16_a(&tete, 28).ok_or_else(abime)?);
+        let mut nom = vec![0u8; n_nom as usize];
+        source.read_exact(&mut nom).map_err(|_| abime())?;
+        if u32_a(&tete, 0) != Some(SIG_LOCALE) || u16_a(&tete, 8) != Some(f.methode) || nom != f.nom.as_bytes() {
+            return Err(abime());
+        }
+        source.seek(SeekFrom::Current(i64::from(n_extra))).map_err(|_| abime())?;
+
+        let chemin = dest.join(&f.nom);
+        let ecriture = |e: std::io::Error| format!("« {} » ne s'écrit pas : {e}", f.nom);
+        if let Some(parent) = chemin.parent() {
+            std::fs::create_dir_all(parent).map_err(ecriture)?;
+        }
+        // `create_new` : quoi que Windows prenne pour le même nom (un nom
+        // court « LONGNO~1 »), rien n'est écrit par-dessus un fichier posé.
+        let mut sortie = std::fs::File::options().write(true).create_new(true).open(&chemin).map_err(ecriture)?;
+        let brut = BufReader::with_capacity(64 * 1024, Read::by_ref(source).take(f.compresse));
+        let mut contenu: Box<dyn Read> =
+            if f.methode == 0 { Box::new(brut) } else { Box::new(flate2::bufread::DeflateDecoder::new(brut)) };
+        let (mut crc, mut lus) = (flate2::Crc::new(), 0u64);
+        loop {
+            let n = contenu.read(&mut tampon).map_err(|_| abime())?;
+            if n == 0 {
+                break;
+            }
+            lus += n as u64;
+            if lus > f.taille {
+                break;
+            }
+            crc.update(&tampon[..n]);
+            sortie.write_all(&tampon[..n]).map_err(ecriture)?;
+            pose += n as u64;
+            progression(pose, total);
+        }
+        if lus != f.taille || crc.sum() != f.somme {
+            return Err(format!("« {} » ne correspond pas à ce que l'archive annonce", f.nom));
+        }
+    }
+    Ok(())
+}
+
+/// De quoi fabriquer des archives dans les tests, ici et dans les modules qui
+/// en déballent.
+#[cfg(test)]
+pub(crate) mod fabrique {
+    use super::{SIG_ENTREE, SIG_EOCD, SIG_LOCALE};
+
+    /// Un fichier à ranger. Ce que l'archive en dit se change après coup, un
+    /// champ à la fois : c'est ainsi qu'on la piège.
+    #[derive(Clone)]
+    pub(crate) struct Piece {
+        pub(crate) nom: String,
+        /// Le nom de l'en-tête local, s'il doit différer.
+        pub(crate) nom_local: Option<String>,
+        pub(crate) contenu: Vec<u8>,
+        pub(crate) deflate: bool,
+        pub(crate) taille_dite: Option<u32>,
+        pub(crate) somme_dite: Option<u32>,
+        pub(crate) drapeaux: u16,
+        pub(crate) attributs: u32,
+        /// Range l'en-tête local à la place de celui du fichier précédent.
+        pub(crate) superposee: bool,
+    }
+
+    pub(crate) fn piece(nom: &str, contenu: &[u8]) -> Piece {
+        Piece {
+            nom: nom.into(),
+            nom_local: None,
+            contenu: contenu.to_vec(),
+            deflate: true,
+            taille_dite: None,
+            somme_dite: None,
+            drapeaux: 0,
+            attributs: 0,
+            superposee: false,
+        }
+    }
+
+    pub(crate) fn archive(pieces: &[Piece]) -> Vec<u8> {
+        use std::io::Write as _;
+        let (mut a, mut rep, mut derniere) = (Vec::new(), Vec::new(), 0u32);
+        for p in pieces {
+            let donnees = if p.deflate {
+                let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+                z.write_all(&p.contenu).unwrap();
+                z.finish().unwrap()
+            } else {
+                p.contenu.clone()
+            };
+            let mut crc = flate2::Crc::new();
+            crc.update(&p.contenu);
+            let somme = p.somme_dite.unwrap_or_else(|| crc.sum());
+            let taille = p.taille_dite.unwrap_or(p.contenu.len() as u32);
+            let methode: u16 = if p.deflate { 8 } else { 0 };
+            let locale = if p.superposee { derniere } else { a.len() as u32 };
+            derniere = locale;
+            let mut commun = Vec::new();
+            commun.extend(p.drapeaux.to_le_bytes());
+            commun.extend(methode.to_le_bytes());
+            commun.extend([0, 0, 0, 0]);
+            commun.extend(somme.to_le_bytes());
+            commun.extend((donnees.len() as u32).to_le_bytes());
+            commun.extend(taille.to_le_bytes());
+            if !p.superposee {
+                let nom = p.nom_local.as_ref().unwrap_or(&p.nom);
+                a.extend(SIG_LOCALE.to_le_bytes());
+                a.extend([20, 0]);
+                a.extend(&commun);
+                a.extend((nom.len() as u16).to_le_bytes());
+                a.extend([0, 0]);
+                a.extend(nom.as_bytes());
+                a.extend(&donnees);
+            }
+            rep.extend(SIG_ENTREE.to_le_bytes());
+            rep.extend([20, 3, 20, 0]);
+            rep.extend(&commun);
+            rep.extend((p.nom.len() as u16).to_le_bytes());
+            // Extra, commentaire, disque, attributs internes.
+            rep.extend([0; 8]);
+            rep.extend(p.attributs.to_le_bytes());
+            rep.extend(locale.to_le_bytes());
+            rep.extend(p.nom.as_bytes());
+        }
+        let debut = a.len() as u32;
+        a.extend(&rep);
+        a.extend(SIG_EOCD.to_le_bytes());
+        a.extend([0; 4]);
+        a.extend((pieces.len() as u16).to_le_bytes());
+        a.extend((pieces.len() as u16).to_le_bytes());
+        a.extend((rep.len() as u32).to_le_bytes());
+        a.extend(debut.to_le_bytes());
+        a.extend([0, 0]);
+        a
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,6 +683,133 @@ mod tests {
         assert!(extraire(b"pas une archive du tout, mais assez longue pour chercher", &d).is_err());
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0, "rien n'a été posé");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    const BORNES: Bornes = Bornes { octets: 1 << 20, fichiers: 6, profondeur: 3, nom: 60 };
+
+    /// Essaie de déballer ces pièces ; rend le verdict, et le dossier.
+    fn deballer(nom: &str, octets: &[u8]) -> (Result<(), String>, std::path::PathBuf) {
+        let d = dossier_d_essai(nom);
+        std::fs::write(d.join("a.zip"), octets).unwrap();
+        let dest = d.join("dest");
+        (extraire_arbre(&d.join("a.zip"), &dest, &BORNES, &|_, _| {}), d)
+    }
+
+    #[test]
+    fn une_archive_avec_ses_dossiers_se_deballe() {
+        use fabrique::{archive, piece, Piece};
+        let long = b"un village, des moulins, ".repeat(9000);
+        let fichiers = [
+            piece("jeux.json", b"{}"),
+            Piece { attributs: 0o040_755 << 16, deflate: false, ..piece("meules/", b"") },
+            Piece { attributs: 0o100_644 << 16, ..piece("meules/assets/sons/roue (1).ogg", &long) },
+            Piece { deflate: false, ..piece("meules/projet.json", b"[1]") },
+            piece("vide.txt", b""),
+        ];
+        let d = dossier_d_essai("arbre");
+        std::fs::write(d.join("a.zip"), archive(&fichiers)).unwrap();
+        let vu = std::cell::Cell::new((0, 0));
+        extraire_arbre(&d.join("a.zip"), &d.join("dest"), &BORNES, &|f, t| vu.set((f, t))).unwrap();
+        let lu = |nom: &str| std::fs::read(d.join("dest").join(nom)).unwrap();
+        assert_eq!(lu("jeux.json"), b"{}");
+        assert_eq!(lu("meules/assets/sons/roue (1).ogg"), long);
+        assert_eq!(lu("meules/projet.json"), b"[1]");
+        assert_eq!(lu("vide.txt"), b"");
+        let total = long.len() as u64 + 5;
+        assert_eq!(vu.get(), (total, total), "la progression va au bout");
+        // Le dossier existe déjà : on ne mélange pas deux versions.
+        assert!(extraire_arbre(&d.join("a.zip"), &d.join("dest"), &BORNES, &|_, _| {}).is_err());
+        assert_eq!(lu("jeux.json"), b"{}", "ce qui était là n'a pas bougé");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Un seul nom douteux, et rien n'est posé — pas même ce qui allait bien.
+    #[test]
+    fn un_nom_qui_sort_du_dossier_fait_tout_refuser() {
+        use fabrique::{archive, piece};
+        let trop_long = format!("{}/b", "a".repeat(60));
+        let noms = [
+            "../dehors.exe", "sous/../../dehors.exe", "/racine.txt", "sous//vide.txt", "./ici.txt", "sous/.", "sous\\fichier.txt",
+            "C:evil.exe", "C:/evil.exe", "//serveur/part", "flux.txt:cache", "nul", "NUL.txt", "nul .txt", "sous/con.d/x", "com1",
+            "Com9.log", "lpt0.txt", "aux.", "point.", "espace ", "sous /x", "éte.txt", "a\tb", "a\0b", "a*b", "a?b", "a|b", "a<b", "a\"b",
+            "", "/", "un/deux/trois/quatre/x", trop_long.as_str(),
+        ];
+        for (n, nom) in noms.iter().enumerate() {
+            let (verdict, d) = deballer(&format!("nom{n}"), &archive(&[piece("bon.txt", b"bon"), piece(nom, b"x")]));
+            assert!(verdict.is_err(), "{nom:?} aurait dû être refusé");
+            assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "{nom:?} : quelque chose a été posé");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+        // Ce qui ressemble à un nom réservé sans l'être passe.
+        let (verdict, d) = deballer("presque", &archive(&["console.txt", "com10", "lpt", "nulle.part", "un/deux/trois/x"].map(|n| piece(n, b"x"))));
+        assert_eq!(verdict, Ok(()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn deux_fois_le_meme_nom_est_refuse() {
+        use fabrique::{archive, piece};
+        for (n, noms) in [
+            ["a.txt", "a.txt"],
+            ["a.txt", "A.TXT"],
+            ["Sous/a.txt", "sous/A.txt"],
+            // Un fichier qui sert aussi de dossier, dans les deux ordres.
+            ["sous", "sous/a.txt"],
+            ["SOUS/a.txt", "sous"],
+            ["sous/a.txt", "sous/a.txt/b"],
+        ]
+        .iter()
+        .enumerate()
+        {
+            let (verdict, d) = deballer(&format!("double{n}"), &archive(&noms.map(|nom| piece(nom, b"x"))));
+            assert!(verdict.is_err(), "{noms:?} aurait dû être refusé");
+            assert!(!d.join("dest").exists());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    /// L'archive ment sur ce qu'elle contient, ou le range autrement que prévu.
+    #[test]
+    fn une_archive_piegee_ne_pose_rien() {
+        use fabrique::{archive, piece, Piece};
+        let zeros = vec![0u8; 900_000];
+        let bon = piece("bon.txt", b"un bon fichier");
+        let cas: Vec<(&str, Vec<Piece>)> = vec![
+            ("somme", vec![bon.clone(), Piece { somme_dite: Some(7), ..piece("a", b"abc") }]),
+            ("plus que dit", vec![bon.clone(), Piece { taille_dite: Some(10), ..piece("a", &zeros) }]),
+            ("moins que dit", vec![bon.clone(), Piece { taille_dite: Some(500), ..piece("a", b"abc") }]),
+            ("bombe annoncée", vec![piece("a", &zeros), piece("b", &zeros)]),
+            ("trop de fichiers", (0..7).map(|n| piece(&n.to_string(), b"x")).collect()),
+            ("chiffré", vec![bon.clone(), Piece { drapeaux: 1, ..piece("a", b"abc") }]),
+            ("chiffré autrement", vec![Piece { drapeaux: 1 << 6, ..piece("a", b"abc") }]),
+            ("lien", vec![bon.clone(), Piece { attributs: 0o120_777 << 16, ..piece("a", b"C:/Windows") }]),
+            ("dossier qui a un contenu", vec![Piece { deflate: false, ..piece("a/", b"abc") }]),
+            ("fichier dit dossier", vec![Piece { attributs: 0o040_755 << 16, ..piece("a", b"abc") }]),
+            ("autre nom sur place", vec![Piece { nom_local: Some("evil.exe".into()), ..piece("a", b"abc") }]),
+            ("mêmes octets", vec![piece("a", b"abc"), Piece { superposee: true, ..piece("b", b"abc") }]),
+            ("vide", vec![]),
+        ];
+        for (n, (quoi, pieces)) in cas.iter().enumerate() {
+            let (verdict, d) = deballer(&format!("piege{n}"), &archive(pieces));
+            assert!(verdict.is_err(), "{quoi} : aurait dû être refusé");
+            assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "{quoi} : quelque chose est resté");
+            let _ = std::fs::remove_dir_all(&d);
+        }
+        // Coupée, abîmée, ou d'un autre format.
+        let entiere = archive(&[bon.clone(), piece("sous/a.txt", &zeros)]);
+        let mut zip64 = entiere.clone();
+        let n = zip64.len();
+        zip64[n - 12..n - 6].fill(0xFF);
+        let mut changee = entiere.clone();
+        changee[30 + "bon.txt".len() + 3] ^= 0xFF;
+        let coupee = entiere[..entiere.len() / 2].to_vec();
+        let sans_debut = entiere[10..].to_vec();
+        for (n, octets) in [zip64, changee, coupee, sans_debut, Vec::new(), vec![0; 5000]].iter().enumerate() {
+            let (verdict, d) = deballer(&format!("abime{n}"), octets);
+            assert!(verdict.is_err(), "archive {n}");
+            assert!(!d.join("dest").exists());
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 
     /// Une entrée du répertoire central, comme un ZIP l'écrit.

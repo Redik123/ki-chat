@@ -46,6 +46,10 @@ pub fn defaults() -> HashMap<String, Vec<f32>> {
     // brèves puis la quinte tenue — « ta-ta-taa », l'appel « venez voir »,
     // qu'aucun autre son ne rythme ainsi.
     sounds.insert("diffusion".into(), seq(&[(659.3, 70), (659.3, 70), (987.8, 240)], 0.4));
+    // Quelqu'un ouvre un jeu dans mon salon vocal : trois notes rondes qui
+    // montent, plus basses que la fanfare d'un stream — une invitation, pas
+    // une alerte.
+    sounds.insert("jeu".into(), seq(&[(392.0, 80), (523.3, 80), (659.3, 200)], 0.34));
     // À moi de jouer aux cartes : une carte qu'on retourne — deux notes
     // brèves qui montent d'une tierce, plus douces qu'une mention.
     sounds.insert("cartes-tour".into(), seq(&[(587.3, 60), (740.0, 120)], 0.34));
@@ -112,6 +116,7 @@ mod tests {
             "poke",
             "porte",
             "diffusion",
+            "jeu",
             "cartes-tour",
             "cartes-fin",
             "cartes-derniere",

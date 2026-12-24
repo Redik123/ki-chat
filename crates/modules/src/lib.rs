@@ -42,6 +42,11 @@
 //! manifeste de mise à jour (`ki-chat-maj 1`) : sans cela, un exécutable
 //! RustDesk signé dans un catalogue, qui commence lui aussi par `MZ`,
 //! pourrait passer pour un nouveau `ki-chat.exe` — ou l'inverse.
+//!
+//! La liste des jeux du groupe ([`jeux`]) suit les mêmes règles, avec sa
+//! propre première ligne et sa propre clé.
+
+pub mod jeux;
 
 use sha2::Digest as _;
 
@@ -338,6 +343,24 @@ impl Bloc {
             module: self.module,
         })
     }
+}
+
+/// Un nom (de fichier, de dossier) que l'on accepte de créer, venu
+/// d'ailleurs. Ni ce que Windows interdit, ni ce qu'il lirait autrement qu'il
+/// n'est écrit : un nom de périphérique, un point ou un espace final qu'il
+/// efface. En ASCII, sans séparateur : un nom, jamais un chemin.
+pub fn nom_de_fichier_sur(nom: &str) -> bool {
+    // « NUL », mais aussi « nul.txt » et « nul .txt ».
+    let base = nom.split('.').next().unwrap_or("").trim_end().to_ascii_lowercase();
+    let numerote = |prefixe: &str| base.strip_prefix(prefixe).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit());
+    !nom.is_empty()
+        && nom != "."
+        && nom != ".."
+        && !nom.ends_with(['.', ' '])
+        && !["con", "prn", "aux", "nul"].contains(&base.as_str())
+        && !numerote("com")
+        && !numerote("lpt")
+        && nom.chars().all(|c| (c.is_ascii_graphic() || c == ' ') && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
 }
 
 /// Un identifiant : minuscules, chiffres et tirets, une lettre d'abord. Il

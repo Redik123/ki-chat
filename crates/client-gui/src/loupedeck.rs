@@ -855,7 +855,7 @@ impl Peintre {
             let octets = match source {
                 Image::Avatar(empreinte) => photos::load(empreinte)?,
                 Image::Rang(tier) => std::fs::read(
-                    eframe::storage_dir("ki-chat")?
+                    crate::essai::dossier()?
                         .join("valorant")
                         .join("rangs")
                         .join(format!("{tier}.png")),
@@ -1291,7 +1291,7 @@ mod tests {
     #[ignore]
     fn apercu() {
         let dossier = std::path::PathBuf::from(std::env::var("KI_APERCU").expect("KI_APERCU=dossier"));
-        let data = eframe::storage_dir("ki-chat").unwrap();
+        let data = crate::essai::dossier().unwrap();
         let fichiers = |sous: &str, n: usize| -> Vec<std::path::PathBuf> {
             std::fs::read_dir(data.join(sous))
                 .into_iter()

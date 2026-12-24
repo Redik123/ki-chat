@@ -615,6 +615,7 @@ impl KiApp {
                     (sfx::PEER_JOIN, "Quelqu'un arrive dans mon vocal"),
                     (sfx::PEER_LEAVE, "Quelqu'un quitte mon vocal"),
                     (sfx::DIFFUSION, "Quelqu'un de mon vocal lance un stream"),
+                    (sfx::JEU, "Quelqu'un de mon vocal ouvre un jeu"),
                     (sfx::CARTES_TOUR, "À moi de jouer aux cartes"),
                     (sfx::CARTES_FIN, "Une manche de cartes est gagnée"),
                     (sfx::CARTES_DERNIERE, "Quelqu'un dit « Dernière carte ! »"),

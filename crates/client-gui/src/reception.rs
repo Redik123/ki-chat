@@ -191,6 +191,7 @@ impl KiApp {
                 comptes_joues,
                 journal_parties,
                 tactique,
+                jeux,
                 soiree,
                 journal_lecture,
                 suivi_valorant,
@@ -235,6 +236,8 @@ impl KiApp {
                 // invalide.
                 self.serveur_cartes = cartes;
                 self.cartes.lock().unwrap().regles_disponibles = protocole >= 2;
+                // Et pour les parties de jeu du salon.
+                self.jeux.parties.servi = jeux;
                 // Et pour la carte tactique du salon.
                 self.serveur_tactique = tactique;
                 // Et pour le fil de la soirée.
@@ -897,8 +900,10 @@ impl KiApp {
             ServerMsg::TactiqueRefus { message } => {
                 self.tactique.lock().unwrap().refuser(ki_protocol::safe_display(&message, 200));
             }
-            // Pas encore : le panneau des jeux arrive avec `parties.rs`.
-            ServerMsg::Jeux { .. } | ServerMsg::JeuxBillet { .. } | ServerMsg::JeuxRefus { .. } | ServerMsg::JeuxInvitations { .. } => {}
+            ServerMsg::Jeux { partie } => self.recevoir_partie(partie),
+            ServerMsg::JeuxInvitations { parties } => self.jeux.parties.recevoir_invitations(parties),
+            ServerMsg::JeuxBillet { partie, billet } => self.recevoir_billet(partie, &billet),
+            ServerMsg::JeuxRefus { message } => self.recevoir_refus_des_jeux(&message),
             ServerMsg::MonJournal { jours } => {
                 self.donnees_valo.mon_journal = Some(std::sync::Arc::new(jours));
             }

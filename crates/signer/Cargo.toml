@@ -20,6 +20,8 @@ path = "src/main.rs"
 # vérifieur ne se verrait qu'en production, sur les machines des autres.
 ed25519-dalek = { version = "3", default-features = false }
 sha2 = "0.11"
-# Le format du catalogue des modules, pour refuser de signer un catalogue
-# mal formé. Aucune dépendance de plus que les deux ci-dessus.
+# Le format du catalogue des modules et de la liste des jeux, pour refuser
+# d'en signer une mal formée. Aucune dépendance de plus que les deux ci-dessus.
 ki-modules = { path = "../modules" }
+# Le hasard du système, pour créer la clé des jeux.
+getrandom = "0.3"

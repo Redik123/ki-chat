@@ -23,6 +23,8 @@ pub mod effects;
 // de cet espace de travail. Et sans mesure, « optimiser » le mixage ou le
 // rééchantillonnage reviendrait à parier — c'est précisément ce que les bancs
 // existent pour empêcher.
+/// L'essai sans carte son : ni micro ouvert, ni son joué.
+pub mod coupe;
 pub mod jitter;
 pub mod materiel;
 pub mod medias;
@@ -1043,7 +1045,10 @@ impl VoiceEngine {
             counters: Counters::default(),
         });
 
-        journal("moteur vocal démarré".into());
+        // Le ki-chat de test (`coupe`) : le moteur reçoit et compte les
+        // paquets, mais rien de ce qui suit n'approche la carte son.
+        let sans_carte = coupe::est_coupee();
+        journal(if sans_carte { "moteur vocal démarré sans carte son".into() } else { "moteur vocal démarré".into() });
         let mut threads = Vec::new();
 
         // --- Réception réseau (datagrammes remontés par le transport) ---
@@ -1064,7 +1069,7 @@ impl VoiceEngine {
             let send = send.clone();
             if cfg.tone {
                 threads.push(std::thread::spawn(move || tone_loop(sh, user_id, bitrate, send)));
-            } else {
+            } else if !sans_carte {
                 threads.push(std::thread::spawn(move || {
                     if let Err(e) =
                         capture_loop(sh, user_id, bitrate, input_device, native, raw, comms, send)
@@ -1076,7 +1081,7 @@ impl VoiceEngine {
         }
 
         // --- Lecture ---
-        if !cfg.no_playback {
+        if !cfg.no_playback && !sans_carte {
             let sh = shared.clone();
             let output_device = cfg.output_device.clone();
             let native = cfg.native_audio;
@@ -1089,7 +1094,7 @@ impl VoiceEngine {
         }
 
         // --- Micro pour les jeux : la voix traitée vers un câble virtuel ---
-        if let Some(cable) = cfg.micro_jeux.clone() {
+        if let Some(cable) = cfg.micro_jeux.clone().filter(|_| !sans_carte) {
             let sh = shared.clone();
             let native = cfg.native_audio;
             threads.push(std::thread::spawn(move || boucle_micro_jeux(sh, cable, native)));
@@ -3782,6 +3787,7 @@ fn build_input_stream(
     tx: ChunkTx,
     alive: Arc<AtomicBool>,
 ) -> anyhow::Result<cpal::Stream> {
+    coupe::permise()?;
     fn build<T>(
         device: &cpal::Device,
         config: &cpal::StreamConfig,
@@ -4476,6 +4482,7 @@ fn build_output_stream(
     write_frames: impl FnMut(&mut [f32]) + Send + 'static,
     alive: Arc<AtomicBool>,
 ) -> anyhow::Result<cpal::Stream> {
+    coupe::permise()?;
     fn build<T>(
         device: &cpal::Device,
         config: &cpal::StreamConfig,

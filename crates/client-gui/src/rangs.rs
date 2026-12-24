@@ -54,7 +54,7 @@ impl Rangs {
         Self {
             partage: Arc::default(),
             textures: HashMap::new(),
-            dossier: eframe::storage_dir("ki-chat").map(|d| d.join("valorant").join("rangs")),
+            dossier: crate::essai::dossier().map(|d| d.join("valorant").join("rangs")),
         }
     }
 
