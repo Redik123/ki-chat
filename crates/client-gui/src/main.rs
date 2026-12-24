@@ -266,7 +266,10 @@ fn main() -> eframe::Result {
     let options = if essai::actif() {
         eframe::NativeOptions {
             persistence_path: essai::dossier().map(|d| d.join("app.ron")),
-            viewport: options.viewport.clone().with_active(false),
+            viewport: {
+                let fenetre = options.viewport.clone().with_active(false);
+                if essai::hors_ecran() { fenetre.with_position([-12000.0, -12000.0]).with_taskbar(false) } else { fenetre }
+            },
             ..options
         }
     } else {
@@ -4380,6 +4383,11 @@ impl KiApp {
     fn tenir_la_place(&mut self, ctx: &egui::Context) {
         let (dehors, dedans, minimisee) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect, i.viewport().minimized == Some(true)));
         if minimisee {
+            return;
+        }
+        // Hors de l'écran, ni place à retenir, ni ancienne place à rendre.
+        if essai::hors_ecran() {
+            self.place_a_rendre = None;
             return;
         }
         let pixels_par_point = ctx.pixels_per_point();

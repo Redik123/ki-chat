@@ -99,6 +99,13 @@ pub fn actif() -> bool {
     }
 }
 
+/// Un essai que personne ne regarde : sa fenêtre s'ouvre loin des écrans et
+/// sans bouton dans la barre des tâches. Il se pilote et se photographie comme
+/// un autre, sans rien poser devant qui se sert du PC.
+pub fn hors_ecran() -> bool {
+    actif() && std::env::var_os("KI_ESSAI_HORS_ECRAN").is_some()
+}
+
 /// La toute première chose que fait `main` : si c'est un essai, la carte son
 /// est coupée et son dossier créé avant que quoi que ce soit d'autre ne
 /// démarre. Faux si l'essai demandé n'est pas possible — ki-chat s'arrête là.
