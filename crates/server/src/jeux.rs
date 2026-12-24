@@ -501,7 +501,7 @@ fn poster(
     let texte = format!("Viens jouer à {nom} avec moi ! La partie se rejoint dans ki-chat, sur PC.");
     let text = ki_protocol::clean_chat(&texte).map_err(|_| "ce jeu a un nom vide ou trop long")?;
     if tenue.postees.get(&salon).is_some_and(|q| now.saturating_duration_since(*q) < ENTRE_FICHES) {
-        return Err("une fiche vient d'être postée ici : attends une minute");
+        return Err("une fiche vient d'être postée dans ce salon : attends une minute");
     }
     if tenue.fiches.len() >= FICHES_MAX {
         return Err("cette partie a déjà beaucoup de fiches");
