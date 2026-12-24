@@ -1143,6 +1143,23 @@ impl AppState {
         crate::channels::can_view(&info, &self.effective_roles(user_id), manages)
     }
 
+    /// Comme [`Self::can_view`], pour un compte connecté ou non : hors ligne,
+    /// ses droits se lisent des rôles de son compte.
+    pub fn compte_voit(&self, user_id: UserId, channel: ChannelId) -> bool {
+        if self.users.lock().unwrap().contains_key(&user_id) {
+            return self.can_view(user_id, channel);
+        }
+        let (Some(info), Some(pseudo)) = (self.channels.get(channel), self.accounts.username_of(user_id)) else {
+            return false;
+        };
+        let mut roles = self.accounts.roles_of(&pseudo);
+        let perms = self.roles.perms_of(&roles);
+        roles.push(ki_protocol::ROLE_EVERYONE);
+        let gere = ki_protocol::perm::has(perms, ki_protocol::perm::MANAGE_CHANNELS);
+        (gere || ki_protocol::perm::has(perms, ki_protocol::perm::VIEW_CHANNEL))
+            && crate::channels::can_view(&info, &roles, gere)
+    }
+
     /// Cette personne porte-t-elle le rôle de propriétaire ? Pas une
     /// permission : un administrateur a toutes les permissions sans être le
     /// propriétaire, et ce qui n'est permis qu'à lui ne se délègue pas.

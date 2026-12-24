@@ -3038,9 +3038,18 @@ fn handle_msg(
             if !require(state, user_id, tx, ki_protocol::perm::KICK) {
                 return;
             }
+            // Son ki-chat fermé, il a peut-être laissé un jeu ouvert : on
+            // l'atteint quand même, et son rang se lit de son compte.
+            let connecte = state.users.lock().unwrap().get(&target).map(|u| (u.username.clone(), u.rank));
+            let cible = connecte.or_else(|| {
+                let pseudo = state.accounts.username_of(target).filter(|_| crate::jeux::joue(state, target))?;
+                let rang = rank_of_account(state, &pseudo);
+                Some((pseudo, rang))
+            });
             // Le rang, en plus de la permission : c'est lui qui empêche
             // d'atteindre quelqu'un d'aussi haut placé que soi.
-            if !ki_protocol::perm::outranks(rank_of(state, user_id), rank_of(state, target)) {
+            let rang = cible.as_ref().map_or(0, |(_, rang)| *rang);
+            if !ki_protocol::perm::outranks(rank_of(state, user_id), rang) {
                 let _ = tx.send(ServerMsg::Error {
                     message: "cette personne est d'un rang égal ou supérieur au tien".into(),
                 });
@@ -3053,12 +3062,8 @@ fn handle_msg(
                 return;
             }
             let reason = ki_protocol::safe_display(&reason, MAX_REASON);
-            let target_tx = {
-                let users = state.users.lock().unwrap();
-                users.get(&target).map(|u| u.username.clone())
-            };
-            match target_tx {
-                Some(target_name) => {
+            match cible {
+                Some((target_name, _)) => {
                     tracing::info!("expulsion de l'utilisateur {target} par {username}");
                     state
                         .audit
