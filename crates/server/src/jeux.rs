@@ -11,6 +11,11 @@
 //! jeu. Ce qui le coupe : l'hôte ferme, ou son jeu s'arrête ; et, pour
 //! chacun, tout ce qui le met à la porte du serveur ([`couper`]).
 //!
+//! Qui joue peut aussi inviter plus large que le salon : une **fiche**, un
+//! message ordinaire dans un salon textuel, ouvre la partie à tous ceux qui
+//! voient ce salon-là. Le message effacé, l'invitation tombe. Qui a le droit
+//! d'entrer se décide à un seul endroit, [`Tenue::ouverte_a`].
+//!
 //! Les règles d'une partie ([`Partie`]) ne connaissent ni le réseau ni
 //! l'horloge : l'instant leur est passé. La seconde moitié du fichier les
 //! relie aux salons, aux connectés et au relais.
@@ -32,13 +37,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ki_protocol::{
-    hex_encode, id_de_jeu_valide, version_de_jeux_valide, ActionJeux, ChannelId, PartieJeux, PhaseJeux, ServerMsg,
-    UserId, BILLET_JEUX, MAX_PLACES_JEUX,
+    hex_encode, id_de_jeu_valide, version_de_jeux_valide, ActionJeux, CartePartie, ChannelId, ChatRecord, MsgRef,
+    PartieJeux, PhaseJeux, ServerMsg, UserId, BILLET_JEUX, MAX_NOM_JEU, MAX_PLACES_JEUX,
 };
 use sha2::{Digest, Sha256};
 
 use crate::salle::{empreinte_de, Apercu, Empreinte, Relais, Salle};
-use crate::state::{now_millis, AppState};
+use crate::state::{now_millis, AppState, Outbox};
 
 /// Pourquoi un geste est refusé, tel que le client le montre.
 pub type Refus = &'static str;
@@ -53,6 +58,11 @@ const PREPARATION: Duration = Duration::from_secs(180);
 /// pendant ce temps — et pas plus de ce nombre à la fois.
 const SOUVENIR: Duration = Duration::from_secs(300);
 const SOUVENIRS_MAX: usize = 32;
+/// Entre deux fiches de la même partie dans le même salon textuel.
+const ENTRE_FICHES: Duration = Duration::from_secs(60);
+/// Les fiches vivantes d'une partie. La minute d'attente vaut par salon : il
+/// en faudrait beaucoup, et longtemps, pour y arriver sans le vouloir.
+const FICHES_MAX: usize = 32;
 
 // --- Les règles ---
 
@@ -149,11 +159,11 @@ impl Partie {
         Some(self.billet(qui, tirage))
     }
 
-    /// Demander à entrer. `invite` : il est du salon de la partie. Qui a déjà
-    /// son billet peut revenir d'où il veut.
+    /// Demander à entrer. `invite` : il est du salon de la partie, ou une
+    /// fiche l'y invite. Qui a déjà son billet peut revenir d'où il veut.
     fn entrer(&mut self, qui: UserId, session: u64, invite: bool) -> Result<Billet, Refus> {
         if !invite && !self.a_un_billet(qui) {
-            return Err("rejoins le salon vocal de la partie pour y entrer");
+            return Err("rejoins le salon vocal de la partie pour y entrer, ou fais-toi inviter");
         }
         if qui == self.hote {
             // Son billet ne sert qu'une fois : le jeu parti, la partie finit.
@@ -202,6 +212,10 @@ struct Tenue {
     partie: Partie,
     salle: Arc<Salle>,
     vus: Presents,
+    /// Les messages qui invitent à cette partie, et leur salon textuel.
+    fiches: Vec<(ChannelId, MsgRef)>,
+    /// Quand la dernière a été postée dans chaque salon, effacée ou non.
+    postees: HashMap<ChannelId, Instant>,
 }
 
 /// Qui est dans un salon vocal, et par quelle connexion.
@@ -209,6 +223,24 @@ type Presents = HashMap<UserId, Option<u64>>;
 type Envois = Vec<(UserId, Option<PartieJeux>)>;
 
 impl Tenue {
+    /// Une fiche l'invite-t-elle, dans un salon textuel qu'il voit ?
+    fn invite(&self, state: &AppState, qui: UserId) -> bool {
+        self.fiches.iter().any(|(salon, _)| state.can_view(qui, *salon))
+    }
+
+    /// A-t-il le droit d'y entrer ? Du salon vocal où il est (`salon`), ou
+    /// par une fiche.
+    fn ouverte_a(&self, state: &AppState, qui: UserId, salon: Option<ChannelId>) -> bool {
+        salon == Some(self.partie.salon) || self.invite(state, qui)
+    }
+
+    /// La partie telle qu'une fiche la montre à `qui` : sans dire où elle se
+    /// joue à qui ne voit pas ce salon vocal.
+    fn vue_d_une_fiche(&self, state: &AppState, qui: UserId) -> PartieJeux {
+        let vue = self.partie.vue();
+        PartieJeux { salon: vue.salon.filter(|s| state.can_view(qui, *s)), ..vue }
+    }
+
     /// La partie à chaque présent — à tous, ou aux nouveaux venus seulement —
     /// et « plus de partie » à qui est sorti du salon.
     fn montrer(&mut self, presents: Presents, tous: bool, envois: &mut Envois) {
@@ -229,6 +261,11 @@ struct Registre {
     dernier: u64,
     /// Les salles finies dont les billets sont encore reconnus.
     finies: VecDeque<(Instant, Arc<Salle>)>,
+    /// La dernière liste d'invitations dite à chaque connecté, une fois
+    /// accueilli ([`accueillir`]). Ce qui la change est partout (une partie,
+    /// une fiche, un rôle, les droits d'un salon) : on la recalcule, et on ne
+    /// dit que ce qui diffère.
+    dites: HashMap<UserId, Vec<PartieJeux>>,
 }
 
 /// Les parties du serveur, et le relais qui les porte.
@@ -244,6 +281,7 @@ impl Default for Jeux {
                 parties: BTreeMap::new(),
                 dernier: 0,
                 finies: VecDeque::new(),
+                dites: HashMap::new(),
             }),
             relais: Relais::default(),
         }
@@ -270,6 +308,42 @@ impl Registre {
         self.parties
             .values()
             .any(|t| Some(t.partie.id) != sauf && (t.partie.hote == qui || t.partie.dedans.contains(&qui)))
+    }
+
+    /// Les parties où une fiche invite `qui`.
+    fn invitations(&self, state: &AppState, qui: UserId) -> Vec<PartieJeux> {
+        self.parties.values().filter(|t| t.invite(state, qui)).map(|t| t.vue_d_une_fiche(state, qui)).collect()
+    }
+
+    /// À chaque connecté, ses invitations si elles ont changé.
+    fn inviter(&mut self, state: &AppState) {
+        {
+            let users = state.users.lock().unwrap();
+            self.dites.retain(|qui, _| users.contains_key(qui));
+        }
+        if self.dites.values().all(Vec::is_empty) && self.parties.values().all(|t| t.fiches.is_empty()) {
+            return;
+        }
+        let mut dites = std::mem::take(&mut self.dites);
+        for (qui, avant) in &mut dites {
+            let parties = self.invitations(state, *qui);
+            if parties != *avant {
+                *avant = parties.clone();
+                state.send_to(*qui, &ServerMsg::JeuxInvitations { parties });
+            }
+        }
+        self.dites = dites;
+    }
+
+    /// Dit tout ce qui vient de changer. Les « plus de partie » d'abord : qui
+    /// passe d'un salon à un autre doit apprendre la fin de l'ancienne avant
+    /// la nouvelle, qu'elle effacerait.
+    fn dire(&mut self, state: &AppState, mut envois: Envois) {
+        envois.sort_by_key(|(_, partie)| partie.is_some());
+        for (id, partie) in envois {
+            state.send_to(id, &ServerMsg::Jeux { partie });
+        }
+        self.inviter(state);
     }
 
     /// Retire une partie. Sa salle est déjà finie, ou finit ici.
@@ -318,15 +392,6 @@ fn presents(state: &AppState) -> HashMap<ChannelId, Presents> {
     salons
 }
 
-/// Les « plus de partie » d'abord : qui passe d'un salon à un autre doit
-/// apprendre la fin de l'ancienne avant la nouvelle, qu'elle effacerait.
-fn envoyer(state: &AppState, mut envois: Envois) {
-    envois.sort_by_key(|(_, partie)| partie.is_some());
-    for (id, partie) in envois {
-        state.send_to(id, &ServerMsg::Jeux { partie });
-    }
-}
-
 /// Un geste de `user_id`, venu de sa connexion `session`. Rend ce qui ne se
 /// dit qu'à cette connexion : le billet.
 pub fn agir(state: &AppState, user_id: UserId, session: u64, action: ActionJeux) -> Result<Option<ServerMsg>, Refus> {
@@ -366,7 +431,8 @@ pub fn agir(state: &AppState, user_id: UserId, session: u64, action: ActionJeux)
             let salle = state.jeux.relais.ouvrir(id, user_id, places);
             let billet = partie.donner(user_id, session);
             state.jeux.relais.inscrire(&salle, billet.empreinte(), user_id);
-            let mut tenue = Tenue { partie, salle, vus: Presents::new() };
+            let mut tenue =
+                Tenue { partie, salle, vus: Presents::new(), fiches: Vec::new(), postees: HashMap::new() };
             tenue.montrer(salons.remove(&salon).unwrap_or_default(), true, &mut envois);
             registre.parties.insert(id, tenue);
             Some((id, billet))
@@ -374,12 +440,12 @@ pub fn agir(state: &AppState, user_id: UserId, session: u64, action: ActionJeux)
         ActionJeux::Entrer { partie: id } => {
             // Le relais a pu changer sans que sa nouvelle soit encore là.
             registre.relever(state, id, now, &mut envois);
-            envoyer(state, std::mem::take(&mut envois));
+            registre.dire(state, std::mem::take(&mut envois));
             if registre.occupe_ailleurs(user_id, Some(id)) {
                 return Err("tu joues déjà dans une autre partie");
             }
             let tenue = registre.parties.get_mut(&id).ok_or("cette partie est finie")?;
-            let invite = salon == Some(tenue.partie.salon);
+            let invite = tenue.ouverte_a(state, user_id, salon);
             let billet = tenue.partie.entrer(user_id, session, invite)?;
             state.jeux.relais.inscrire(&tenue.salle, billet.empreinte(), user_id);
             Some((id, billet))
@@ -392,11 +458,101 @@ pub fn agir(state: &AppState, user_id: UserId, session: u64, action: ActionJeux)
             registre.retirer(&state.jeux.relais, id, now, &mut envois);
             None
         }
-        ActionJeux::Inviter { .. } => return Err("ce serveur ne sait pas encore inviter"),
+        ActionJeux::Inviter { partie: id, salon, nom } => {
+            registre.relever(state, id, now, &mut envois);
+            registre.dire(state, std::mem::take(&mut envois));
+            poster(state, &mut registre, user_id, id, salon, &nom, now)?;
+            None
+        }
         ActionJeux::Inconnu => return Err("ce serveur ne connaît pas ce geste : il est plus ancien que ton ki-chat"),
     };
-    envoyer(state, envois);
+    registre.dire(state, envois);
     Ok(billet.map(|(partie, billet)| ServerMsg::JeuxBillet { partie, billet: billet.pour_son_porteur() }))
+}
+
+/// Poste une fiche : un message comme un autre, aux mêmes conditions, dont le
+/// serveur écrit le texte — celui que lisent un ancien client, un téléphone et
+/// un invité web.
+fn poster(
+    state: &AppState,
+    registre: &mut Registre,
+    user_id: UserId,
+    id: u64,
+    salon: ChannelId,
+    nom: &str,
+    now: Instant,
+) -> Result<(), Refus> {
+    let tenue = registre.parties.get_mut(&id).ok_or("cette partie est finie")?;
+    if tenue.partie.hote != user_id && !tenue.partie.dedans.contains(&user_id) {
+        return Err("entre dans la partie avant d'y inviter");
+    }
+    if !state.holds(user_id, ki_protocol::perm::SEND_MESSAGE) {
+        return Err("tu n'as pas le droit d'écrire ici");
+    }
+    if !state.channel_is(salon, ki_protocol::ChannelKind::Text) || !state.can_view(user_id, salon) {
+        return Err("salon textuel inconnu");
+    }
+    // Sur une ligne, et refusé plutôt que coupé s'il est trop long.
+    let nom = ki_protocol::safe_display(nom, 2 * MAX_NOM_JEU);
+    let nom = nom.split_whitespace().collect::<Vec<_>>().join(" ");
+    if nom.is_empty() || nom.chars().count() > MAX_NOM_JEU {
+        return Err("ce jeu a un nom vide ou trop long");
+    }
+    let texte = format!("Viens jouer à {nom} avec moi ! La partie se rejoint dans ki-chat, sur PC.");
+    let text = ki_protocol::clean_chat(&texte).map_err(|_| "ce jeu a un nom vide ou trop long")?;
+    if tenue.postees.get(&salon).is_some_and(|q| now.saturating_duration_since(*q) < ENTRE_FICHES) {
+        return Err("une fiche vient d'être postée ici : attends une minute");
+    }
+    if tenue.fiches.len() >= FICHES_MAX {
+        return Err("cette partie a déjà beaucoup de fiches");
+    }
+    let username = {
+        let mut users = state.users.lock().unwrap();
+        let auteur = users.get_mut(&user_id).ok_or("tu n'es plus connecté")?;
+        if !auteur.chat_budget.take() {
+            return Err("tu écris trop vite");
+        }
+        auteur.username.clone()
+    };
+    let rec = ChatRecord {
+        user_id,
+        username,
+        text,
+        ts: state.history.unique_ts(salon, now_millis()),
+        partie: Some(CartePartie { id, jeu: tenue.partie.jeu.clone(), nom }),
+        ..Default::default()
+    };
+    tenue.postees.insert(salon, now);
+    tenue.fiches.push((salon, MsgRef { user_id, ts: rec.ts }));
+    // L'invitation avant son message : une fiche dont on ne connaît pas la
+    // partie se montre comme finie.
+    registre.inviter(state);
+    state.history.append(salon, &rec);
+    state.diffuser_message(salon, &rec);
+    Ok(())
+}
+
+/// Ce message n'est plus : s'il invitait à une partie, il n'y invite plus.
+pub fn message_efface(state: &AppState, salon: ChannelId, message: MsgRef) {
+    let mut registre = state.jeux.registre.lock().unwrap();
+    let mut retire = false;
+    for tenue in registre.parties.values_mut() {
+        let avant = tenue.fiches.len();
+        tenue.fiches.retain(|f| *f != (salon, message));
+        retire |= tenue.fiches.len() != avant;
+    }
+    if retire {
+        registre.inviter(state);
+    }
+}
+
+/// Quelqu'un arrive, par cette connexion : ses invitations, même s'il n'en a
+/// pas — il a pu en garder d'avant une coupure.
+pub fn accueillir(state: &AppState, user_id: UserId, tx: &Outbox) {
+    let mut registre = state.jeux.registre.lock().unwrap();
+    let parties = registre.invitations(state, user_id);
+    registre.dites.insert(user_id, parties.clone());
+    let _ = tx.send(ServerMsg::JeuxInvitations { parties });
 }
 
 /// Qui est où a peut-être changé : appelé à chaque reconstruction des routes
@@ -412,7 +568,7 @@ pub fn accorder(state: &AppState) {
     for tenue in registre.parties.values_mut() {
         tenue.montrer(salons.remove(&tenue.partie.salon).unwrap_or_default(), false, &mut envois);
     }
-    envoyer(state, envois);
+    registre.dire(state, envois);
 }
 
 /// Quelqu'un est entré dans la salle de la partie `id`, ou en est sorti.
@@ -420,7 +576,7 @@ pub fn salle_a_change(state: &AppState, id: u64) {
     let mut registre = state.jeux.registre.lock().unwrap();
     let mut envois = Vec::new();
     registre.relever(state, id, Instant::now(), &mut envois);
-    envoyer(state, envois);
+    registre.dire(state, envois);
 }
 
 /// Coupe tout de suite les jeux de `user_id` et annule ses billets : on
@@ -444,11 +600,12 @@ pub fn couper(state: &AppState, user_id: UserId, garde: Option<u64>) {
             registre.relever(state, id, now, &mut envois);
         }
     }
-    envoyer(state, envois);
+    registre.dire(state, envois);
 }
 
 /// L'horloge des parties : un hôte qui n'est pas venu, une salle finie à
-/// oublier.
+/// oublier — et les invitations de qui voit un salon depuis peu, ou ne le
+/// voit plus.
 pub async fn boucle(state: Arc<AppState>) {
     let mut tic = tokio::time::interval(Duration::from_secs(1));
     tic.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -466,7 +623,7 @@ fn passer_le_temps(state: &AppState, now: Instant) {
         registre.relever(state, id, now, &mut envois);
     }
     registre.oublier(&state.jeux.relais, now);
-    envoyer(state, envois);
+    registre.dire(state, envois);
 }
 
 #[cfg(test)]
@@ -765,5 +922,117 @@ mod tests {
         assert_eq!(Jeu::entrer(s.addr, &sien).await.unwrap_err(), 4, "la partie est finie");
         passer_le_temps(&s.state, Instant::now() + PREPARATION + SOUVENIR);
         assert_eq!(Jeu::entrer(s.addr, &sien).await.unwrap_err(), 1, "et puis oubliée");
+    }
+
+    async fn invitations(m: &mut Membre) -> Vec<PartieJeux> {
+        m.attendre(|msg| match msg {
+            ServerMsg::JeuxInvitations { parties } => Some(parties),
+            _ => None,
+        })
+        .await
+    }
+
+    fn inviter(partie: u64, nom: &str) -> ActionJeux {
+        ActionJeux::Inviter { partie, salon: 1, nom: nom.into() }
+    }
+
+    /// La fiche ouvre la partie à qui voit le salon textuel, sans le vocal ;
+    /// effacée, elle ne l'ouvre plus.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn une_fiche_invite_qui_la_voit() {
+        let s = serveur("jeux-fiche");
+        let mut kevin = au_salon(&s, "kevin").await;
+        let mut nono = Membre::entrer(s.addr, "nono").await;
+        assert!(invitations(&mut nono).await.is_empty(), "dit à la connexion, même vide");
+        for m in [&mut kevin, &mut nono] {
+            m.dire(&ClientMsg::Join { channel: 1 }).await;
+        }
+        let (id, _hote) = heberger(&s, &mut kevin, 4).await;
+        geste(&mut nono, ActionJeux::Entrer { partie: id }).await;
+        assert!(billet(&mut nono).await.unwrap_err().contains("salon vocal"));
+        geste(&mut nono, inviter(id, "Essai")).await;
+        assert!(billet(&mut nono).await.unwrap_err().contains("entre dans la partie"));
+        geste(&mut kevin, inviter(id, &"x".repeat(MAX_NOM_JEU + 1))).await;
+        assert!(billet(&mut kevin).await.unwrap_err().contains("trop long"));
+        geste(&mut kevin, ActionJeux::Inviter { partie: id, salon: 101, nom: "Essai".into() }).await;
+        assert_eq!(billet(&mut kevin).await.unwrap_err(), "salon textuel inconnu");
+
+        // La partie d'abord, son message ensuite.
+        geste(&mut kevin, inviter(id, "  Jeu\n d'essai ")).await;
+        let vues = invitations(&mut nono).await;
+        assert_eq!((vues.len(), vues[0].id, vues[0].salon), (1, id, Some(101)));
+        let (texte, ts, carte) = nono
+            .attendre(|msg| match msg {
+                ServerMsg::Chat { text, ts, partie, .. } => Some((text, ts, partie)),
+                _ => None,
+            })
+            .await;
+        assert!(texte.contains("Jeu d'essai"), "{texte}");
+        assert_eq!(carte, Some(CartePartie { id, jeu: "essai".into(), nom: "Jeu d'essai".into() }));
+        geste(&mut kevin, inviter(id, "Essai")).await;
+        assert!(billet(&mut kevin).await.unwrap_err().contains("attends une minute"));
+
+        // Modifiée ou réagie, elle reste une fiche.
+        let message = MsgRef { user_id: kevin.id, ts };
+        kevin.dire(&ClientMsg::EditMessage { message, text: "venez".into() }).await;
+        nono.dire(&ClientMsg::React { message, emoji: "👍".into(), on: true }).await;
+        jusqu_a("la réaction", || s.state.history.recent(1, 10).iter().any(|m| !m.reactions.is_empty())).await;
+        let garde = s.state.history.recent(1, 10).pop().unwrap();
+        assert_eq!((garde.text.as_str(), garde.edited, garde.partie), ("venez", true, carte));
+
+        // Il entre sans le vocal, et chacun voit la partie vivre.
+        geste(&mut nono, ActionJeux::Entrer { partie: id }).await;
+        let sien = billet(&mut nono).await.unwrap();
+        let (jeu, _) = Jeu::entrer(s.addr, &sien).await.unwrap();
+        assert_eq!(invitations(&mut nono).await[0].dedans, [kevin.id, nono.id]);
+        drop(jeu);
+        assert_eq!(invitations(&mut nono).await[0].dedans, [kevin.id]);
+
+        // Le message effacé, l'invitation tombe — pour qui n'était pas entré.
+        let mut lea = Membre::entrer(s.addr, "lea").await;
+        assert_eq!(invitations(&mut lea).await.len(), 1);
+        kevin.dire(&ClientMsg::DeleteMessage { message }).await;
+        assert!(invitations(&mut lea).await.is_empty());
+        geste(&mut lea, ActionJeux::Entrer { partie: id }).await;
+        assert!(billet(&mut lea).await.is_err());
+        geste(&mut nono, ActionJeux::Entrer { partie: id }).await;
+        assert_eq!(billet(&mut nono).await.unwrap(), sien);
+    }
+
+    /// Une fiche ne montre rien d'un salon qu'on ne voit pas : ni la partie
+    /// si c'est le sien, ni le nom du vocal si c'est celui-là.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn une_fiche_respecte_les_salons_caches() {
+        let s = serveur("jeux-cache");
+        let mut kevin = au_salon(&s, "kevin").await;
+        let mut nono = Membre::entrer(s.addr, "nono").await;
+        invitations(&mut nono).await;
+        // Un rôle que personne n'a : seul qui gère les salons voit encore.
+        let cacher = |id: ChannelId, cache: bool| {
+            let mut salon = s.state.channels.get(id).unwrap();
+            salon.allowed_roles = cache.then(|| vec![9999]);
+            s.state.channels.edit(salon).unwrap();
+        };
+        cacher(101, true);
+        assert!(!s.state.can_view(nono.id, 101) && s.state.can_view(kevin.id, 101));
+        let (id, _hote) = heberger(&s, &mut kevin, 4).await;
+        geste(&mut kevin, inviter(id, "Essai")).await;
+        let vues = invitations(&mut nono).await;
+        assert_eq!((vues[0].id, vues[0].salon), (id, None), "invité, sans savoir où");
+
+        // Le salon de la fiche disparaît pour lui : l'invitation aussi, au
+        // passage suivant de l'horloge.
+        cacher(1, true);
+        passer_le_temps(&s.state, Instant::now());
+        assert!(invitations(&mut nono).await.is_empty());
+        geste(&mut nono, ActionJeux::Entrer { partie: id }).await;
+        assert!(billet(&mut nono).await.is_err());
+        cacher(1, false);
+        passer_le_temps(&s.state, Instant::now());
+        assert_eq!(invitations(&mut nono).await.len(), 1);
+
+        // La partie finie, la fiche ne mène plus à rien.
+        geste(&mut kevin, ActionJeux::Fermer { partie: id }).await;
+        assert!(invitations(&mut nono).await.is_empty());
     }
 }

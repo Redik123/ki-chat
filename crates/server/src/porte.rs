@@ -2016,6 +2016,11 @@ fn texte_pour_la_page(line: &Line) -> String {
     }
     let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&texte) else { return texte };
     let mettre_en_forme = |message: &mut serde_json::Value| {
+        // Une fiche d'invitation à un jeu n'est, pour la page, qu'un message :
+        // un invité web n'y entre pas, et son texte le dit.
+        if let Some(champs) = message.as_object_mut() {
+            champs.remove("partie");
+        }
         let html = message.get("text").and_then(|t| t.as_str()).map(|t| ki_protocol::rendu_html::html(t, &[], None));
         if let Some(html) = html {
             message["html"] = html.into();
@@ -2038,7 +2043,7 @@ type Entree = futures_util::stream::SplitStream<WebSocket>;
 /// La place du sas (`place`) est rendue dès que la demande est posée : le
 /// sas est celui de l'authentification QUIC, prévu pour une traversée de
 /// quelques secondes, et une session d'invité dure des heures — tenue
-/// jusqu'au bout, trente-deux pages ouvertes derrière une même box
+/// jusqu'au bout, quarante-huit pages ouvertes derrière une même box
 /// fermeraient le serveur aux membres qui la partagent. Une fois la
 /// demande posée, ce sont les plafonds de la porte qui bornent.
 async fn session(
@@ -2392,7 +2397,11 @@ mod tests {
             "<div class=\"m-ligne\"><span class=\"spoiler\">la fin</span> &lt;script&gt;alert(1)&lt;/script&gt;</div>"
         );
 
-        let historique = lu(&ligne(&ServerMsg::History { messages: vec![message("**un**"), message("deux")] }));
+        // Une fiche d'invitation à un jeu n'y est qu'un message.
+        let mut fiche = message("**un**");
+        fiche.partie = Some(ki_protocol::CartePartie { id: 9, jeu: "essai".into(), nom: "Essai".into() });
+        let historique = lu(&ligne(&ServerMsg::History { messages: vec![fiche, message("deux")] }));
+        assert!(historique["messages"][0].get("partie").is_none());
         assert_eq!(historique["messages"][0]["html"], "<div class=\"m-ligne\"><b>un</b></div>");
         assert_eq!(historique["messages"][1]["html"], "<div class=\"m-ligne\">deux</div>");
 

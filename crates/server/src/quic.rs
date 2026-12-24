@@ -653,6 +653,7 @@ async fn handle_connection(
     let _ = tx.send(ServerMsg::MusiqueEtat {
         etat: crate::musique::etat_pour(&state, user_id),
     });
+    crate::jeux::accueillir(&state, user_id, &tx);
 
     // Tâche d'écriture : verse sur le flux de contrôle des lignes **déjà
     // prêtes**.
@@ -1827,6 +1828,8 @@ fn handle_msg(
                 None,
                 &ServerMsg::MessageDeleted { channel, message },
             );
+            // C'était peut-être une invitation à une partie.
+            crate::jeux::message_efface(state, channel, message);
         }
         ClientMsg::EditMessage { message, text } => {
             // Réécrire, c'est écrire : sans ce droit, un membre privé de
