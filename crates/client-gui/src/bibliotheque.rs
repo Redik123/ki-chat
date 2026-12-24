@@ -545,7 +545,7 @@ impl Bibliotheque {
         Self::neuve(racine, cle)
     }
 
-    fn neuve(racine: Option<PathBuf>, cle: Option<VerifyingKey>) -> Self {
+    pub(crate) fn neuve(racine: Option<PathBuf>, cle: Option<VerifyingKey>) -> Self {
         let (mut liste, mut installes) = (None, HashMap::new());
         if let Some(racine) = &racine {
             liste = cle.as_ref().and_then(|cle| {

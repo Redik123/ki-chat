@@ -25,6 +25,12 @@ use crate::{modules, sfx, KiApp};
 /// Une partie dont la version n'est ni la mienne ni celle de la liste fait
 /// relire la liste ; pas plus souvent que ça.
 const RELECTURE: Duration = Duration::from_secs(5 * 60);
+/// Et jamais deux relectures de suite pour ça, quel que soit le nombre de
+/// parties : n'importe qui peut en ouvrir.
+const ENTRE_DEUX_RELECTURES: Duration = Duration::from_secs(60);
+/// Une partie s'annonce d'un son et d'un clignotement ; les suivantes, dans la
+/// minute, se voient seulement.
+const ENTRE_DEUX_SIGNAUX: Duration = Duration::from_secs(60);
 /// Le serveur ne prend qu'une fiche par partie et par salon en une minute : le
 /// bouton le dit pendant ce temps.
 const ENTRE_DEUX_FICHES: Duration = Duration::from_secs(60);
@@ -40,6 +46,22 @@ struct Arret {
     partie: Option<u64>,
 }
 
+/// Ce que d'autres que moi peuvent provoquer, et qui ne se fait pas plus
+/// souvent que son délai.
+#[derive(Default)]
+struct Cadence(Option<Instant>);
+
+impl Cadence {
+    /// Est-ce permis maintenant ? Si oui, le délai repart.
+    fn passe(&mut self, maintenant: Instant, delai: Duration) -> bool {
+        let libre = self.0.is_none_or(|avant| maintenant.saturating_duration_since(avant) >= delai);
+        if libre {
+            self.0 = Some(maintenant);
+        }
+        libre
+    }
+}
+
 pub(crate) struct Jeux {
     pub(crate) page: PageJeux,
     biblio: Bibliotheque,
@@ -50,6 +72,8 @@ pub(crate) struct Jeux {
     salon: Option<ChannelId>,
     /// Les parties pour lesquelles la liste a été relue, et quand.
     relues: HashMap<u64, Instant>,
+    relectures: Cadence,
+    signaux: Cadence,
     /// Poster une fiche dès que la partie que j'ouvre est prête.
     inviter_en_ouvrant: bool,
     /// Où la poster, une fois qu'elle l'est.
@@ -60,14 +84,20 @@ pub(crate) struct Jeux {
 
 impl Jeux {
     pub(crate) fn charger() -> Self {
+        Self::avec(Bibliotheque::charger())
+    }
+
+    fn avec(biblio: Bibliotheque) -> Self {
         Self {
             page: PageJeux::default(),
-            biblio: Bibliotheque::charger(),
+            biblio,
             parties: Parties::default(),
             ouvert: None,
             arret: None,
             salon: None,
             relues: HashMap::new(),
+            relectures: Cadence::default(),
+            signaux: Cadence::default(),
             inviter_en_ouvrant: false,
             a_inviter: None,
             invites: Vec::new(),
@@ -117,7 +147,33 @@ impl Jeux {
     }
 
     fn acces(&self, p: &PartieJeux, id: UserId) -> Acces {
-        self.parties.acces(p, &moi(&self.biblio, &p.jeu, self.ouvert.is_some(), id))
+        let mut m = moi(&self.biblio, &p.jeu, self.ouvert.is_some(), id);
+        // Sa relecture attend son tour : d'ici là, on ne sait pas encore si
+        // c'est l'hôte qui est en retard, ou ma liste.
+        m.liste_en_lecture |= !self.relues.contains_key(&p.id);
+        self.parties.acces(p, &m)
+    }
+
+    /// Des hôtes ont un jeu ou une version que je ne connais pas : ma liste a
+    /// peut-être changé depuis que je l'ai lue. Rend vrai s'il faut la relire
+    /// maintenant ; une seule lecture répond pour toutes ces parties.
+    fn liste_a_relire(&mut self, id: UserId, maintenant: Instant) -> bool {
+        self.relues.retain(|_, quand| maintenant.saturating_duration_since(*quand) < RELECTURE);
+        let inconnues: Vec<u64> = self
+            .parties
+            .toutes()
+            .filter(|p| {
+                let m = moi(&self.biblio, &p.jeu, false, id);
+                let connue = [m.installee, m.proposee].contains(&Some(p.version.as_str()));
+                p.hote != id && !connue && !self.relues.contains_key(&p.id)
+            })
+            .map(|p| p.id)
+            .collect();
+        if inconnues.is_empty() || !self.relectures.passe(maintenant, ENTRE_DEUX_RELECTURES) {
+            return false;
+        }
+        self.relues.extend(inconnues.into_iter().map(|partie| (partie, maintenant)));
+        true
     }
 
     fn est_ouvert(&self, id: &str) -> bool {
@@ -593,6 +649,11 @@ impl KiApp {
         let Some(i) = invitation.filter(|_| self.jeux.ouvert.is_none() && self.reglages.notif.previent(true)) else {
             return;
         };
+        // Ouvrir et fermer en boucle ne fait pas sonner en boucle : le bandeau
+        // et le bouton « Rejoindre » suffisent.
+        if !self.jeux.signaux.passe(Instant::now(), ENTRE_DEUX_SIGNAUX) {
+            return;
+        }
         let phrase = self.phrase_de_partie(i.hote, &i.jeu);
         self.play_sfx(sfx::JEU);
         self.wants_attention = true;
@@ -650,16 +711,7 @@ impl KiApp {
         j.invites.retain(|(_, _, quand)| quand.elapsed() < ENTRE_DEUX_FICHES);
         let Some(id) = self.session.my_id else { return };
 
-        // Un hôte a une version que je ne connais pas : la liste a peut-être
-        // changé depuis que je l'ai lue.
-        j.relues.retain(|_, quand| quand.elapsed() < RELECTURE);
-        let inconnue = j.parties.toutes().find(|p| {
-            let m = moi(&j.biblio, &p.jeu, false, id);
-            let connue = [m.installee, m.proposee].contains(&Some(p.version.as_str()));
-            p.hote != id && !connue && !j.relues.contains_key(&p.id)
-        });
-        if let Some(partie) = inconnue.map(|p| p.id) {
-            j.relues.insert(partie, Instant::now());
+        if j.liste_a_relire(id, Instant::now()) {
             j.biblio.lire_la_liste(ctx);
         }
 
@@ -695,6 +747,53 @@ impl KiApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn des_parties_en_boucle_ne_sonnent_pas_en_boucle() {
+        let (mut signaux, t) = (Cadence::default(), Instant::now());
+        let passent = (0..125).filter(|s| signaux.passe(t + Duration::from_secs(*s), ENTRE_DEUX_SIGNAUX)).count();
+        assert_eq!(passent, 3, "à 0, 60 et 120 s");
+    }
+
+    /// Une relecture répond pour toutes les parties inconnues du moment ; les
+    /// suivantes attendent leur tour, et le disent.
+    #[test]
+    fn la_liste_ne_se_relit_pas_a_chaque_partie() {
+        let (moi, kevin, t) = (1, 2, Instant::now());
+        let partie = |id, hote| PartieJeux {
+            id,
+            salon: None,
+            jeu: "inconnu".into(),
+            version: "1.0".into(),
+            hote,
+            places: 4,
+            phase: PhaseJeux::Ouverte,
+            dedans: vec![hote],
+        };
+        let dans = |s| t + Duration::from_secs(s);
+        let mut j = Jeux::avec(Bibliotheque::neuve(None, None));
+        j.parties.recevoir_invitations(vec![partie(1, moi)]);
+        assert!(!j.liste_a_relire(moi, t), "la mienne n'apprend rien");
+        j.parties.recevoir_invitations(vec![partie(2, kevin), partie(3, kevin)]);
+        assert_eq!(j.acces(&partie(2, kevin), moi), Acces::Verification);
+        assert!(j.liste_a_relire(moi, t));
+        assert_eq!([2, 3].map(|id| j.acces(&partie(id, kevin), moi)), [Acces::Inconnu; 2]);
+        // Un numéro neuf toutes les secondes : une lecture par minute.
+        let lues = (1..=120)
+            .filter(|s| {
+                j.parties.recevoir_invitations(vec![partie(100 + s, kevin)]);
+                j.liste_a_relire(moi, dans(*s))
+            })
+            .count();
+        assert_eq!(lues, 2);
+        j.parties.recevoir_invitations(vec![partie(500, kevin)]);
+        assert!(!j.liste_a_relire(moi, dans(130)));
+        assert_eq!(j.acces(&partie(500, kevin), moi), Acces::Verification);
+        assert!(j.liste_a_relire(moi, dans(180)), "son tour est venu");
+        // La même partie ne se redemande pas avant longtemps.
+        assert!(!j.liste_a_relire(moi, dans(300)));
+        assert!(j.liste_a_relire(moi, dans(180) + RELECTURE));
+    }
 
     #[test]
     fn general_est_propose_d_abord() {
