@@ -145,7 +145,7 @@ pub struct Vue {
     pub empechement: Option<&'static str>,
     /// Le jeu ouvert, lancé d'ici.
     pub jeu_ouvert: Option<String>,
-    /// Le jeu qui vient de s'arrêter tout seul.
+    /// Un jeu vient de s'arrêter tout seul : ce qui s'est passé, en une phrase.
     pub arrete: Option<String>,
     /// La partie où l'on jouait à ce moment-là.
     pub arrete_dans: Option<u64>,
@@ -378,19 +378,15 @@ impl PageJeux {
 
     /// Ce qui vient de mal se passer, en haut de la page.
     fn avis(&mut self, ui: &mut Ui, vue: &Vue, actions: &mut Vec<Action>) {
-        // La partie où je jouais a déjà le sien, juste en dessous.
-        let deja = vue.parties.iter().any(|p| {
-            Some(p.id) == vue.arrete_dans
-                && (a_rejoindre(p) || matches!(p.acces, Acces::Mienne { relancer: true } | Acces::Dedans { d_ici: false }))
-        });
-        if let Some(nom) = &vue.arrete {
+        let relancer = a_relancer(vue.arrete_dans, &vue.parties);
+        if let Some(phrase) = &vue.arrete {
             ui::encart(ui, c::WARN, |ui| {
                 Flex::ligne().ecart(espace::M).show(ui, "jeu_arrete", |f| {
                     f.ui(|ui| ui::glyph(ui, Icon::Warning, 16.0, c::WARN));
                     f.grandit(|ui| {
-                        ui.add(egui::Label::new(Texte::Corps.riche(ui, format!("{nom} s'est arrêté tout seul."))).wrap());
+                        ui.add(egui::Label::new(Texte::Corps.riche(ui, format!("{phrase}."))).wrap());
                     });
-                    if !deja {
+                    if relancer {
                         f.ui(|ui| {
                             if ui::Bouton::new("Relancer").icone(Icon::Refresh).show(ui).clicked() {
                                 actions.push(Action::Reprendre);
@@ -699,7 +695,9 @@ impl PageJeux {
             ui.add_space(espace::M);
         }
         if jeu.joueurs.0 <= 1 || !salon {
-            let mut seul = bouton("Jouer seul", Icon::Play).actif(autre.is_none());
+            // « Seul » n'apprend rien d'un jeu qui ne se joue pas à plusieurs.
+            let mot = if jeu.salon { "Jouer seul" } else { "Jouer" };
+            let mut seul = bouton(mot, Icon::Play).actif(autre.is_none());
             if !salon || vue.empechement.is_some() {
                 seul = seul.principal();
             }
@@ -774,6 +772,16 @@ fn minuscule(phrase: &str) -> String {
 pub fn compte(partie: &Partie) -> String {
     let n = partie.dedans.len();
     format!("{n} joueur{} sur {}", if n > 1 { "s" } else { "" }, partie.places)
+}
+
+/// Le jeu s'est arrêté : l'avis propose-t-il de le relancer ? Seul, oui. Dans
+/// une partie, seulement si elle dure encore, et si elle n'a pas déjà son
+/// bouton juste en dessous.
+fn a_relancer(arrete_dans: Option<u64>, parties: &[Partie]) -> bool {
+    let Some(id) = arrete_dans else { return true };
+    parties.iter().any(|p| {
+        p.id == id && !a_rejoindre(p) && !matches!(p.acces, Acces::Mienne { relancer: true } | Acces::Dedans { d_ici: false })
+    })
 }
 
 /// Un clic, et j'y suis — quitte à installer le jeu.
@@ -1017,6 +1025,34 @@ mod tests {
             assert_eq!(initiales(nom), attendu, "{nom}");
         }
         assert_eq!(simplifie("Été à Çà"), "ete a ca");
+    }
+
+    #[test]
+    fn relancer_ne_se_propose_que_s_il_peut_marcher() {
+        let avec = |acces| {
+            vec![Partie {
+                id: 7,
+                jeu: "moulins".into(),
+                nom: None,
+                hote: Personne { nom: "Kévin".into(), photo: None },
+                dedans: Vec::new(),
+                places: 4,
+                acces,
+                poids: 0,
+                en_route: false,
+                avance: None,
+                vocal: Vocal::DejaLa,
+                j_en_suis: false,
+            }]
+        };
+        assert!(a_relancer(None, &avec(Acces::Prete)), "seul");
+        // La partie est finie, ou une autre l'a remplacée.
+        assert!(!a_relancer(Some(7), &[]) && !a_relancer(Some(6), &avec(Acces::Prete)));
+        // Elle a déjà son bouton.
+        for acces in [Acces::Prete, Acces::AMettreAJour, Acces::Dedans { d_ici: false }, Acces::Mienne { relancer: true }] {
+            assert!(!a_relancer(Some(7), &avec(acces)), "{acces:?}");
+        }
+        assert!(a_relancer(Some(7), &avec(Acces::Mienne { relancer: false })));
     }
 
     #[test]

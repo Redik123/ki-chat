@@ -17,7 +17,7 @@ use ki_ui::typo::Texte;
 use crate::bibliotheque::{Bibliotheque, Etape, EtatListe, Travail};
 use crate::jeux_fiche;
 use crate::jeux_page::{self, Action, Case, Etat, PageJeux, Partie, Personne, Vide, Vocal, Vue};
-use crate::lancement::{self, Code, Fin, Ouvert, Role};
+use crate::lancement::{self, Code, Ouvert, Role};
 use crate::parties::{Acces, Depart, Moi, Parties, Suite};
 use crate::ui::{self, Ton};
 use crate::{modules, sfx, KiApp};
@@ -34,7 +34,8 @@ const REFUS_DE_FICHE: Duration = Duration::from_secs(5);
 /// Un jeu qui s'est arrêté tout seul, et ce qu'on y faisait.
 struct Arret {
     jeu: String,
-    nom: String,
+    /// Ce qui s'est passé, en une phrase.
+    phrase: String,
     /// La partie où l'on jouait ; `None`, seul.
     partie: Option<u64>,
 }
@@ -413,7 +414,7 @@ impl KiApp {
             inviter_en_ouvrant: j.inviter_en_ouvrant,
             empechement,
             jeu_ouvert: j.ouvert.as_ref().map(|o| o.nom.clone()),
-            arrete: j.arret.as_ref().map(|a| a.nom.clone()),
+            arrete: j.arret.as_ref().map(|a| a.phrase.clone()),
             arrete_dans: j.arret.as_ref().and_then(|a| a.partie),
             refus: j.parties.refus().map(str::to_string),
             maj_auto: self.reglages.jeux_maj_auto,
@@ -629,13 +630,13 @@ impl KiApp {
         }
         let j = &mut self.jeux;
         if let Some(fin) = j.ouvert.as_ref().and_then(Ouvert::fini) {
-            if let Some(o) = j.ouvert.take().filter(|_| fin == Fin::Arrete) {
+            if let Some((o, phrase)) = j.ouvert.take().and_then(|o| fin.phrase(&o.nom).map(|p| (o, p))) {
                 let partie = j.parties.entree().filter(|_| o.role != Role::Seul);
                 // La page le dit, avec de quoi reprendre ; ailleurs, une ligne.
                 if !j.page.ouverte {
-                    self.info = Some(format!("{} s'est arrêté tout seul", o.nom));
+                    self.info = Some(phrase.clone());
                 }
-                j.arret = Some(Arret { jeu: o.jeu, nom: o.nom, partie });
+                j.arret = Some(Arret { jeu: o.jeu, phrase, partie });
             }
         }
         let ouvert = j.ouvert.as_ref().map(|o| o.jeu.clone());

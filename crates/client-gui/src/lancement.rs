@@ -18,10 +18,16 @@
 //!
 //! Le jeu ne dépend plus de ki-chat une fois lancé : fermer ki-chat, ou le
 //! mettre à jour, ne coupe pas une partie.
+//!
+//! Ce qu'il écrit sur sa sortie d'erreur va dans un fichier à côté de lui, et
+//! non dans un tube : ki-chat fermé, un tube rompu arrêterait le jeu à sa
+//! première ligne. S'il s'arrête mal, la fin de ce fichier passe dans le
+//! journal ; à l'écran, une phrase suffit.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 
@@ -29,6 +35,13 @@ use eframe::egui;
 const PREFIXE: &str = "KIB1-";
 /// Ce que ki-chat passe comme pseudo quand il n'en reste rien.
 const SANS_NOM: &str = "Joueur";
+/// Où va la sortie d'erreur du jeu, à côté du dossier de sa version.
+const ERREURS: &str = ".erreurs.txt";
+/// La fin de ce fichier qu'on relit, et ce qui en passe dans le journal.
+const ERREURS_LUES: u64 = 16 * 1024;
+const LIGNES_AU_JOURNAL: usize = 20;
+/// Arrêté en erreur avant ce délai, un jeu ne s'est pas vraiment ouvert.
+const AUSSITOT: Duration = Duration::from_secs(10);
 
 /// Ce que l'on demande au jeu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +123,59 @@ pub(crate) enum Fin {
     Quitte,
     /// Il s'est arrêté tout seul.
     Arrete,
+    /// Pareil, à peine lancé.
+    PasOuvert,
+}
+
+impl Fin {
+    /// Ce qu'on en dit à l'écran ; rien quand on l'a quitté.
+    pub(crate) fn phrase(self, nom: &str) -> Option<String> {
+        match self {
+            Fin::Quitte => None,
+            Fin::Arrete => Some(format!("{nom} s'est arrêté tout seul")),
+            Fin::PasOuvert => Some(format!("{nom} n'a pas réussi à s'ouvrir")),
+        }
+    }
+}
+
+/// Les dernières lignes de la sortie d'erreur d'un jeu, bonnes pour le
+/// journal : sans les couleurs d'un terminal, ni rien d'invisible, ni le code
+/// de la partie si le jeu l'a répété.
+fn lignes_pour_le_journal(texte: &str) -> Vec<String> {
+    let mut lignes: Vec<String> = texte.lines().rev().map(ligne_propre).filter(|l| !l.is_empty()).take(LIGNES_AU_JOURNAL).collect();
+    lignes.reverse();
+    lignes
+}
+
+fn ligne_propre(ligne: &str) -> String {
+    let mut sans_couleurs = String::new();
+    let mut suite = ligne.chars();
+    while let Some(c) = suite.next() {
+        if c == '\u{1b}' {
+            // Une couleur : de l'échappement jusqu'à sa lettre.
+            let _ = suite.by_ref().find(char::is_ascii_alphabetic);
+        } else {
+            sans_couleurs.push(c);
+        }
+    }
+    let mut morceaux = sans_couleurs.split(PREFIXE);
+    let mut propre = morceaux.next().unwrap_or_default().to_string();
+    for apres in morceaux {
+        propre.push_str("(code)");
+        propre.push_str(apres.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    }
+    ki_protocol::safe_display(&propre, 300).trim().to_string()
+}
+
+/// La fin d'un fichier, en texte.
+fn fin_du_fichier(chemin: &Path) -> std::io::Result<String> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut fichier = std::fs::File::open(chemin)?;
+    let taille = fichier.metadata()?.len();
+    fichier.seek(SeekFrom::Start(taille.saturating_sub(ERREURS_LUES)))?;
+    let mut octets = Vec::new();
+    fichier.take(ERREURS_LUES).read_to_end(&mut octets)?;
+    Ok(String::from_utf8_lossy(&octets).into_owned())
 }
 
 /// Un jeu lancé d'ici, et encore ouvert.
@@ -133,7 +199,8 @@ impl Ouvert {
 }
 
 /// Lance le programme `programme` de `dossier`. `code` : pour jouer avec le
-/// salon, et seulement alors.
+/// salon, et seulement alors. Ses erreurs s'écrivent dans le dossier du
+/// dessus, celui du jeu.
 pub(crate) fn lancer(
     (dossier, programme): (&Path, &str),
     (jeu, nom): (&str, &str),
@@ -147,13 +214,16 @@ pub(crate) fn lancer(
     if (role == Role::Seul) != code.is_none() {
         return Err("la partie n'est pas prête".into());
     }
+    let erreurs = dossier.with_file_name(ERREURS);
+    // Pas de fichier, pas de détail : le jeu s'ouvre quand même.
+    let sortie = std::fs::File::create(&erreurs).map_or_else(|_| Stdio::null(), Stdio::from);
     let mut commande = std::process::Command::new(dossier.join(programme));
     commande
         .args(options(joueur, role))
         .current_dir(dossier)
         .stdin(if code.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(sortie);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
@@ -174,14 +244,24 @@ pub(crate) fn lancer(
     }
     tracing::info!("jeu {jeu} lancé ({role:?})");
     let (dire, fin) = std::sync::mpsc::channel();
-    let (id, ctx) = (jeu.to_string(), ctx.clone());
+    let (id, ctx, debut) = (jeu.to_string(), ctx.clone(), Instant::now());
     // Un fil qui attend : le jeu peut durer des heures, et ki-chat apprend sa
     // fin même réduit.
     std::thread::spawn(move || {
         let etat = enfant.wait();
         let bien = etat.as_ref().is_ok_and(|e| e.success());
         tracing::info!("jeu {id} fermé ({})", etat.map_or_else(|e| e.to_string(), |e| e.to_string()));
-        let _ = dire.send(if bien { Fin::Quitte } else { Fin::Arrete });
+        if !bien {
+            for ligne in lignes_pour_le_journal(&fin_du_fichier(&erreurs).unwrap_or_default()) {
+                tracing::warn!("jeu {id} : {ligne}");
+            }
+        }
+        let _ = std::fs::remove_file(&erreurs);
+        let _ = dire.send(match bien {
+            true => Fin::Quitte,
+            false if debut.elapsed() < AUSSITOT => Fin::PasOuvert,
+            false => Fin::Arrete,
+        });
         ctx.request_repaint();
     });
     Ok(Ouvert { jeu: jeu.into(), nom: nom.into(), role, fin })
@@ -242,7 +322,11 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn un_jeu_lance_se_suit_jusqu_a_sa_fin() {
-        let systeme = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let racine = std::env::temp_dir().join(format!("ki-chat-lancement-{}", std::process::id()));
+        let systeme = racine.join("1.0");
+        std::fs::create_dir_all(&systeme).unwrap();
+        let findstr = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("findstr.exe");
+        std::fs::copy(findstr, systeme.join("findstr.exe")).unwrap();
         let ctx = egui::Context::default();
         let attendre = |o: Ouvert| {
             let debut = std::time::Instant::now();
@@ -256,10 +340,37 @@ mod tests {
         };
         let code = Code::nouveau("192.0.2.7:9987".parse().unwrap(), &[1; 32], &[2; 32]);
         let jeu = lancer((&systeme, "findstr.exe"), ("a", "A"), "Léa", Role::Invite, code, &ctx).unwrap();
-        assert_eq!((jeu.role, attendre(jeu)), (Role::Invite, Fin::Arrete));
+        assert_eq!((jeu.role, attendre(jeu)), (Role::Invite, Fin::PasOuvert));
+        assert!(!racine.join(ERREURS).exists(), "le détail est passé au journal, le fichier part");
         let e = lancer((&systeme, "pas-la.exe"), ("a", "Moulins"), "Léa", Role::Seul, None, &ctx).err().unwrap();
         assert!(e.contains("réinstalle-le"), "{e}");
         // Sans code, pas de partie ; et pas de code pour jouer seul.
         assert!(lancer((&systeme, "findstr.exe"), ("a", "A"), "Léa", Role::Hote, None, &ctx).is_err());
+        let _ = std::fs::remove_dir_all(&racine);
+    }
+
+    #[test]
+    fn les_erreurs_d_un_jeu_vont_au_journal_sans_le_code() {
+        let texte = "\u{1b}[31mERREUR\u{1b}[0m : pas de salle\r\n\n  code KIB1-BMAAAgcn_AwAB-x refusé (KIB1-abc)\u{202e}\n";
+        assert_eq!(lignes_pour_le_journal(texte), ["ERREUR : pas de salle", "code (code) refusé ((code))"]);
+        assert!(lignes_pour_le_journal("").is_empty());
+        // Un jeu bavard : les dernières lignes, et pas plus longues qu'il ne faut.
+        let long = (0..500).map(|i| format!("{i} {}\n", "x".repeat(900))).collect::<String>();
+        let gardees = lignes_pour_le_journal(&long);
+        assert_eq!((gardees.len(), gardees[0].starts_with("480 "), gardees[19].starts_with("499 ")), (LIGNES_AU_JOURNAL, true, true));
+        assert!(gardees.iter().all(|l| l.chars().count() <= 301));
+        // Du fichier, la fin seulement.
+        let chemin = std::env::temp_dir().join(format!("ki-chat-erreurs-{}.txt", std::process::id()));
+        std::fs::write(&chemin, [vec![b'a'; ERREURS_LUES as usize], b"\xff\nfin\n".to_vec()].concat()).unwrap();
+        let lu = fin_du_fichier(&chemin).unwrap();
+        let _ = std::fs::remove_file(&chemin);
+        assert!(lu.len() <= ERREURS_LUES as usize + 2 && lu.ends_with("\u{fffd}\nfin\n"));
+    }
+
+    #[test]
+    fn la_fin_d_un_jeu_se_dit_en_une_phrase() {
+        assert_eq!(Fin::Quitte.phrase("Moulins"), None);
+        assert_eq!(Fin::Arrete.phrase("Moulins").unwrap(), "Moulins s'est arrêté tout seul");
+        assert_eq!(Fin::PasOuvert.phrase("Moulins").unwrap(), "Moulins n'a pas réussi à s'ouvrir");
     }
 }

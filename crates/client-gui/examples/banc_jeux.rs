@@ -319,7 +319,7 @@ fn scenes(ctx: &egui::Context) -> Vec<Scene> {
             "partie-a-relancer",
             ETROIT,
             Vue {
-                arrete: Some("Meules et Merveilles".into()),
+                arrete: Some("Meules et Merveilles s'est arrêté tout seul".into()),
                 arrete_dans: Some(7),
                 empechement: Some("Une partie est déjà ouverte dans ton salon."),
                 invites: vec![(7, 1)],

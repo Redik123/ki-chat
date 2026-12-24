@@ -259,7 +259,7 @@ Sous Windows, le bouton **Jeux** ouvre la bibliothèque du groupe, à la place d
 - **À plusieurs, sans rien ouvrir sur sa box** : dans un salon vocal, « Jouer avec le salon » ouvre une partie ; les autres voient « Rejoindre » dans la barre. Le jeu passe par le serveur de ki-chat, sur le même port UDP que la voix. Une partie par salon vocal ; quitter le salon ne coupe pas le jeu.
 - **Une invitation dans le fil** : qui est dans la partie peut poster une fiche dans un salon textuel, au moment de l'ouvrir ou plus tard. « Rejoindre » amène dans le salon vocal et dans le jeu ; « Sans le vocal », dans le jeu seulement. S'il manque, le jeu s'installe d'abord, puis s'ouvre. La fiche montre qui joue et les places, et dit quand la partie est finie.
 - **Une liste signée, pas une mise à jour de ki-chat** : les jeux viennent d'un fichier signé, lu sur GitHub. En ajouter un ou publier une nouvelle version ne demande ni nouveau ki-chat ni nouveau serveur : [deploy/JEUX.md](deploy/JEUX.md). Chaque archive est vérifiée (taille, SHA-256) puis déballée avec méfiance avant d'être mise en place.
-- **Un jeu reste un programme à part** : ki-chat le lance avec un pseudo et, à plusieurs, un code d'entrée qui passe par son entrée standard — jamais par la ligne de commande, que d'autres programmes peuvent lire. Fermer ki-chat ne ferme pas le jeu.
+- **Un jeu reste un programme à part** : ki-chat le lance avec un pseudo et, à plusieurs, un code d'entrée qui passe par son entrée standard — jamais par la ligne de commande, que d'autres programmes peuvent lire. Fermer ki-chat ne ferme pas le jeu. S'il s'arrête mal, une phrase le dit, et ses derniers messages d'erreur vont dans le journal.
 
 ### Sécurité, Rôles & Modération
 
