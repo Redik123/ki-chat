@@ -35,7 +35,7 @@ const MAX_REASON: usize = 200;
 /// puis refusait de redémarrer sur la paire incohérente restée sur le disque.
 pub async fn run(
     state: Arc<AppState>,
-    port: u16,
+    ecoute: std::net::SocketAddr,
     cert: rustls::pki_types::CertificateDer<'static>,
     key: rustls::pki_types::PrivateKeyDer<'static>,
 ) -> anyhow::Result<()> {
@@ -87,9 +87,9 @@ pub async fn run(
     // tampons pleins, c'est du retard pour chaque paquet de voix.
     transport.congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default()));
 
-    let endpoint = quinn::Endpoint::server(server_config, ([0, 0, 0, 0], port).into())?;
+    let endpoint = quinn::Endpoint::server(server_config, ecoute)?;
     tune_socket();
-    tracing::info!("QUIC en écoute sur le port {port}/udp (contrôle + voix)");
+    tracing::info!("QUIC en écoute sur {ecoute}/udp (contrôle + voix)");
 
     while let Some(incoming) = endpoint.accept().await {
         let state = state.clone();

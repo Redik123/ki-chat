@@ -137,6 +137,7 @@ Le protocole repose sur **QUIC** (HTTP/3 sous-jacent avec TLS 1.3) :
 | `KI_TOKEN` | *(tiré au hasard, écrit dans le journal)* | Code d'invitation maître pour la création du premier compte (propriétaire). Les valeurs d'exemple connues (`changeme`, `change_moi`…) ne créent aucun compte |
 | `KI_UDP_PORT` | `9987` | Port QUIC (contrôle, vocal, vidéo) |
 | `KI_HTTP_PORT` | `8080` | Port HTTPS (fichiers, diagnostics) |
+| `KI_ECOUTE` | `0.0.0.0` | Adresse IP de toutes les écoutes (QUIC, HTTPS, écoute publique). `127.0.0.1` pour un serveur d'essai, invisible du réseau |
 | `KI_DATA_DIR` | `./data` | Répertoire de persistance sur disque |
 | `KI_FILES_MAX_BYTES` | `2147483648` (2 Gio) | Quota de stockage total des fichiers partagés (purge automatique LRU) |
 | `KI_FILES_TTL_DAYS` | `30` | Durée de rétention des fichiers ordinaires (en jours, 0 = illimité) |
