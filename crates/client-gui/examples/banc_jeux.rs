@@ -177,6 +177,7 @@ fn partie(acces: Acces, dedans: &[&str]) -> Partie {
         avance: None,
         vocal: Vocal::Aussi { nom: "Soirée".into(), quitte: None },
         j_en_suis: mienne || matches!(acces, Acces::Dedans { .. }),
+        fermable: mienne,
     }
 }
 
@@ -327,6 +328,8 @@ fn scenes(ctx: &egui::Context) -> Vec<Scene> {
             },
             None,
         ),
+        page("partie-moderateur", [660.0, 760.0], avec(Partie { fermable: true, ..partie(Acces::AMettreAJour, &["Kévin", "Lina"]) }, vec![meules(Etat::MiseAJour), feux(Etat::Installe)]), None),
+        page("partie-moderateur-etroit", ETROIT, avec(Partie { fermable: true, ..partie(Acces::AInstaller, &["Kévin", "Lina"]) }, vec![meules(Etat::AInstaller), feux(Etat::Installe)]), None),
         page(
             "partie-hote-en-retard",
             LARGE,

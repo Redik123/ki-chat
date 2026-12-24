@@ -528,7 +528,11 @@ impl KiApp {
             if let Some(role) = self.top_role_name(m) {
                 ui::hint(ui, role);
             }
-            if !m.online {
+            // Fermer ki-chat ne ferme pas le jeu : on peut jouer encore.
+            let joue_encore = !m.online && self.jeux.parties.y_joue(m.user_id);
+            if joue_encore {
+                ui::hint(ui, "hors ligne, mais encore dans une partie");
+            } else if !m.online {
                 ui::hint(ui, "hors ligne");
             }
             // Sa fiche VALORANT, s'il a lié son compte Riot : le serveur la
@@ -807,7 +811,7 @@ impl KiApp {
             // ET le rang. Un bouton grisé n'invite qu'à un clic qui échoue,
             // là où la hiérarchie se lit déjà dans les badges de rôle.
             let can_moderate = self.outranks(m.rank);
-            let show_kick = can_moderate && self.can(ki_protocol::perm::KICK) && m.online;
+            let show_kick = can_moderate && self.can(ki_protocol::perm::KICK) && (m.online || joue_encore);
             let show_ban = can_moderate && self.can(ki_protocol::perm::BAN);
             if show_kick || show_ban {
                 ui.add_space(espace::XS);

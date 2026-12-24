@@ -220,6 +220,9 @@ pub(crate) struct Regard<'a> {
     /// Le salon vocal où je suis.
     pub(crate) vocal: Option<ChannelId>,
     pub(crate) vocal_permis: bool,
+    /// J'ai le droit d'expulser : le serveur me laisse fermer n'importe quelle
+    /// partie.
+    pub(crate) modere: bool,
 }
 
 impl Regard<'_> {
@@ -248,6 +251,7 @@ impl Regard<'_> {
             avance: biblio.travail().filter(|t| t.id == p.jeu).map(|t| avance(&t)),
             vocal,
             j_en_suis: p.hote == self.moi || p.dedans.contains(&self.moi),
+            fermable: self.modere || p.hote == self.moi,
         }
     }
 
@@ -443,6 +447,7 @@ impl KiApp {
             moi,
             vocal: self.session.voice_channel,
             vocal_permis: self.can(ki_protocol::perm::CONNECT_VOICE),
+            modere: self.can(ki_protocol::perm::KICK),
         });
         let parties = regard.map_or(Vec::new(), |r| j.parties.toutes().map(|p| r.partie(p)).collect());
         let empechement = if !j.parties.servi {
@@ -520,7 +525,10 @@ impl KiApp {
             }
             Action::Rejoindre { partie, vocal } => self.rejoindre_la_partie(partie, vocal),
             Action::Relancer(partie) => self.session.my_id.and_then(|id| j.parties.entrer(partie, id)),
-            Action::FermerLaPartie(partie) => self.session.my_id.and_then(|id| j.parties.fermer(partie, id)),
+            Action::FermerLaPartie(partie) => {
+                let modere = ki_protocol::perm::has(self.session.my_perms, ki_protocol::perm::KICK);
+                self.session.my_id.and_then(|id| j.parties.fermer(partie, id, modere))
+            }
             Action::Inviter { partie, salon } => self.poster_une_fiche(partie, salon),
             Action::InviterEnOuvrant(oui) => {
                 j.inviter_en_ouvrant = oui;
@@ -553,6 +561,12 @@ impl KiApp {
             }
         };
         self.demander_aux_jeux(demande);
+    }
+
+    /// Cette partie dure encore, et je l'héberge ou je modère.
+    pub(crate) fn je_peux_fermer(&self, partie: u64) -> bool {
+        let modere = self.can(ki_protocol::perm::KICK);
+        self.session.my_id.is_some_and(|id| self.jeux.parties.fermer(partie, id, modere).is_some())
     }
 
     fn demander_aux_jeux(&self, demande: Option<ActionJeux>) {

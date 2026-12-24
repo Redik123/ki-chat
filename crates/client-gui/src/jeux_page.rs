@@ -114,6 +114,8 @@ pub struct Partie {
     pub vocal: Vocal,
     /// J'en suis : je peux y inviter d'autres.
     pub j_en_suis: bool,
+    /// Je peux la fermer : c'est la mienne, ou je modère.
+    pub fermable: bool,
 }
 
 /// Pourquoi il n'y a rien à montrer.
@@ -182,6 +184,12 @@ pub enum Action {
     OublierLeRefus,
     MajAuto(bool),
 }
+
+/// Fermer une partie, ici comme au clic droit de sa fiche : un clic, ce que ça
+/// fait, un second clic.
+pub const FERMER_LA_PARTIE: &str = "Fermer la partie";
+pub const FERMER_POUR_TOUS: &str = "Fermer pour tous";
+pub const FERMER_ARRETE: &str = "La partie s'arrêtera pour tout le monde";
 
 /// Un geste qui se confirme d'un second clic.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -427,9 +435,15 @@ impl PageJeux {
             Some(etat) => etat,
             None => compte(partie),
         };
+        // À la place de la phrase, pour que le bouton ne bouge pas sous la
+        // souris.
+        let phrase = if self.confirmer == Some(Confirmer::FermerLaPartie(partie.id)) { FERMER_ARRETE.into() } else { phrase };
         let vive = a_rejoindre(partie);
         let couleur = if vive { c::ACCENT } else { c::TEXT_DIM };
-        let etroite = ui.available_width() < ETROITE;
+        // « Mettre à jour et rejoindre » et « Fermer la partie » côte à côte ne
+        // laisseraient rien au titre.
+        let charge = partie.fermable && matches!(partie.acces, Acces::AInstaller | Acces::AMettreAJour);
+        let etroite = ui.available_width() < if charge { ETROITE + 200.0 } else { ETROITE };
         ui::encart(ui, couleur, |ui| {
             ui.set_width(ui.available_width());
             let texte = |ui: &mut Ui| {
@@ -467,27 +481,33 @@ impl PageJeux {
             ui::spinner(ui.painter(), rect.center(), 8.0, ui.input(|i| i.time), c::TEXT_DIM);
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
-        let Acces::Mienne { relancer } = partie.acces else { return };
-        if relancer {
+        if partie.acces == (Acces::Mienne { relancer: true }) {
             let bouton = ui::Bouton::new("Relancer").icone(Icon::Play).principal().en_charge(partie.en_route);
             if bouton.show(ui).clicked() {
                 actions.push(Action::Relancer(partie.id));
             }
         }
-        // Fermer coupe tout le monde : quand il y a du monde, on demande.
+        if !partie.fermable {
+            return;
+        }
+        // Fermer coupe tout le monde : quand il y a du monde, ou que c'est la
+        // partie d'un autre, on demande.
         let sur = self.confirmer == Some(Confirmer::FermerLaPartie(partie.id));
         let bouton = if sur {
-            ui::Bouton::new("Fermer pour tous").icone(Icon::Close).teinte(Ton::Danger)
+            ui::Bouton::new(FERMER_POUR_TOUS).icone(Icon::Close).teinte(Ton::Danger)
         } else {
-            ui::Bouton::new("Fermer la partie").icone(Icon::Close)
+            ui::Bouton::new(FERMER_LA_PARTIE).icone(Icon::Close)
         };
-        if bouton.show(ui).clicked() {
-            if sur || partie.dedans.len() < 2 {
+        let bouton = bouton.show(ui);
+        if bouton.clicked() {
+            if sur || (matches!(partie.acces, Acces::Mienne { .. }) && partie.dedans.len() < 2) {
                 self.confirmer = None;
                 actions.push(Action::FermerLaPartie(partie.id));
             } else {
                 self.confirmer = Some(Confirmer::FermerLaPartie(partie.id));
             }
+        } else if sur && bouton.clicked_elsewhere() {
+            self.confirmer = None;
         }
     }
 
@@ -1043,6 +1063,7 @@ mod tests {
                 avance: None,
                 vocal: Vocal::DejaLa,
                 j_en_suis: false,
+                fermable: false,
             }]
         };
         assert!(a_relancer(None, &avec(Acces::Prete)), "seul");

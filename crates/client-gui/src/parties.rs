@@ -281,8 +281,15 @@ impl Parties {
         Some(ActionJeux::Entrer { partie })
     }
 
-    pub(crate) fn fermer(&self, partie: u64, moi: UserId) -> Option<ActionJeux> {
-        self.connue(partie).filter(|p| p.hote == moi).map(|p| ActionJeux::Fermer { partie: p.id })
+    /// Fermer une partie : la mienne, ou celle d'un autre si je modère.
+    pub(crate) fn fermer(&self, partie: u64, moi: UserId, modere: bool) -> Option<ActionJeux> {
+        self.connue(partie).filter(|p| modere || p.hote == moi).map(|p| ActionJeux::Fermer { partie: p.id })
+    }
+
+    /// Quelqu'un est-il dans une partie que je connais ? Son jeu peut y rester
+    /// après son ki-chat.
+    pub(crate) fn y_joue(&self, id: UserId) -> bool {
+        self.toutes().any(|p| p.hote == id || p.dedans.contains(&id))
     }
 
     /// Poster une fiche dans un salon textuel : à qui est dans la partie.
@@ -509,11 +516,28 @@ mod tests {
             // Mon jeu n'a pas démarré : relancer redemande le même billet.
             assert_eq!(p.entrer(9, MOI), Some(ActionJeux::Entrer { partie: 9 }));
             assert_eq!(p.billet(9, &billet()).unwrap().role, Role::Hote);
-            assert_eq!(p.fermer(9, MOI), Some(ActionJeux::Fermer { partie: 9 }));
-            assert_eq!(p.fermer(9, KEVIN), None);
+            assert_eq!(p.fermer(9, MOI, false), Some(ActionJeux::Fermer { partie: 9 }));
+            assert_eq!(p.fermer(9, KEVIN, false), None);
+            // Qui modère ferme celle d'un autre — si elle existe.
+            assert_eq!(p.fermer(9, KEVIN, true), Some(ActionJeux::Fermer { partie: 9 }));
+            assert_eq!(p.fermer(8, KEVIN, true), None);
             assert_eq!(p.ouvrir("tours", "1.0", 2), None);
             assert!(p.refus().is_some());
         }
+    }
+
+    /// Son ki-chat fermé, son jeu peut rester : on le sait par les parties, de
+    /// mon salon comme des fiches.
+    #[test]
+    fn qui_joue_se_sait() {
+        let mut p = Parties::default();
+        assert!(!p.y_joue(KEVIN));
+        p.recevoir(Some(partie(1, KEVIN, PhaseJeux::Preparation)), MOI);
+        assert!(p.y_joue(KEVIN) && !p.y_joue(3));
+        p.recevoir_invitations(vec![PartieJeux { dedans: vec![5, 3], ..partie(2, 5, PhaseJeux::Ouverte) }]);
+        assert!(p.y_joue(3) && p.y_joue(5) && !p.y_joue(MOI));
+        p.recevoir_invitations(Vec::new());
+        assert!(!p.y_joue(3));
     }
 
     /// Installer puis rejoindre : la suite attend la bonne version, l'hôte,

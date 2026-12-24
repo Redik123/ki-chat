@@ -17,7 +17,7 @@ use crate::{
 };
 use crate::formats::{date_complete, day_key, day_label, format_time, shorten};
 use crate::icons::Icon;
-use crate::jeux_page::Action;
+use crate::jeux_page::{self, Action};
 use crate::membres::{empreinte_compte, est_bot, pastille_bot};
 use crate::mise_en_page::Colonne;
 use crate::theme::{color_for, ACCENT, TEXT, TEXT_DIM, TEXT_FAINT};
@@ -89,6 +89,8 @@ pub(crate) struct MenuMessage {
     pub(crate) pos: egui::Pos2,
     /// « Supprimer » demande un second clic : le premier arme, le second fait.
     pub(crate) confirmer: bool,
+    /// Pareil pour « Fermer la partie », sur une fiche d'invitation.
+    pub(crate) confirmer_la_fin: bool,
     /// Ouvert par « Réagir » : les emojis, et rien d'autre.
     pub(crate) reactions_seules: bool,
     /// Ouvert d'un clic gauche, à l'image même : ce clic-là n'est pas un
@@ -1408,6 +1410,7 @@ impl KiApp {
             .map(|m| m.username.clone());
         let moi_id = self.session.my_id;
         let vocal_permis = self.can(ki_protocol::perm::CONNECT_VOICE);
+        let modere = self.can(ki_protocol::perm::KICK);
         // Les images des jeux dont une fiche se voit, et qui ne sont pas là.
         let mut images_de_jeux: Vec<String> = Vec::new();
         // PageHaut, PageBas, Échap : lus ici, la saisie étant déjà passée.
@@ -1436,6 +1439,7 @@ impl KiApp {
             moi,
             vocal: self.session.voice_channel,
             vocal_permis,
+            modere,
         });
 
         // Le fil : un en-tête, les messages, un pied. Seul ce qui est à
@@ -1578,6 +1582,7 @@ impl KiApp {
                         message,
                         pos,
                         confirmer: false,
+                        confirmer_la_fin: false,
                         reactions_seules: false,
                         neuf: true,
                         tous_les_emojis: false,
@@ -1588,6 +1593,7 @@ impl KiApp {
                         message,
                         pos,
                         confirmer: false,
+                        confirmer_la_fin: false,
                         reactions_seules: true,
                         neuf: true,
                         tous_les_emojis: false,
@@ -1731,6 +1737,7 @@ impl KiApp {
         };
         let peut_supprimer =
             Some(msg.user_id) == self.session.my_id || self.can(ki_protocol::perm::DELETE_MESSAGES);
+        let partie_a_fermer = msg.partie.as_ref().map(|carte| carte.id).filter(|id| self.je_peux_fermer(*id));
         let mut fermer = false;
         let zone = egui::Area::new(egui::Id::unique("menu-message"))
             .order(egui::Order::Foreground)
@@ -1822,6 +1829,21 @@ impl KiApp {
                         self.commencer_edition(&msg);
                         fermer = true;
                     }
+                    // Une fiche : fermer sa partie, pour qui l'héberge ou modère.
+                    if let Some(partie) = partie_a_fermer {
+                        let bouton = |mot| ui::Bouton::new(mot).icone(Icon::Close).teinte(Ton::Danger).largeur(largeur);
+                        if menu.confirmer_la_fin {
+                            ui::hint(ui, format!("{}.", jeux_page::FERMER_ARRETE));
+                            if bouton(jeux_page::FERMER_POUR_TOUS).show(ui).clicked() {
+                                self.executer_jeux(Action::FermerLaPartie(partie), ctx);
+                                fermer = true;
+                            }
+                        } else if bouton(jeux_page::FERMER_LA_PARTIE).show(ui).clicked() {
+                            if let Some(m) = self.menu_message.as_mut() {
+                                (m.confirmer_la_fin, m.confirmer) = (true, false);
+                            }
+                        }
+                    }
                     if peut_supprimer {
                         let supprimer = |libelle| ui::Bouton::new(libelle).icone(Icon::Trash).teinte(Ton::Danger).largeur(largeur);
                         if menu.confirmer {
@@ -1831,7 +1853,7 @@ impl KiApp {
                             }
                         } else if supprimer("Supprimer…").show(ui).clicked() {
                             if let Some(m) = self.menu_message.as_mut() {
-                                m.confirmer = true;
+                                (m.confirmer, m.confirmer_la_fin) = (true, false);
                             }
                         }
                     }
