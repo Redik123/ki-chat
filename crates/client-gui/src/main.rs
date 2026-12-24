@@ -26,6 +26,11 @@ mod images;
 mod instance;
 mod bibliotheque;
 mod jeux;
+mod jeux_fiche;
+mod jeux_page;
+mod jeux_ui;
+mod lancement;
+mod parties;
 mod loupedeck;
 // Le serveur de test pour Claude : jamais dans une version publiée.
 #[cfg(all(debug_assertions, windows))]
@@ -717,6 +722,9 @@ struct KiApp {
     veilleur_valorant: Option<valorant::Veilleur>,
     /// Le fil qui regarde les fenêtres, tant que l'option est cochée.
     veilleur_jeux: Option<jeux::Veilleur>,
+    /// Les jeux du groupe : la page, ce qui est installé, la partie de mon
+    /// salon et le jeu ouvert.
+    jeux: jeux_ui::Jeux,
     /// Le statut de jeu que le serveur connaît : on ne lui envoie que les
     /// changements.
     jeu_envoye: Option<ki_protocol::JeuStatut>,
@@ -1127,6 +1135,7 @@ impl KiApp {
             barre_sombre: false,
             veilleur_valorant: None,
             veilleur_jeux: None,
+            jeux: jeux_ui::Jeux::charger(),
             jeu_envoye: None,
             show_docteur: false,
             docteur: None,
@@ -1602,6 +1611,7 @@ impl KiApp {
     fn retour_au_chat(&mut self) {
         self.claude.ouvert = false;
         self.prives.ouvert = None;
+        self.fermer_les_jeux();
         // Détachée, la page n'a pris la place de rien : le chat est déjà
         // là, et elle reste où elle est.
         if !self.valo.detachee {
@@ -2853,6 +2863,9 @@ impl KiApp {
         // La table de cartes : celle d'un salon de ce serveur.
         self.cartes.lock().unwrap().effacer();
         self.serveur_cartes = false;
+        // La partie du salon aussi. Le jeu ouvert, lui, continue : il a sa
+        // propre connexion.
+        self.jeux.parties.oublier();
         // La carte tactique : celle d'un salon de ce serveur.
         self.tactique.lock().unwrap().recevoir_etat(None);
         self.serveur_tactique = false;
@@ -3111,10 +3124,12 @@ impl KiApp {
             }
         }
         self.tick_medailles(valorant.as_ref().map(|j| j.etat));
+        // Puis le jeu lancé d'ici, dont on connaît le vrai nom ; puis celui
+        // qu'on reconnaît à sa fenêtre.
+        let lance_d_ici = self.jeux.nom_du_jeu_ouvert().filter(|_| self.reglages.presence_jeux);
         let voulu = valorant.or_else(|| {
-            self.veilleur_jeux
-                .as_ref()
-                .and_then(|v| v.releve())
+            lance_d_ici
+                .or_else(|| self.veilleur_jeux.as_ref().and_then(|v| v.releve()))
                 .map(ki_protocol::JeuStatut::autre_jeu)
         });
         if voulu != self.jeu_envoye {
@@ -3584,7 +3599,13 @@ impl KiApp {
         // Sous 900 points, une page (VALORANT, les réglages) prend toute la
         // largeur : à côté des salons, il ne lui restait pas 400 points.
         // « Fermer » ou Échap ramènent au chat, et la colonne avec lui.
-        let pleine_page = self.rupture < Rupture::Normale && (reglages_en_page || self.valo_au_centre());
+        // Une autre page s'est ouverte depuis : celle des jeux lui cède la
+        // place (elle-même ferme les autres en s'ouvrant).
+        if self.valo_au_centre() || (self.claude.ouvert && self.claude.servi) || self.prives.ouvert.is_some() {
+            self.fermer_les_jeux();
+        }
+        let pleine_page =
+            self.rupture < Rupture::Normale && (reglages_en_page || self.valo_au_centre() || self.jeux_au_centre());
         if !pleine_page && self.reglages.colonnes.tenue(Colonne::Salons, self.rupture) == Tenue::EnPlace {
             self.sidebar(ui, voice);
         }
@@ -3595,6 +3616,8 @@ impl KiApp {
             self.reglages_panel(ui, voice);
         } else if self.valo_au_centre() {
             self.valo_panel(ui);
+        } else if self.jeux_au_centre() {
+            self.jeux_panel(ui);
         } else if self.claude.ouvert && self.claude.servi {
             self.claude_panel(ui);
         } else if let Some(avec) = self.prives.ouvert.filter(|_| self.prives.servi) {
@@ -3884,6 +3907,8 @@ mod sfx {
     pub const PORTE: &str = "porte";
     /// Quelqu'un de mon salon vocal lance un stream : on peut aller voir.
     pub const DIFFUSION: &str = "diffusion";
+    /// Quelqu'un ouvre un jeu dans mon salon vocal : on peut le rejoindre.
+    pub const JEU: &str = "jeu";
     /// À moi de jouer aux cartes.
     pub const CARTES_TOUR: &str = "cartes-tour";
     /// Une manche de cartes est gagnée.
@@ -4373,6 +4398,7 @@ impl KiApp {
         self.valo_alimenter(ctx, true);
         self.tenir_la_tactique(ctx);
         self.tenir_les_cartes(ctx);
+        self.tick_jeux(ctx);
     }
 
     /// Ce que l'image dessine. eframe ne l'appelle que si la fenêtre se
@@ -4520,6 +4546,12 @@ impl KiApp {
                     self.donnees_valo.comparee = None;
                 } else {
                     self.retour_au_chat();
+                }
+                prendre_echap(ctx);
+            } else if self.session.welcomed && self.jeux_au_centre() {
+                let jeux = self.jeux.nombre();
+                if !self.jeux.page.echap(jeux) {
+                    self.fermer_les_jeux();
                 }
                 prendre_echap(ctx);
             } else if self.session.welcomed && self.claude.ouvert {

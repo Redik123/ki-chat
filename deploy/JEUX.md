@@ -116,4 +116,5 @@ KI_CLE_JEUX_ESSAI=<clé publique jetable>
 KI_LISTE_JEUX_ESSAI=http://127.0.0.1:8000/jeux.txt    # ou le chemin d'un fichier
 ```
 
-Les adresses de la liste peuvent alors être en `http://127.0.0.1:…`.
+Les adresses de la liste peuvent alors être en `http://127.0.0.1:…`, pour ki-chat
+comme pour le signeur, qui lit la même variable `KI_CLE_JEUX_ESSAI`.

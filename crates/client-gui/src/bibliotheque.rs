@@ -244,7 +244,10 @@ fn installer(racine: &Path, jeu: &Jeu, avancer: Avancer) -> anyhow::Result<()> {
 
 fn poser(racine: &Path, jeu: &Jeu, archive: &Path, pose: &Path, avancer: Avancer) -> anyhow::Result<()> {
     telecharger(&jeu.url, jeu.taille, archive, &|fait| avancer(Etape::Telechargement, fait, jeu.taille))?;
-    let debut = modules::verifier_empreinte(archive, jeu.taille, &jeu.sha256)?;
+    let debut = modules::verifier_empreinte(archive, jeu.taille, &jeu.sha256).map_err(|e| {
+        tracing::warn!("jeux : {} {} : {e}", jeu.id, jeu.version);
+        anyhow::anyhow!("le fichier reçu n'est pas celui qui a été publié, réessaie plus tard")
+    })?;
     anyhow::ensure!(debut.starts_with(b"PK\x03\x04"), "ce n'est pas l'archive d'un jeu — refusé");
     let place = std::cell::Cell::new(0);
     zip_liste::extraire_arbre(archive, pose, &BORNES, &|fait, total| {

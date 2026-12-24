@@ -25,6 +25,16 @@ pub(crate) enum Barre {
     TresEtroite,
 }
 
+/// Ce que prend le ping, trois chiffres compris.
+const PLACE_DU_PING: f32 = 60.0;
+
+/// Le ping, sauf quand il recouvrirait le dernier bouton. Aux deux niveaux
+/// plus riches, la droite se dessine toujours : c'est sa mesure qui fait
+/// réduire la gauche quand elle ne tient pas.
+fn ping_visible(niveau: Barre, reste: f32) -> bool {
+    niveau != Barre::TresEtroite || reste >= PLACE_DU_PING
+}
+
 /// Le niveau le plus riche qui tient dans `disponible`. `libelles` et
 /// `icones` : la largeur de la partie gauche dans chacune de ses deux formes,
 /// `None` tant qu'elle n'a pas été dessinée ainsi — on l'essaie alors, pour
@@ -122,6 +132,11 @@ impl KiApp {
                     let compacte = self.rupture < crate::mise_en_page::Rupture::Normale;
                     // Et sous 640, l'enregistreur de clips perd son « REC ».
                     let minuscule = self.rupture == crate::mise_en_page::Rupture::Compacte;
+                    // Ses icônes se serrent aussi : celles d'un admin, en
+                    // vocal, sortiraient sinon de la plus petite fenêtre.
+                    if minuscule {
+                        ui.spacing_mut().item_spacing.x = espace::XS;
+                    }
                     // --- Micro : gros bouton d'état ---
                     let in_voice = self.session.voice_channel.is_some();
                     let (icon, tint, state, state_color) = if !in_voice {
@@ -274,6 +289,7 @@ impl KiApp {
                             cartes.ouvert = !cartes.ouvert;
                         }
                     }
+                    self.bouton_des_jeux(ui, etroite);
                     if bouton_de_barre(ui, etroite, Icon::Pencil, "Tactique")
                         .on_hover_text("une carte de VALORANT où dessiner la prochaine manche ; chaque trait s'efface 15 s après")
                         .clicked()
@@ -400,6 +416,9 @@ impl KiApp {
                                 );
                             return;
                         }
+                        if !ping_visible(niveau, disponible - occupe) {
+                            return;
+                        }
                         let s = &voice.stats;
                         // Fenêtre très étroite : le ping seul. Le vumètre et
                         // les compteurs de paquets se lisent dans les réglages.
@@ -482,5 +501,9 @@ mod tests {
         // La fenêtre regrandit : on remonte d'un niveau, puis de deux.
         assert_eq!(niveau_de_barre(Some(1130.0), Some(780.0), 260.0, 1100.0), Barre::Etroite);
         assert_eq!(niveau_de_barre(Some(1130.0), Some(780.0), 260.0, 1500.0), Barre::Large);
+        // La plus petite fenêtre d'un admin en vocal : pas même le ping. Mais
+        // tant que la gauche peut encore se réduire, la droite se mesure.
+        assert!(ping_visible(Barre::TresEtroite, 60.0) && !ping_visible(Barre::TresEtroite, 20.0));
+        assert!(ping_visible(Barre::Large, 20.0) && ping_visible(Barre::Etroite, -40.0));
     }
 }

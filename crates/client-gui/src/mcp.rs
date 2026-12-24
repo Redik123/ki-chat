@@ -606,6 +606,7 @@ impl KiApp {
                 "fenetre": self.valo_fenetre.is_some(),
                 "fiche": self.donnees_valo.fiche.as_ref().map(|f| f.username.clone()),
             },
+            "jeux": self.jeux.pour_l_essai(self.session.my_id),
             "fenetres_ouvertes": ouvertes,
             "bandeau_erreur": self.error,
             "bandeau_info": self.info,

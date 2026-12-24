@@ -73,12 +73,14 @@ pub enum Icon {
     Membres,
     /// Trois traits : la liste des salons, quand elle est rangée.
     Menu,
+    /// Une manette : les jeux du groupe.
+    Manette,
 }
 
 impl Icon {
     /// Toutes, dans l'ordre de l'énumération : le choix d'une icône pour une
     /// touche du Loupedeck.
-    pub const TOUTES: [Icon; 47] = [
+    pub const TOUTES: [Icon; 48] = [
         Icon::Star, Icon::Mic, Icon::MicOff, Icon::Headphones, Icon::Gear, Icon::Sliders, Icon::Crown,
         Icon::Paperclip, Icon::Copy, Icon::Plus, Icon::Refresh, Icon::Play, Icon::Target, Icon::Logout,
         Icon::Hash, Icon::User, Icon::Close, Icon::ArrowUp, Icon::ArrowDown, Icon::Ban, Icon::Key,
@@ -86,7 +88,7 @@ impl Icon {
         Icon::Trash, Icon::Server, Icon::Loupe, Icon::HeadphonesOff, Icon::Screen, Icon::Pause,
         Icon::Download, Icon::ChevronLeft, Icon::ChevronRight, Icon::Repeat, Icon::Film, Icon::Telephone,
         Icon::Sourire, Icon::Cartes, Icon::Repondre, Icon::Points, Icon::Suivante, Icon::Membres,
-        Icon::Menu,
+        Icon::Menu, Icon::Manette,
     ];
 }
 
@@ -263,6 +265,18 @@ impl Pen<'_> {
                 self.rrect(10.0, 4.5, 20.5, 19.5, 2.0, false);
                 self.path(&[(10.0, 6.6), (4.6, 8.0), (8.0, 20.6), (10.0, 20.1)]);
                 self.solid(&[(15.25, 8.9), (17.6, 12.0), (15.25, 15.1), (12.9, 12.0)]);
+            }
+            Icon::Manette => {
+                // Deux poignées sous un corps plat : la croix à gauche, deux
+                // boutons à droite.
+                self.closed(&[
+                    (7.2, 6.5), (16.8, 6.5), (19.6, 8.2), (21.6, 15.4), (20.7, 18.2), (18.4, 18.4),
+                    (15.4, 15.2), (8.6, 15.2), (5.6, 18.4), (3.3, 18.2), (2.4, 15.4), (4.4, 8.2),
+                ]);
+                self.seg((6.8, 11.0), (10.6, 11.0));
+                self.seg((8.7, 9.1), (8.7, 12.9));
+                self.disc((14.6, 12.3), 1.15);
+                self.disc((17.0, 9.8), 1.15);
             }
             Icon::Screen => {
                 self.rrect(2.5, 4.0, 21.5, 16.5, 2.0, false);
