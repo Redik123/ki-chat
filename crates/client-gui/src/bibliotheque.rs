@@ -164,9 +164,22 @@ fn renommer(de: &Path, vers: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Efface un dossier d'un seul tenant : écarté d'abord, effacé ensuite. Si
-/// quelque chose y est ouvert, il reste entier.
+/// Un programme de ce dossier tourne-t-il ? Celui d'un jeu est à la racine de
+/// sa version : on regarde là, et un étage plus bas pour le dossier du jeu.
+fn programme_ouvert(dossier: &Path) -> bool {
+    let entrees = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+    let ouvert = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) && tourne(p);
+    entrees(dossier).iter().any(|p| ouvert(p) || (p.is_dir() && entrees(p).iter().any(ouvert)))
+}
+
+/// Efface un dossier d'un seul tenant : écarté d'abord, effacé ensuite. Si un
+/// programme y tourne, il reste entier. Il faut le demander : Windows refuse
+/// de déplacer un dossier dont un fichier est ouvert, mais un programme lancé
+/// ne compte pas pour tel.
 fn effacer_dossier(dossier: &Path) -> std::io::Result<()> {
+    if programme_ouvert(dossier) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "un programme y est ouvert"));
+    }
     let nom = dossier.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let ecarte = dossier.with_file_name(format!(".efface-{nom}"));
     let _ = std::fs::remove_dir_all(&ecarte);
@@ -1062,8 +1075,10 @@ mod tests {
         let v1 = d.jeu("moulins", "1.0", &avec("un"));
         installer_sans_suivi(&r, &v1).unwrap();
         let dossier = r.join("moulins").join("1.0");
+        // Lancé d'ailleurs : son dossier de travail ne retient pas le sien, et
+        // Windows le laisserait déplacer.
         let mut jeu = std::process::Command::new(dossier.join("Le jeu.exe"))
-            .current_dir(&dossier)
+            .current_dir(&d.0)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -1081,6 +1096,8 @@ mod tests {
         // ménage la laisse entière.
         std::fs::rename(r.join("moulins").join(FICHE), d.0.join(FICHE)).unwrap();
         nettoyer(&r, "moulins");
+        assert!(entier());
+        assert!(desinstaller(&r, "moulins").is_err());
         assert!(entier());
         drop(jeu.stdin.take());
         jeu.wait().unwrap();
