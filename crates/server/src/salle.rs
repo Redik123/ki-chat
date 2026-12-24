@@ -491,14 +491,16 @@ impl Salle {
         }
     }
 
-    /// Ce qu'une trame de l'hôte a coûté : le temps à attendre avant de lire
-    /// la suivante.
-    fn compter_l_hote(&self, octets: usize, copies: usize, now: Instant) -> Duration {
+    /// Ce qu'une trame a coûté à la salle, si elle vient de l'hôte, et au
+    /// serveur : le temps à attendre avant de lire la suivante.
+    fn compter(&self, hote: bool, octets: usize, copies: usize, now: Instant) -> Duration {
         let cout = ((octets + COUT_PAQUET) * copies.max(1)) as f64;
-        let mut etat = self.etat.lock().unwrap();
-        let salle = etat.sortie.prendre(cout, now).max(etat.nombre.prendre(1.0, now));
-        drop(etat);
-        salle.max(self.sortie_globale.lock().unwrap().prendre(cout, now))
+        let mut attendre = self.sortie_globale.lock().unwrap().prendre(cout, now);
+        if hote {
+            let mut etat = self.etat.lock().unwrap();
+            attendre = attendre.max(etat.sortie.prendre(cout, now)).max(etat.nombre.prendre(1.0, now));
+        }
+        attendre
     }
 }
 
@@ -854,11 +856,10 @@ async fn lire_fil(salle: &Salle, membre: &Arc<Membre>, recv: &mut RecvStream) ->
             _ => {}
         }
         let now = Instant::now();
-        let attendre = if hote {
-            salle.compter_l_hote(taille, copies, now)
-        } else {
-            octets_permis.prendre(taille as f64, now).max(nombre_permis.prendre(1.0, now))
-        };
+        let mut attendre = salle.compter(hote, taille, copies, now);
+        if !hote {
+            attendre = attendre.max(octets_permis.prendre(taille as f64, now)).max(nombre_permis.prendre(1.0, now));
+        }
         // Il a raccroché : ce qui reste est borné par la fenêtre, et personne
         // n'y ajoutera rien.
         if !attendre.is_zero() && conn.close_reason().is_none() {
