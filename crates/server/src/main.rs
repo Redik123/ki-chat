@@ -64,6 +64,8 @@ mod channels;
 mod claude;
 mod clips;
 mod diag;
+#[cfg(test)]
+mod essai;
 mod export;
 mod files;
 mod history;
