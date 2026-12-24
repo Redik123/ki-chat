@@ -9,7 +9,14 @@
 //!
 //! SIGNING_KEY=… cargo run -p ki-signer -- <catalogue.txt> <catalogue.txt.sig> \
 //!   --catalogue [--cle-attendue <clé publique en hexadécimal>]
+//!
+//! cargo run -p ki-signer -- --creer-cle-jeux <fichier de clé>
+//! cargo run -p ki-signer -- --signer-jeux <liste.txt> <jeux.txt> --cle <fichier de clé>
 //! ```
+//!
+//! Les deux dernières formes sont celles de la liste des jeux ([`jeux`]) : à
+//! la main, sur un PC, avec une clé à part. Le reste concerne la clé des
+//! releases, et la CI.
 //!
 //! `--catalogue` signe le catalogue des modules (`crates/modules`), et
 //! seulement s'il se lit sans la moindre faute : un catalogue signé avec une
@@ -38,12 +45,17 @@
 //! La clé privée arrive par l'environnement, jamais en argument : la ligne de
 //! commande d'un processus est lisible par les autres processus de la machine.
 
+mod jeux;
+
 use std::io::Write as _;
 
 use ed25519_dalek::{Signer, SigningKey};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(fait) = jeux::commande(&args) {
+        return Ok(fait?);
+    }
     // La clé publique que le client porte, si on la donne : signer avec une
     // autre privée, c'est publier une release que tout client installé
     // refuserait — et plus aucune mise à jour ne passerait.
@@ -159,7 +171,9 @@ fn usage() -> ! {
         "usage : SIGNING_KEY=<hex 64> ki-signer <fichier> <fichier.sig> \
          [--manifeste <plateforme> <version> <fichier.manifeste> | --catalogue] \
          [--cle-attendue <hex 64>]\n\
-         la clé privée passe par l'environnement, jamais par la ligne de commande"
+         \u{20}       ki-signer --creer-cle-jeux <fichier de clé>\n\
+         \u{20}       ki-signer --signer-jeux <liste.txt> <jeux.txt> --cle <fichier de clé>\n\
+         la clé privée passe par l'environnement ou par un fichier, jamais par la ligne de commande"
     );
     std::process::exit(2);
 }
