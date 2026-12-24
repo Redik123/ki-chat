@@ -317,7 +317,11 @@ impl Musique {
     /// le PATH) ; sans eux, le bot est indisponible et le dit.
     pub fn new(data_dir: &str) -> Self {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let outils = detecter(data_dir).map(Arc::new);
+        // Dans les tests, pas d'outils : chaque serveur d'essai lançait un vrai
+        // yt-dlp pour lire sa version, et chacun tué en route laissait 22 Mo
+        // dans le dossier temporaire (5 Go en une soirée). Les essais qui les
+        // veulent appellent `detecter` eux-mêmes.
+        let outils = if cfg!(test) { None } else { detecter(data_dir).map(Arc::new) };
         let dossier = PathBuf::from(data_dir).join("musique");
         let mut playlists: BTreeMap<String, Vec<Piste>> = relire(&dossier.join("playlists.json"));
         // Relues bornées : un fichier écrit par une version d'avant les

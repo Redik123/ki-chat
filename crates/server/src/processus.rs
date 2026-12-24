@@ -130,6 +130,10 @@ pub fn preparer(cmd: &mut Command) -> &mut Command {
     }
     if let Some(dossier) = TEMPORAIRE.get() {
         cmd.env("TMPDIR", dossier);
+        // Windows ne lit pas TMPDIR : sans ça, ce qu'un yt-dlp tué laisse
+        // échappait à [`purger`].
+        #[cfg(windows)]
+        cmd.env("TEMP", dossier).env("TMP", dossier);
     }
     #[cfg(unix)]
     {
