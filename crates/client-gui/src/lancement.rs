@@ -167,15 +167,20 @@ fn ligne_propre(ligne: &str) -> String {
     ki_protocol::safe_display(&propre, 300).trim().to_string()
 }
 
-/// La fin d'un fichier, en texte.
+/// La fin d'un fichier, en texte. Coupée quelque part, sa première ligne est
+/// jetée : un code dont il manque le début ne se reconnaîtrait plus.
 fn fin_du_fichier(chemin: &Path) -> std::io::Result<String> {
     use std::io::{Read as _, Seek as _, SeekFrom};
     let mut fichier = std::fs::File::open(chemin)?;
-    let taille = fichier.metadata()?.len();
-    fichier.seek(SeekFrom::Start(taille.saturating_sub(ERREURS_LUES)))?;
+    let debut = fichier.metadata()?.len().saturating_sub(ERREURS_LUES);
+    fichier.seek(SeekFrom::Start(debut))?;
     let mut octets = Vec::new();
     fichier.take(ERREURS_LUES).read_to_end(&mut octets)?;
-    Ok(String::from_utf8_lossy(&octets).into_owned())
+    let entieres = match debut {
+        0 => &octets[..],
+        _ => octets.iter().position(|o| *o == b'\n').map_or(&[][..], |i| &octets[i + 1..]),
+    };
+    Ok(String::from_utf8_lossy(entieres).into_owned())
 }
 
 /// Un jeu lancé d'ici, et encore ouvert.
@@ -215,7 +220,8 @@ pub(crate) fn lancer(
         return Err("la partie n'est pas prête".into());
     }
     let erreurs = dossier.with_file_name(ERREURS);
-    // Pas de fichier, pas de détail : le jeu s'ouvre quand même.
+    // Vidé à chaque lancement. Pas de fichier, pas de détail : le jeu s'ouvre
+    // quand même.
     let sortie = std::fs::File::create(&erreurs).map_or_else(|_| Stdio::null(), Stdio::from);
     let mut commande = std::process::Command::new(dossier.join(programme));
     commande
@@ -363,8 +369,19 @@ mod tests {
         let chemin = std::env::temp_dir().join(format!("ki-chat-erreurs-{}.txt", std::process::id()));
         std::fs::write(&chemin, [vec![b'a'; ERREURS_LUES as usize], b"\xff\nfin\n".to_vec()].concat()).unwrap();
         let lu = fin_du_fichier(&chemin).unwrap();
+        assert_eq!(lu, "fin\n");
+        // La coupure tombe au milieu d'un code : ce qu'il en reste ne sort pas.
+        let coupe = [b"KIB1-secret".to_vec(), vec![b'z'; ERREURS_LUES as usize - 8], b"\nfin KIB1-abc\n".to_vec()].concat();
+        std::fs::write(&chemin, coupe).unwrap();
+        let lu = fin_du_fichier(&chemin).unwrap();
+        assert_eq!(lignes_pour_le_journal(&lu), ["fin (code)"]);
+        // Une seule ligne sans fin : rien n'en est sûr. Un petit fichier, lui,
+        // se lit depuis son début.
+        std::fs::write(&chemin, vec![b'a'; 2 * ERREURS_LUES as usize]).unwrap();
+        assert_eq!(fin_du_fichier(&chemin).unwrap(), "");
+        std::fs::write(&chemin, "une\ndeux").unwrap();
+        assert_eq!(fin_du_fichier(&chemin).unwrap(), "une\ndeux");
         let _ = std::fs::remove_file(&chemin);
-        assert!(lu.len() <= ERREURS_LUES as usize + 2 && lu.ends_with("\u{fffd}\nfin\n"));
     }
 
     #[test]
