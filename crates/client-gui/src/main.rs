@@ -63,6 +63,7 @@ mod tactique_detache;
 mod valo_detache;
 mod reglages_audio;
 mod reglages_casque;
+mod casque_page;
 mod egaliseur_ui;
 mod essai;
 mod studio_ui;

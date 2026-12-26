@@ -69,6 +69,11 @@ windows = { version = "0.62", features = [
     "Win32_Security",
     "Win32_System_Variant",
     "Win32_Devices_Properties",
+    # Page Casque : la Sound Blaster G8, réglée par son interface HID.
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
     "Win32_UI_Shell_PropertiesSystem",
 ] }
 

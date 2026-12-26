@@ -74,6 +74,22 @@ pub struct EtatMateriel {
     pub niveau_garde: Option<f32>,
 }
 
+#[cfg(debug_assertions)]
+impl EtatMateriel {
+    /// Une carte son pour les essais.
+    fn d_essai() -> Self {
+        Self {
+            disponible: true,
+            sortie_nom: Some("Haut-parleurs (Sound Blaster G8 d'essai)".into()),
+            sortie: Some(Volume { scalaire: 0.79, db: -3.5, min_db: -64.0, max_db: 0.0, balance: Some(0.0) }),
+            entree_nom: Some("External Mic (Sound Blaster G8 d'essai)".into()),
+            entree: Some(Volume { scalaire: 0.53, db: -3.8, min_db: -48.0, max_db: 9.0, balance: None }),
+            topologie_lue: true,
+            ..Self::default()
+        }
+    }
+}
+
 /// Ce que l'interface demande au fil du matériel.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ordre {
@@ -126,6 +142,13 @@ impl Materiel {
         let etat = Arc::new(Mutex::new(EtatMateriel::default()));
         let eveil = Arc::new(AtomicU64::new(0));
         let depart = Instant::now();
+        // Un ki-chat de test ne voit pas la vraie carte son : il en montre
+        // une fausse, pour que ses pages se jugent en image.
+        #[cfg(debug_assertions)]
+        if crate::coupe::est_coupee() {
+            *etat.lock().unwrap() = EtatMateriel::d_essai();
+            return Self { etat, ordres: None, eveil, depart };
+        }
         #[cfg(windows)]
         let ordres = {
             let (tx, rx) = mpsc::channel();
@@ -150,7 +173,6 @@ impl Materiel {
     /// curseur qu'on glisse ne doit pas revenir en arrière le temps que le
     /// fil l'applique et relise la carte.
     pub fn ordonner(&self, ordre: Ordre) {
-        let Some(tx) = &self.ordres else { return };
         {
             let mut e = self.etat.lock().unwrap();
             match &ordre {
@@ -186,7 +208,9 @@ impl Materiel {
                 Ordre::Suivre { .. } | Ordre::Change { .. } | Ordre::Eveil => {}
             }
         }
-        let _ = tx.send(ordre);
+        if let Some(tx) = &self.ordres {
+            let _ = tx.send(ordre);
+        }
     }
 
     /// À appeler à chaque image tant que la page est ouverte : le fil relit

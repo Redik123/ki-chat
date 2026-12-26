@@ -14,7 +14,7 @@ use std::path::Path;
 const PLAFONDS: [(&str, usize); 8] = [
     ("Color32::from_rgb(", 36),
     ("Color32::from_rgba", 4),
-    ("Slider::new(", 22),
+    ("Slider::new(", 21),
     ("egui::Window::new(", 0),
     ("ComboBox::", 32),
     ("selectable_label(", 22),

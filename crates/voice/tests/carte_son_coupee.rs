@@ -60,11 +60,23 @@ fn rien_ne_s_ouvre_ni_micro_ni_casque() {
     // Le son du système, pour les clips et les streams.
     assert!(ki_voice::jeu::SonSysteme::start(Arc::new(|_: &[f32]| {})).is_err(), "la boucle du système s'est ouverte");
 
-    // Les volumes de la carte : pas même lus.
+    // Les volumes de la carte : pas même lus. Ce que la page montre est une
+    // carte d'essai, réglée dans le vide.
     let materiel = Materiel::global();
     materiel.ordonner(Ordre::Suivre { entree: None, sortie: None });
+    materiel.ordonner(Ordre::VolumeSortie(0.12));
     materiel.tenir_eveille();
     std::thread::sleep(Duration::from_millis(400));
     let etat = materiel.etat();
-    assert!(etat.entree.is_none() && etat.sortie.is_none(), "la carte son a été lue");
+    for nom in [&etat.sortie_nom, &etat.entree_nom] {
+        assert!(nom.as_deref().is_some_and(|n| n.ends_with("d'essai)")), "une vraie carte son a été lue : {nom:?}");
+    }
+    assert_eq!(etat.sortie.map(|v| v.scalaire), Some(0.12));
+
+    // La G8, pareil : la vraie, branchée ou non, n'est pas ouverte.
+    let g8 = ki_voice::g8::G8::globale();
+    g8.tenir_eveillee();
+    g8.ordonner(ki_voice::g8::Ordre::Scout(true));
+    assert!(g8.est_d_essai(), "la vraie G8 a été ouverte");
+    assert_eq!(g8.etat().scout, Some(true));
 }

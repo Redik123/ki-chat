@@ -1,23 +1,21 @@
-//! La page Casque des réglages : le casque dessiné, et ce qui se règle
-//! vraiment sur lui.
+//! Les réglages du micro et de sa voix : les gains de la carte son, que le
+//! calibrage ajuste en cinq secondes, l'égaliseur, et le micro pour les jeux.
 //!
-//! Un casque en jack n'a ni puce ni logiciel : ses réglages sont ceux de la
-//! carte son où il est branché (`ki_voice::materiel`) — le volume de la
-//! sortie, et les gains du micro, que le calibrage ajuste en cinq secondes.
-//! S'y ajoute ce que ki-chat fait lui-même : le retour de sa voix dans le
-//! casque, et l'égaliseur des voix qu'on entend.
+//! Un casque en jack n'a ni puce ni logiciel : ses gains sont ceux de la
+//! carte son où il est branché (`ki_voice::materiel`). Ce qu'on entend, et
+//! où, est à côté : la page Casque (`casque_page`).
 
 use ki_ui::typo::Texte;
-use ki_ui::jetons::{espace, marge, texte};
+use ki_ui::jetons::espace;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Shape, Stroke, Vec2};
+use eframe::egui::{self, RichText, Vec2};
 use ki_voice::egaliseur::{Bande, Prereglage, PREREGLAGES_ECOUTE, PREREGLAGES_VOIX};
-use ki_voice::materiel::{scinder_nom, EtatMateriel, Gain, Materiel, Ordre};
+use ki_voice::materiel::{EtatMateriel, Gain, Materiel, Ordre};
 
 use crate::icons::Icon;
 use crate::reglages_audio::curseur;
-use crate::theme::{self, ACCENT, DANGER, SPEAK, TEXT, TEXT_DIM, TEXT_FAINT, WARN};
+use crate::theme::{self, ACCENT, DANGER, SPEAK, TEXT, TEXT_FAINT, WARN};
 use crate::ui::{self, Ton};
 use crate::egaliseur_ui;
 use crate::{KiApp, VoiceSnapshot};
@@ -52,7 +50,7 @@ const RETENUE_MARGE: Duration = Duration::from_millis(300);
 
 /// Le volume que l'on donne le plus souvent aux gens : la médiane de ceux
 /// qu'on a réglés.
-fn volume_commun(regles: &[(u64, f32)]) -> f32 {
+pub(crate) fn volume_commun(regles: &[(u64, f32)]) -> f32 {
     let mut v: Vec<f32> = regles.iter().map(|r| r.1).collect();
     v.sort_by(f32::total_cmp);
     v.get(v.len() / 2).copied().unwrap_or(1.0)
@@ -196,23 +194,6 @@ impl KiApp {
         }
     }
 
-    /// La page Casque : ce que tu entends, et où. `apply` : un réglage du
-    /// moteur a changé ; `restart` : il faut relancer le moteur.
-    pub(crate) fn onglet_casque(
-        &mut self,
-        ui: &mut egui::Ui,
-        voice: &VoiceSnapshot,
-        apply: &mut bool,
-        restart: &mut bool,
-    ) {
-        let etat = self.materiel_de_la_page(ui, voice);
-        self.carte_casque(ui, voice, &etat);
-        self.section_sortie(ui, voice, &etat, apply, restart);
-        self.section_autres(ui, apply);
-        self.choix_du_mode(ui);
-        self.section_egaliseur(ui, voice, false, apply);
-    }
-
     /// La page « Ma voix » : ce qui la change — l'égaliseur, la chaîne
     /// studio, le changeur — et le micro pour les jeux.
     pub(crate) fn onglet_ma_voix(
@@ -224,7 +205,7 @@ impl KiApp {
     ) {
         ui.ctx().request_repaint_after(Duration::from_millis(33));
         self.choix_du_mode(ui);
-        self.section_egaliseur(ui, voice, true, apply);
+        self.section_egaliseur(ui, voice, apply);
         if self.audio.mode_studio {
             self.chaine_studio_ui(ui, voice, apply);
         }
@@ -239,7 +220,7 @@ impl KiApp {
     }
 
     /// Les volumes réglés à la main pour quelqu'un, le bot musique à part.
-    fn volumes_a_la_main(&self) -> Vec<(u64, f32)> {
+    pub(crate) fn volumes_a_la_main(&self) -> Vec<(u64, f32)> {
         self.audio
             .all_volumes
             .get(self.username.trim())
@@ -252,7 +233,7 @@ impl KiApp {
 
     /// Le matériel suivi pour la page : la carte son du micro et de la
     /// sortie réglés, relue tant que la page est ouverte.
-    fn materiel_de_la_page(&mut self, ui: &egui::Ui, voice: &VoiceSnapshot) -> EtatMateriel {
+    pub(crate) fn materiel_de_la_page(&mut self, ui: &egui::Ui, voice: &VoiceSnapshot) -> EtatMateriel {
         let materiel = Materiel::global();
         let suivi = (self.audio.pref_input.clone(), self.audio.pref_output.clone());
         if self.vocal.materiel_suivi.as_ref() != Some(&suivi) {
@@ -270,7 +251,7 @@ impl KiApp {
     }
 
     /// Simple ou Studio.
-    fn choix_du_mode(
+    pub(crate) fn choix_du_mode(
         &mut self,
         ui: &mut egui::Ui,
     ) {
@@ -635,262 +616,87 @@ impl KiApp {
         );
     }
 
-    /// La sortie : où, à quel volume, et le retour de sa voix.
-    fn section_sortie(
-        &mut self,
-        ui: &mut egui::Ui,
-        voice: &VoiceSnapshot,
-        etat: &EtatMateriel,
-        apply: &mut bool,
-        restart: &mut bool,
-    ) {
-        let materiel = Materiel::global();
-        let engine_up = voice.engine_up;
-        // --- Casque ---------------------------------------------------
+    /// L'égaliseur de sa voix.
+    fn section_egaliseur(&mut self, ui: &mut egui::Ui, voice: &VoiceSnapshot, apply: &mut bool) {
         ui::section(
             ui,
-            Icon::Headphones,
-            "Casque",
-            Some("Où sort le son, à quel volume, et ta propre voix dedans."),
-            |ui| {
-                ui::ligne(ui, "Périphérique", |ui| {
-                    ui.horizontal(|ui| {
-                        let devices = self.output_devices.clone();
-                        *restart |= crate::reglages_audio::combo_peripherique(ui, "output_dev", &devices, &mut self.audio.pref_output);
-                        self.bouton_actualiser(ui);
-                    });
-                });
-                match etat.sortie.clone().filter(|_| etat.disponible) {
-                    Some(v) => {
-                        ui::ligne(ui, "Volume de Windows", |ui| {
-                            let mut pct = v.scalaire * 100.0;
-                            if curseur(ui, &mut pct, 0.0..=100.0, " %", Some(1.0)) {
-                                materiel.ordonner(Ordre::VolumeSortie(pct / 100.0));
-                            }
-                            ui::precision(ui, "Le volume Windows de la sortie casque — celui des jeux aussi.");
-                        });
-                        if let Some(b) = v.balance {
-                            ui::ligne(ui, "Balance", |ui| {
-                                let mut pct = b * 100.0;
-                                ui::curseurs_a_la_largeur(ui);
-                                let r = ui.add(
-                                    egui::Slider::new(&mut pct, -100.0..=100.0)
-                                        .step_by(1.0)
-                                        .custom_formatter(|v, _| {
-                                            if v.abs() < 0.5 {
-                                                "centre".into()
-                                            } else if v < 0.0 {
-                                                format!("G {:.0}", -v)
-                                            } else {
-                                                format!("D {v:.0}")
-                                            }
-                                        }),
-                                );
-                                if r.changed() {
-                                    materiel.ordonner(Ordre::Balance(pct / 100.0));
-                                }
-                                if r.double_clicked() {
-                                    materiel.ordonner(Ordre::Balance(0.0));
-                                }
-                                ui::precision(ui, "Double-clic pour recentrer.");
-                            });
-                        }
-                    }
-                    None if cfg!(windows) => {
-                        ui::precision(ui, "Le volume de cette sortie ne se règle pas d'ici.");
-                    }
-                    None => {}
-                }
-                ui::ligne(ui, "Volume de ki-chat", |ui| {
-                    let mut pct = self.audio.output_gain * 100.0;
-                    if curseur(ui, &mut pct, 0.0..=200.0, " %", Some(1.0)) {
-                        self.audio.output_gain = pct / 100.0;
-                        *apply = true;
-                    }
-                });
-                ui::ligne(ui, "Tester", |ui| {
-                    if ui::Bouton::new("Jouer un son de test").icone(Icon::Play).show(ui).clicked() {
-                        if let Some(engine) = self.link.engine.lock().unwrap().as_ref() {
-                            engine.play_test_tone();
-                        }
-                    }
-                });
-                ui::ligne(ui, "Ta voix", |ui| {
-                    if ui::interrupteur(ui, &mut self.audio.retour_voix, "T'entendre dans le casque").changed() {
-                        *apply = true;
-                    }
-                    if self.audio.retour_voix {
-                        ui.add_space(espace::S);
-                        let mut pct = self.audio.retour_voix_volume * 100.0;
-                        if curseur(ui, &mut pct, 0.0..=150.0, " %", Some(1.0)) {
-                            self.audio.retour_voix_volume = pct / 100.0;
-                            *apply = true;
-                        }
-                        if !engine_up {
-                            ui.label(
-                                Texte::Aide.riche_ton(ui, Ton::Alerte, "actif dès que tu es connecté à un serveur"),
-                            );
-                        }
-                    }
-                    ui::precision(
-                        ui,
-                        "Un casque fermé t'isole de ta propre voix : on parle plus fort sans \
-                         s'en rendre compte. Ton micro revient ici, brut et au plus court, pour \
-                         doser ta voix — au casque seulement : sur haut-parleurs, il \
-                         sifflerait. Changeur de voix allumé, c'est ta voix changée que tu \
-                         entends, avec un peu plus de retard. Pour entendre ce que reçoivent les \
-                         autres, c'est « M'écouter » (page Micro).",
-                    );
-                });
-            },
-        );
-    }
-
-    /// Les voix des autres, au même volume.
-    fn section_autres(
-        &mut self,
-        ui: &mut egui::Ui,
-        apply: &mut bool,
-    ) {
-        // --- Les voix des autres ----------------------------------------
-        ui::section(
-            ui,
-            Icon::Membres,
-            "Les voix des autres",
-            Some("Pour ne plus avoir à baisser l'un et monter l'autre."),
-            |ui| {
-                ui::ligne(ui, "Volume", |ui| {
-                    if ui::interrupteur(ui, &mut self.audio.voix_egales, "Tout le monde au même volume").changed() {
-                        *apply = true;
-                    }
-                    ui::precision(
-                        ui,
-                        "Celui dont le micro est faible monte, celui qui sature descend. Le volume \
-                         choisi pour quelqu'un (clic droit sur son nom) s'ajoute par-dessus.",
-                    );
-                    let regles = self.volumes_a_la_main();
-                    if !regles.is_empty() {
-                        ui.add_space(espace::S);
-                        let commun = volume_commun(&regles);
-                        let n = regles.len();
-                        let texte = format!("Mettre tout le monde à {:.0} %", commun * 100.0);
-                        if ui::Bouton::new(&texte).icone(Icon::Refresh).show(ui).clicked() {
-                            for (id, _) in &regles {
-                                self.set_volume(*id, commun);
-                            }
-                            self.audio.voix_egales = true;
-                            *apply = true;
-                        }
-                        ui::precision(
-                            ui,
-                            &format!(
-                                "Tu as réglé {n} {} à la main. Ces réglages rattrapaient les écarts : \
-                                 avec le même volume pour tous, ils en recréent. Ce bouton les met \
-                                 tous à ton volume habituel.",
-                                if n == 1 { "volume" } else { "volumes" }
-                            ),
-                        );
-                    }
-                });
-                ui::ligne(ui, "Cris", |ui| {
-                    if ui::interrupteur(ui, &mut self.audio.adoucir_cris, "Adoucir les cris des autres")
-                        .changed()
-                    {
-                        *apply = true;
-                    }
-                    ui::precision(
-                        ui,
-                        "Celui qui hurle dans son micro redescend, les autres ne bougent pas. \
-                         La musique du bot n'est pas touchée.",
-                    );
-                });
-            },
+            Icon::Sliders,
+            "Égaliseur",
+            Some("Ta voix telle qu'elle part, dans ki-chat comme dans les jeux."),
+            |ui| self.corps_egaliseur(ui, voice, true, apply),
         );
     }
 
     /// L'égaliseur de sa voix, ou celui des voix reçues.
-    fn section_egaliseur(
+    pub(crate) fn corps_egaliseur(
         &mut self,
         ui: &mut egui::Ui,
         voice: &VoiceSnapshot,
         ta_voix: bool,
         apply: &mut bool,
     ) {
-        // --- Égaliseurs -----------------------------------------------
-        ui::section(
-            ui,
-            Icon::Sliders,
-            "Égaliseur",
-            Some(if ta_voix {
-                "Ta voix telle qu'elle part, dans ki-chat comme dans les jeux."
-            } else {
-                "Les voix que tu entends dans ki-chat."
-            }),
-            |ui| {
-                self.vocal.egaliseur_vue = if ta_voix { VUE_TA_VOIX } else { VUE_LES_AUTRES };
-                if ta_voix {
-                    ui::precision(
-                        ui,
-                        if self.audio.mode_studio {
-                            "Derrière la courbe, ta voix en direct : parle, et regarde où elle \
-                             gonfle. « Micro-casque » coupe sous la voix — le grondement, l'effet \
-                             de proximité — sans toucher à son corps. « Comparer », allumé puis \
-                             éteint, fait entendre la différence."
-                        } else {
-                            "« Micro-casque » coupe sous la voix — le grondement, l'effet de \
-                             proximité — sans toucher à son corps. Enregistre-toi juste en \
-                             dessous pour l'entendre."
-                        },
-                    );
+        self.vocal.egaliseur_vue = if ta_voix { VUE_TA_VOIX } else { VUE_LES_AUTRES };
+        if ta_voix {
+            ui::precision(
+                ui,
+                if self.audio.mode_studio {
+                    "Derrière la courbe, ta voix en direct : parle, et regarde où elle \
+                     gonfle. « Micro-casque » coupe sous la voix — le grondement, l'effet \
+                     de proximité — sans toucher à son corps. « Comparer », allumé puis \
+                     éteint, fait entendre la différence."
                 } else {
-                    ui::precision(ui, "Ni les jeux, ni tes notifications : les voix seulement.");
+                    "« Micro-casque » coupe sous la voix — le grondement, l'effet de \
+                     proximité — sans toucher à son corps. Enregistre-toi juste en \
+                     dessous pour l'entendre."
+                },
+            );
+        } else {
+            ui::precision(ui, "Ni les jeux, ni tes notifications : les voix seulement.");
+        }
+        if ta_voix {
+            ui::ligne(ui, "T'écouter", |ui| self.essai_voix_ui(ui, voice.engine_up));
+        }
+        let (bandes, prereglages): (&mut Vec<Bande>, &[Prereglage]) = if ta_voix {
+            (&mut self.audio.egaliseur_micro, &PREREGLAGES_VOIX)
+        } else {
+            (&mut self.audio.egaliseur, &PREREGLAGES_ECOUTE)
+        };
+        if !self.audio.mode_studio {
+            // Le mode simple : les préréglages, en pastilles.
+            ui::ligne(ui, "Préréglage", |ui| {
+                let mut choix = prereglages
+                    .iter()
+                    .position(|(_, fabrique)| fabrique() == *bandes)
+                    .unwrap_or(usize::MAX);
+                let options: Vec<(usize, &str)> =
+                    prereglages.iter().enumerate().map(|(i, (nom, _))| (i, *nom)).collect();
+                if ui::segmente(ui, &mut choix, &options) {
+                    if let Some((_, fabrique)) = prereglages.get(choix) {
+                        *bandes = fabrique();
+                        *apply = true;
+                    }
                 }
-                if ta_voix {
-                    ui::ligne(ui, "T'écouter", |ui| self.essai_voix_ui(ui, voice.engine_up));
+                if choix == usize::MAX {
+                    ui::precision(ui, "Réglage personnel — il se modifie en mode studio.");
                 }
-                let (bandes, prereglages): (&mut Vec<Bande>, &[Prereglage]) = if ta_voix {
-                    (&mut self.audio.egaliseur_micro, &PREREGLAGES_VOIX)
-                } else {
-                    (&mut self.audio.egaliseur, &PREREGLAGES_ECOUTE)
-                };
-                if !self.audio.mode_studio {
-                    // Le mode simple : les préréglages, en pastilles.
-                    ui::ligne(ui, "Préréglage", |ui| {
-                        let mut choix = prereglages
-                            .iter()
-                            .position(|(_, fabrique)| fabrique() == *bandes)
-                            .unwrap_or(usize::MAX);
-                        let options: Vec<(usize, &str)> =
-                            prereglages.iter().enumerate().map(|(i, (nom, _))| (i, *nom)).collect();
-                        if ui::segmente(ui, &mut choix, &options) {
-                            if let Some((_, fabrique)) = prereglages.get(choix) {
-                                *bandes = fabrique();
-                                *apply = true;
-                            }
-                        }
-                        if choix == usize::MAX {
-                            ui::precision(ui, "Réglage personnel — il se modifie en mode studio.");
-                        }
-                    });
-                    return;
-                }
-                // Le spectre : sa voix telle qu'elle part, ou les voix reçues.
-                self.vocal.analyse_voulue = if ta_voix { ki_voice::ANALYSE_MICRO } else { ki_voice::ANALYSE_VOIX };
-                let echantillons = self
-                    .link
-                    .engine
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .map(|e| e.analyse(egaliseur_ui::FENETRE))
-                    .unwrap_or_default();
-                let dt = ui.input(|i| i.stable_dt);
-                self.vocal.eq_editeur.analyseur.nourrir(&echantillons, dt);
-                if egaliseur_ui::editeur(ui, bandes, &mut self.vocal.eq_editeur, prereglages) {
-                    *apply = true;
-                }
-            },
-        );
+            });
+            return;
+        }
+        // Le spectre : sa voix telle qu'elle part, ou les voix reçues.
+        self.vocal.analyse_voulue = if ta_voix { ki_voice::ANALYSE_MICRO } else { ki_voice::ANALYSE_VOIX };
+        let echantillons = self
+            .link
+            .engine
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|e| e.analyse(egaliseur_ui::FENETRE))
+            .unwrap_or_default();
+        let dt = ui.input(|i| i.stable_dt);
+        self.vocal.eq_editeur.analyseur.nourrir(&echantillons, dt);
+        if egaliseur_ui::editeur(ui, bandes, &mut self.vocal.eq_editeur, prereglages) {
+            *apply = true;
+        }
     }
 
     /// Les égaliseurs tels que le moteur doit les jouer : (écoute, sa voix).
@@ -900,65 +706,6 @@ impl KiApp {
         let ecoute = if compare && self.vocal.egaliseur_vue == VUE_LES_AUTRES { Vec::new() } else { self.audio.egaliseur.clone() };
         let voix = if compare && self.vocal.egaliseur_vue == VUE_TA_VOIX { Vec::new() } else { self.audio.egaliseur_micro.clone() };
         (ecoute, voix)
-    }
-
-    /// La carte du haut : le casque dessiné, son nom, où il est branché.
-    fn carte_casque(&mut self, ui: &mut egui::Ui, voice: &VoiceSnapshot, etat: &EtatMateriel) {
-        let voix = (voice.levels.values().fold(0f32, |m, &l| m.max(l)) * 3.0).min(1.0);
-        let micro = (voice.stats.mic_peak * 3.0).min(1.0);
-        let sature = voice.stats.micro_sature;
-        let coupe = self.vocal.muted || self.vocal.sourd;
-        ui::card(ui, |ui| {
-            ui.horizontal(|ui| {
-                dessiner_casque(ui, Vec2::new(190.0, 150.0), voix, micro, sature, coupe);
-                ui.add_space(espace::XL);
-                ui.vertical(|ui| {
-                    ui.add_space(espace::L);
-                    let defaut = etat
-                        .sortie_nom
-                        .as_deref()
-                        .map(|n| scinder_nom(n).0)
-                        .unwrap_or("Mon casque")
-                        .to_string();
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.audio.casque_nom)
-                            .hint_text(RichText::new(defaut).color(TEXT_DIM))
-                            .font(egui::FontId::proportional(texte::GRAND))
-                            .text_color(TEXT)
-                            .desired_width(ui.available_width().min(240.0))
-                            .frame(egui::Frame::new().inner_margin(marge::symetrique(espace::XS, espace::XXS))),
-                    )
-                    .on_hover_text("clique pour lui donner son nom");
-                    ui.add_space(espace::S);
-                    for (icone, nom) in [(Icon::Headphones, &etat.sortie_nom), (Icon::Mic, &etat.entree_nom)] {
-                        if let Some(nom) = nom {
-                            ui.horizontal_wrapped(|ui| {
-                                ui::glyph(ui, icone, 14.0, TEXT_DIM);
-                                let (point, carte) = scinder_nom(nom);
-                                ui.label(Texte::Libelle.riche_ton(ui, Ton::Neutre, point));
-                                if let Some(carte) = carte {
-                                    ui.label(Texte::Libelle.riche_ton(ui, Ton::Pale, format!("sur {carte}")));
-                                }
-                            });
-                        }
-                    }
-                    ui.add_space(espace::M);
-                    let (couleur, texte) = if !voice.engine_up {
-                        (TEXT_FAINT, "vocal inactif")
-                    } else if coupe {
-                        (WARN, "micro coupé")
-                    } else if sature {
-                        (DANGER, "ton micro sature")
-                    } else if voice.stats.mic_peak > 0.02 {
-                        (SPEAK, "tu parles")
-                    } else {
-                        (TEXT_DIM, "prêt")
-                    };
-                    ui.horizontal(|ui| ui::status_dot(ui, couleur, texte, 10.0));
-                });
-            });
-        });
-        ui.add_space(espace::L);
     }
 
     /// Le calibrage des gains : le bouton, sa progression, son verdict.
@@ -1141,103 +888,6 @@ impl KiApp {
 /// Les deux égaliseurs de la page : celui de sa voix, celui des voix reçues.
 pub(crate) const VUE_TA_VOIX: u8 = 0;
 pub(crate) const VUE_LES_AUTRES: u8 = 1;
-
-/// Le casque dessiné : arceau, oreillettes, perche du micro. Les oreillettes
-/// s'allument avec les voix qu'on entend, la capsule du micro avec la sienne
-/// — verte quand on parle, rouge quand la carte sature, barrée quand on est
-/// coupé. Un dessin à nous : pas la photo ni le logo d'une marque.
-fn dessiner_casque(ui: &mut egui::Ui, taille: Vec2, voix: f32, micro: f32, sature: bool, coupe: bool) {
-    let (rect, _) = ui.allocate_exact_size(taille, Sense::hover());
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let p = ui.painter();
-    let (w, h) = (rect.width(), rect.height());
-    let cx = rect.center().x;
-    let coque = theme::BG_ACTIVE;
-    let arete = theme::BORDER_STRONG;
-    let creux = theme::BG_DEEP;
-    let reflet = theme::alpha(Color32::WHITE, 24);
-
-    // L'arceau : un arc au-dessus des oreillettes, son coussin, son reflet.
-    let centre_arc = Pos2::new(cx, rect.top() + h * 0.60);
-    let r = w * 0.34;
-    let arc = |rayon: f32, marge: f32| -> Vec<Pos2> {
-        (0..=48)
-            .map(|i| {
-                let a = std::f32::consts::PI + marge + (std::f32::consts::PI - 2.0 * marge) * i as f32 / 48.0;
-                centre_arc + Vec2::new(a.cos(), a.sin()) * rayon
-            })
-            .collect()
-    };
-    p.add(Shape::line(arc(r, 0.12), Stroke::new(w * 0.06, coque)));
-    p.add(Shape::line(arc(r - w * 0.034, 0.34), Stroke::new(w * 0.028, creux)));
-    p.add(Shape::line(arc(r + w * 0.026, 0.16), Stroke::new(1.2_f32, reflet)));
-
-    // Les oreillettes, et les étriers qui les pendent à l'arceau.
-    let taille_ore = Vec2::new(w * 0.19, h * 0.44);
-    let y_ore = centre_arc.y + h * 0.04;
-    for cote in [-1.0f32, 1.0] {
-        let c = Pos2::new(cx + cote * r, y_ore);
-        let bout_arc = centre_arc + Vec2::new(cote * r * 0.12f32.cos(), -r * 0.12f32.sin());
-        p.line_segment([bout_arc, c - Vec2::new(0.0, taille_ore.y * 0.45)], Stroke::new(w * 0.03, coque));
-        if voix > 0.02 {
-            ui::glow(p, c, taille_ore.y * (0.55 + 0.45 * voix), theme::alpha(ACCENT, (30.0 + 80.0 * voix) as u8));
-        }
-        let coquille = Rect::from_center_size(c, taille_ore);
-        let rond = CornerRadius::same((taille_ore.x * 0.5).min(255.0) as u8);
-        p.rect_filled(coquille, rond, coque);
-        p.rect_stroke(coquille, rond, Stroke::new(1.0_f32, arete), egui::StrokeKind::Inside);
-        // Le coussin, côté tête.
-        let coussin = Rect::from_center_size(
-            c + Vec2::new(-cote * taille_ore.x * 0.22, 0.0),
-            Vec2::new(taille_ore.x * 0.5, taille_ore.y * 0.84),
-        );
-        p.rect_filled(coussin, CornerRadius::same((coussin.width() * 0.5).min(255.0) as u8), creux);
-        // Le liseré, côté extérieur : il s'allume avec les voix.
-        let lisere = Rect::from_center_size(
-            c + Vec2::new(cote * taille_ore.x * 0.24, 0.0),
-            Vec2::new(2.5, taille_ore.y * 0.5),
-        );
-        p.rect_filled(lisere, CornerRadius::same(1), theme::alpha(ACCENT, (50.0 + 200.0 * voix) as u8));
-    }
-
-    // La perche du micro, de l'oreillette gauche vers la bouche.
-    let gauche = Pos2::new(cx - r, y_ore);
-    let depart = gauche + Vec2::new(taille_ore.x * 0.1, taille_ore.y * 0.32);
-    let bout = Pos2::new(cx - w * 0.06, rect.bottom() - h * 0.07);
-    let controle = Pos2::new(gauche.x + w * 0.02, rect.bottom() - h * 0.01);
-    let perche: Vec<Pos2> = (0..=24)
-        .map(|i| {
-            let t = i as f32 / 24.0;
-            let u = 1.0 - t;
-            Pos2::new(
-                u * u * depart.x + 2.0 * u * t * controle.x + t * t * bout.x,
-                u * u * depart.y + 2.0 * u * t * controle.y + t * t * bout.y,
-            )
-        })
-        .collect();
-    p.add(Shape::line(perche.clone(), Stroke::new(4.0_f32, coque)));
-    p.add(Shape::line(perche, Stroke::new(1.0_f32, reflet)));
-    let couleur = if coupe {
-        TEXT_FAINT
-    } else if sature {
-        DANGER
-    } else if micro > 0.05 {
-        SPEAK
-    } else {
-        TEXT_DIM
-    };
-    if !coupe && (sature || micro > 0.05) {
-        ui::glow(p, bout, w * (0.06 + 0.08 * micro), theme::alpha(couleur, 110));
-    }
-    p.circle_filled(bout, w * 0.036, creux);
-    p.circle_filled(bout, w * 0.022, couleur);
-    if coupe {
-        let d = w * 0.045;
-        p.line_segment([bout + Vec2::new(-d, -d), bout + Vec2::new(d, d)], Stroke::new(2.0_f32, DANGER));
-    }
-}
 
 #[cfg(test)]
 mod tests {

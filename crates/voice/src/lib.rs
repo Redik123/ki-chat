@@ -26,6 +26,7 @@ pub mod effects;
 /// L'essai sans carte son : ni micro ouvert, ni son joué.
 pub mod coupe;
 pub mod jitter;
+pub mod g8;
 pub mod materiel;
 pub mod medias;
 /// La décision de prise de parole : hystérésis, veto de proximité, maintien.

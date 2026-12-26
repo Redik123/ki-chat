@@ -299,6 +299,8 @@ pub(crate) struct Vocal {
     pub(crate) hotkey_changeur_vues: u32,
     /// Les voix IA : chargées, en route, ou illisibles.
     pub(crate) voix_ia: crate::voix_ia::EtatVoixIa,
+    /// L'objet ouvert sur la page Casque.
+    pub(crate) casque_objet: crate::casque_page::Objet,
     /// Le calibrage des gains du micro en cours (page Casque), et son
     /// dernier verdict, affiché un moment.
     pub(crate) calibrage_micro: Option<reglages_casque::Calibrage>,
@@ -353,6 +355,7 @@ impl Vocal {
             profil_nom: String::new(),
             hotkey_changeur_vues: 0,
             voix_ia: Default::default(),
+            casque_objet: Default::default(),
             calibrage_micro: None,
             calibrage_verdict: None,
             avant_conseil: None,
