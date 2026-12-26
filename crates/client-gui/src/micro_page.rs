@@ -41,8 +41,6 @@ pub(crate) enum EtapeMicro {
 /// trame saturée : assez pour la lire, et qu'elle ne clignote pas entre deux
 /// phrases.
 const ALERTE_SATURATION: Duration = Duration::from_secs(12);
-/// Au-delà, la réduction de bruit de la G8 prend de la voix avec.
-const BRUIT_G8_FORT: f32 = 0.8;
 
 /// Ce que montre la touche de la prise de parole.
 enum Face<'a> {
@@ -601,22 +599,18 @@ impl KiApp {
         });
     }
 
-    /// La G8 nettoie déjà, et fort, avant ki-chat : le dire là où on cherche
+    /// La G8 nettoie déjà avant ki-chat : le dire là où on cherche
     /// pourquoi sa voix est étouffée.
     fn bruit_de_la_g8(&mut self, ui: &mut egui::Ui, etat: &EtatMateriel) {
         let carte = G8::globale().etat();
         let par_elle = etat.entree_nom.as_deref().is_some_and(|n| n.contains(crate::casque_page::NOM_G8));
-        let force = BRUIT_MICRO.force.and_then(|r| carte.valeur(r)).unwrap_or(0.0);
-        if !par_elle || !carte.presente || !carte.allume(BRUIT_MICRO.marche) || force < BRUIT_G8_FORT {
+        if !par_elle || !carte.presente || !carte.allume(BRUIT_MICRO.marche) {
             return;
         }
         ui::bandeau(
             ui,
             Ton::Alerte,
-            &format!(
-                "Ta Sound Blaster G8 réduit déjà le bruit, à {:.0} %, avant ki-chat : ta voix peut en sortir étouffée.",
-                force * 100.0
-            ),
+            "Ta Sound Blaster G8 réduit déjà le bruit avant ki-chat, et elle coupe les aigus de ta voix, même réglée bas.",
         );
         ui.add_space(espace::S);
         if ui::Bouton::new("Régler la G8").icone(Icon::Headphones).show(ui).clicked() {

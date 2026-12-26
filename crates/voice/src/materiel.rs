@@ -284,11 +284,19 @@ pub fn scinder_nom(nom: &str) -> (&str, Option<&str>) {
     (nom, None)
 }
 
+/// Le premier champ du sous-type d'un élément de la topologie : un
+/// convertisseur vers l'analogique (`KSNODETYPE_DAC`), ou une prise de sortie
+/// (`KSNODETYPE_SPEAKER` et la suite : casque, enceintes…).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn sous_type_de_sortie(data1: u32) -> bool {
+    data1 == 0x507A_E360 || (0xDFF2_1CE0..=0xDFF2_1CEF).contains(&data1)
+}
+
 #[cfg(windows)]
 mod windows_impl {
     use super::*;
     use crate::wasapi;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
     use windows::core::{Interface, GUID, PWSTR};
     use windows::core::implement;
     use windows::Win32::Media::Audio::Endpoints::{
@@ -596,37 +604,66 @@ mod windows_impl {
     }
 
     /// Tous les volumes du chemin du micro, de la prise vers le logiciel.
+    ///
+    /// Le chemin peut se dédoubler : une carte qui sait faire entendre le
+    /// micro au casque (Sound Blaster G8) en tire une branche vers sa sortie.
+    /// Les volumes de cette branche — celui de ce retour, puis celui du
+    /// casque lui-même — ne changent rien à ce que le PC reçoit : la page les
+    /// montrait comme deux « amplifications », et le calibrage les réglait.
     fn volumes_du_chemin(depart: &IPart) -> Vec<(IPart, Gain)> {
-        let mut vus = HashSet::new();
         let mut out = Vec::new();
-        parcourir(depart, 0, &mut vus, &mut out);
+        parcourir(depart, 0, &mut HashMap::new(), &mut out);
         out
     }
 
-    fn parcourir(part: &IPart, profondeur: usize, vus: &mut HashSet<String>, out: &mut Vec<(IPart, Gain)>) {
-        if profondeur > 16 {
-            return;
+    /// Un convertisseur vers l'analogique, ou une prise de sortie (casque,
+    /// haut-parleurs) : le son ne va plus vers le PC.
+    fn va_au_casque(part: &IPart) -> bool {
+        unsafe { part.GetSubType() }.is_ok_and(|t| super::sous_type_de_sortie(t.data1))
+    }
+
+    /// Range les volumes qui mènent au PC ; rend vrai si `part` y mène.
+    fn parcourir(
+        part: &IPart,
+        profondeur: usize,
+        vus: &mut HashMap<String, bool>,
+        out: &mut Vec<(IPart, Gain)>,
+    ) -> bool {
+        if profondeur > 16 || va_au_casque(part) {
+            return false;
         }
         unsafe {
-            let Ok(id) = part.GetGlobalId().map(texte) else { return };
-            if !vus.insert(id.clone()) {
-                return;
+            let Ok(id) = part.GetGlobalId().map(texte) else { return false };
+            if let Some(mene) = vus.get(&id) {
+                return *mene;
             }
+            vus.insert(id.clone(), false);
+            // L'ordre de la page est celui du câble : la place est prise
+            // avant de descendre, et rendue si la branche va au casque.
+            let place = out.len();
             if let Ok(v) = activer_volume(part) {
                 let (mut min_db, mut max_db, mut pas_db) = (0f32, 0f32, 0f32);
                 if v.GetLevelRange(0, &mut min_db, &mut max_db, &mut pas_db).is_ok() {
                     if let Ok(db) = v.GetLevel(0) {
                         let nom = part.GetName().map(texte).unwrap_or_default();
-                        out.push((part.clone(), Gain { nom, db, min_db, max_db, pas_db, id }));
+                        out.push((part.clone(), Gain { nom, db, min_db, max_db, pas_db, id: id.clone() }));
                     }
                 }
             }
-            let Ok(suivants) = part.EnumPartsOutgoing() else { return };
-            for i in 0..suivants.GetCount().unwrap_or(0) {
-                if let Ok(p) = suivants.GetPart(i) {
-                    parcourir(&p, profondeur + 1, vus, out);
+            // Rien après : c'est la prise du PC.
+            let suivants = part.EnumPartsOutgoing().ok();
+            let combien = suivants.as_ref().map_or(0, |s| s.GetCount().unwrap_or(0));
+            let mut mene = combien == 0;
+            for i in 0..combien {
+                if let Some(p) = suivants.as_ref().and_then(|s| s.GetPart(i).ok()) {
+                    mene |= parcourir(&p, profondeur + 1, vus, out);
                 }
             }
+            if !mene {
+                out.truncate(place);
+            }
+            vus.insert(id, mene);
+            mene
         }
     }
 
@@ -723,6 +760,27 @@ mod windows_impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Relevé sur la Sound Blaster G8 : ce qui mène au casque, et ce qui
+    /// mène au PC.
+    #[test]
+    fn la_branche_du_casque_se_reconnait() {
+        assert!(sous_type_de_sortie(0x507A_E360), "DAC");
+        assert!(sous_type_de_sortie(0xDFF2_1CE1), "haut-parleurs");
+        assert!(sous_type_de_sortie(0xDFF2_1CE2), "casque");
+        for (nom, t) in [
+            ("ADC", 0x4D83_7FE0),
+            ("volume", 0x3A5A_CC00),
+            ("sourdine", 0x02B2_23C0),
+            ("sélecteur", 0x2CEA_F780),
+            ("somme", 0xDA44_1A60),
+            ("prise micro", 0xDFF2_1BE1),
+            ("contrôle d'enregistrement", 0xFB6C_4281),
+        ] {
+            assert!(!sous_type_de_sortie(t), "{nom}");
+        }
+    }
+
 
     #[test]
     fn la_balance_fait_l_aller_retour() {

@@ -87,7 +87,12 @@ pub struct Aec {
     rec: Vec<i16>,
     play: Vec<i16>,
     out: Vec<i16>,
+    /// La part de la capture d'origine rendue en fin de trame précédente.
+    origine: f32,
 }
+
+/// Le passage de la capture filtrée à celle d'origine : 5 ms, sans clic.
+const FONDU: f32 = 240.0;
 
 // Les pointeurs appartiennent à cette structure seule, et l'annulateur est
 // utilisé depuis un seul fil (celui de la capture) — le déplacer d'un fil à
@@ -117,6 +122,7 @@ impl Aec {
                 rec: vec![0; frame],
                 play: vec![0; frame],
                 out: vec![0; frame],
+                origine: 0.0,
             })
         }
     }
@@ -155,6 +161,13 @@ impl Aec {
     /// Nettoie `near` (la capture) en place, connaissant `far` (ce qui vient
     /// d'être joué à la même époque). Les deux tranches font `frame`
     /// échantillons — c'est un invariant du moteur, pas une entrée.
+    ///
+    /// Soustraire un écho n'ajoute jamais d'énergie. Quand le filtre en rend
+    /// plus qu'il n'en a reçu, il a appris un écho qui n'existe pas — sa
+    /// propre voix rejouée au casque (« M'écouter ») le trompe à coup sûr, et
+    /// chaque mot revenait en traîne, 18 dB au-dessus du silence : la trame
+    /// d'origine passe alors à sa place. Pas avec la suppression de résidu,
+    /// qui rend la trame d'avant.
     pub fn process(&mut self, near: &mut [f32], far: &[f32]) {
         assert_eq!(near.len(), self.frame);
         assert_eq!(far.len(), self.frame);
@@ -175,8 +188,14 @@ impl Aec {
                 speex_preprocess_run(self.residu, self.out.as_mut_ptr());
             }
         }
-        for (dst, &src) in near.iter_mut().zip(self.out.iter()) {
-            *dst = src as f32 / 32768.0;
+        let energie = |x: &[i16]| x.iter().map(|&s| i64::from(s) * i64::from(s)).sum::<i64>();
+        let trompe = self.residu.is_null() && energie(&self.out) > energie(&self.rec);
+        let (depart, voulu) = (self.origine, if trompe { 1.0 } else { 0.0 });
+        self.origine = voulu;
+        for (i, (dst, &src)) in near.iter_mut().zip(self.out.iter()).enumerate() {
+            let filtre = f32::from(src) / 32768.0;
+            let part = depart + (voulu - depart) * ((i + 1) as f32 / FONDU).min(1.0);
+            *dst = filtre + (*dst - filtre) * part;
         }
     }
 }
@@ -309,6 +328,42 @@ mod tests {
             }
         }
         assert!(apres > avant * 0.8, "la voix a été mangée : {apres:.4} pour {avant:.4}");
+    }
+
+    /// « M'écouter » au casque : ce qui sort est sa propre voix, en retard, et
+    /// rien n'en revient au micro. Le filtre y apprenait un écho imaginaire
+    /// et remplissait les silences d'une traîne de voix.
+    #[test]
+    fn sa_voix_rejouee_au_casque_ne_laisse_pas_de_traine() {
+        const RETARD: usize = 5;
+        let mut aec = Aec::new(FRAME, RATE as usize / 5, RATE).expect("création");
+        // Des syllabes de 240 ms, chacune à sa hauteur, et des silences.
+        let mut phase = 0f32;
+        let voix: Vec<Vec<f32>> = (0..500usize)
+            .map(|t| {
+                let hauteur = 110.0 + 13.0 * ((t / 24) * 7 % 5) as f32;
+                (0..FRAME)
+                    .map(|_| {
+                        phase = (phase + hauteur / RATE as f32).fract();
+                        let harmoniques = (1..=12).map(|h| (std::f32::consts::TAU * phase * h as f32).sin() / h as f32);
+                        if t % 24 < 12 { 0.15 * harmoniques.sum::<f32>() } else { 0.0 }
+                    })
+                    .collect()
+            })
+            .collect();
+        let (mut silences, mut n) = (0f32, 0);
+        for t in 0..voix.len() {
+            let far = if t < RETARD { vec![0.0; FRAME] } else { voix[t - RETARD].clone() };
+            let mut near = voix[t].clone();
+            aec.process(&mut near, &far);
+            // La première trame de silence porte le fondu.
+            if t > 250 && t % 24 > 12 {
+                silences += near.iter().map(|s| s * s).sum::<f32>();
+                n += FRAME;
+            }
+        }
+        let db = 10.0 * (silences / n as f32).max(1e-12).log10();
+        assert!(db < -80.0, "la traîne dans les silences : {db:.0} dB");
     }
 
     /// Et sans rien au haut-parleur, la voix capturée ressort entière :

@@ -36,8 +36,6 @@ pub(crate) enum Objet {
 
 /// Le nom que Windows donne à la carte.
 pub(crate) const NOM_G8: &str = "Sound Blaster G8";
-/// Au-delà, la réduction de bruit de la carte prend de la voix avec.
-const BRUIT_FORT: f32 = 0.8;
 
 /// Les égaliseurs de la G8 : ceux que le logiciel de Creative vend sous ces
 /// noms, relevés sur la carte.
@@ -501,12 +499,12 @@ impl KiApp {
                     "Réduction de bruit",
                     "Faite par la carte, avant ki-chat et les jeux. Elle s'ajoute à celle de ki-chat.",
                 );
-                if carte.allume(g8::BRUIT_MICRO.marche) && force(carte, g8::BRUIT_MICRO) >= BRUIT_FORT {
+                if carte.allume(g8::BRUIT_MICRO.marche) {
                     ui.add(
                         egui::Label::new(Texte::Aide.riche_ton(
                             ui,
                             Ton::Alerte,
-                            "À ce niveau, elle peut étouffer ta voix. Essaie autour de 30 %, ou éteins-la si ki-chat réduit déjà le bruit.",
+                            "Elle coupe les aigus de ta voix, même réglée bas : tu peux sonner comme au talkie-walkie. Éteins-la si ki-chat réduit déjà le bruit.",
                         ))
                         .wrap(),
                     );
