@@ -1022,6 +1022,50 @@ fn saut_de_retard(attente: &Attente, next: u64, decodage_moyen_ms: f64) -> Optio
 const TOLERANCE_US: u64 = 15_000;
 /// Images décodées en attente d'affichage au plus (≈ 400 ms à 30 i/s).
 const FILE_AFFICHAGE_MAX: usize = 12;
+/// Les images décodées qui attendent leur instant sur l'horloge du son.
+///
+/// Une file pleine **montre** sa plus ancienne image au lieu de la jeter.
+/// Elle la jetait : dès que le son du jeu avait plus de retard que la file
+/// ne tient d'images — 200 ms à 60 i/s, quand il peut en prendre 300 —,
+/// chaque image partait à la poubelle juste avant son heure, et l'écran
+/// restait figé jusqu'à ce qu'on quitte le stream et qu'on y revienne
+/// (« 60 décodées, 0 affichées » au journal).
+struct Affichage<T> {
+    file: std::collections::VecDeque<(u64, T)>,
+    /// Sortie de la file faute de place : à montrer sans plus attendre.
+    debordee: Option<T>,
+}
+
+impl<T> Affichage<T> {
+    fn new() -> Self {
+        Self { file: std::collections::VecDeque::new(), debordee: None }
+    }
+
+    fn vide(&self) -> bool {
+        self.file.is_empty() && self.debordee.is_none()
+    }
+
+    /// Une image de plus. Un rattrapage d'un coup (des dizaines d'images de
+    /// 11 Mo en 2580×1080) ne s'entasse pas : la file reste bornée.
+    fn deposer(&mut self, pts: u64, image: T) {
+        self.file.push_back((pts, image));
+        while self.file.len() > FILE_AFFICHAGE_MAX {
+            self.debordee = self.file.pop_front().map(|(_, i)| i);
+        }
+    }
+
+    /// L'image à montrer maintenant, s'il y en a une : la dernière dont
+    /// l'heure est venue au son (`horloge`), ou toutes s'il n'y a pas de son ;
+    /// à défaut, celle qui a débordé.
+    fn a_montrer(&mut self, horloge: Option<u64>) -> Option<T> {
+        let mut prete = self.debordee.take();
+        while self.file.front().is_some_and(|(pts, _)| horloge.is_none_or(|h| *pts <= h + TOLERANCE_US)) {
+            prete = self.file.pop_front().map(|(_, i)| i);
+        }
+        prete
+    }
+}
+
 /// Le bilan du spectateur au journal, toutes les tant.
 const BILAN_PAS: Duration = Duration::from_secs(10);
 
@@ -1224,8 +1268,7 @@ fn fil_decodeur(
     let mut couche = 0usize;
     let mut lu_pts: Option<u64> = None;
     // Les images décodées qui attendent leur instant sur l'horloge du son.
-    let mut a_afficher: std::collections::VecDeque<(u64, egui::ColorImage)> =
-        std::collections::VecDeque::new();
+    let mut a_afficher = Affichage::<egui::ColorImage>::new();
     let mut bilan = Bilan::new();
     // Le temps moyen d'un décodage, glissant : de quoi estimer le retard
     // qu'on a devant soi.
@@ -1242,7 +1285,7 @@ fn fil_decodeur(
         bilan.peut_etre_dire(couche == 1);
         // Une image en attente : on se réveille souvent pour la poser à
         // l'heure ; sinon, au rythme des trames.
-        let delai = if a_afficher.is_empty() { 200 } else { 5 };
+        let delai = if a_afficher.vide() { 200 } else { 5 };
         // Tout ce qui attend dans le canal, d'un coup : le retard passe dans
         // les files en ordre, bornées, où il se voit et se rattrape.
         let mut lot = Vec::new();
@@ -1336,14 +1379,7 @@ fn fil_decodeur(
                     if let Some(prete) = prete {
                         bilan.decodees += 1;
                         bilan.taille = (prete.size[0], prete.size[1]);
-                        a_afficher.push_back((pts, prete));
-                        // Un rattrapage d'un coup (des dizaines d'images de
-                        // 11 Mo en 2580×1080) ne doit pas s'entasser avant
-                        // l'affichage : les plus anciennes ne seraient de
-                        // toute façon plus à l'heure.
-                        while a_afficher.len() > FILE_AFFICHAGE_MAX {
-                            a_afficher.pop_front();
-                        }
+                        a_afficher.deposer(pts, prete);
                     }
                     next = next.wrapping_add(1);
                 }
@@ -1381,16 +1417,7 @@ fn fil_decodeur(
         // point ; sans son (ou son tari), tout de suite. Une file qui
         // déborde s'affiche quand même — l'horloge ne doit jamais figer
         // l'image.
-        let maintenant = lire_horloge(&horloge);
-        while let Some((pts, _)) = a_afficher.front() {
-            let due = match maintenant {
-                Some(h) => *pts <= h + TOLERANCE_US,
-                None => true,
-            } || a_afficher.len() > FILE_AFFICHAGE_MAX;
-            if !due {
-                break;
-            }
-            let (_, prete) = a_afficher.pop_front().expect("file non vide");
+        if let Some(prete) = a_afficher.a_montrer(lire_horloge(&horloge)) {
             if premiere {
                 premiere = false;
                 ki_video::journal(format!(
@@ -1417,6 +1444,45 @@ mod tests {
     /// 40 trames en attente depuis la 1, des trames clés à 1, 20 et 35.
     fn retard() -> Attente {
         (1..=40u64).map(|k| (k, (matches!(k, 1 | 20 | 35), k * 33_333, Vec::new()))).collect()
+    }
+
+    /// Un stream à 60 i/s dont le son a `retard_us` de retard sur l'image :
+    /// combien d'images se montrent en dix secondes.
+    fn images_montrees(retard_us: u64) -> usize {
+        let mut a = Affichage::new();
+        (0..600u64)
+            .filter(|i| {
+                let pts = 10_000_000 + i * 16_667;
+                a.deposer(pts, *i);
+                a.a_montrer(Some(pts - retard_us)).is_some()
+            })
+            .count()
+    }
+
+    /// Le gel que seul « quitter et revenir » réparait : le son du jeu en
+    /// retard de plus que ce que la file tient d'images.
+    #[test]
+    fn un_son_en_retard_ne_fige_jamais_l_image() {
+        for retard_ms in [0, 60, 150, 200, 250, 300, 2_000] {
+            let n = images_montrees(retard_ms * 1_000);
+            assert!(n >= 580, "son en retard de {retard_ms} ms : {n} images sur 600");
+        }
+    }
+
+    #[test]
+    fn une_image_attend_son_heure_et_sans_son_se_montre_tout_de_suite() {
+        let mut a = Affichage::new();
+        a.deposer(500_000, 'a');
+        assert_eq!(a.a_montrer(Some(400_000)), None);
+        assert!(!a.vide());
+        assert_eq!(a.a_montrer(Some(490_000)), Some('a'));
+        assert!(a.vide());
+        // Un rattrapage : la dernière à l'heure, pas toute la file une à une.
+        for (i, c) in ('a'..='z').enumerate() {
+            a.deposer(i as u64, c);
+        }
+        assert_eq!(a.a_montrer(None), Some('z'));
+        assert!(a.vide());
     }
 
     #[test]

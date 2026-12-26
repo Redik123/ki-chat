@@ -424,6 +424,57 @@ impl NiveauJeu {
     }
 }
 
+/// Le retard du son du jeu chez le spectateur, qui se rattrape.
+///
+/// Un accroc du réseau fait arriver un paquet de son d'un coup : la file
+/// s'allonge, et comme on la lit exactement à la vitesse où elle se
+/// remplit, elle ne raccourcissait plus jamais — le son restait en retard
+/// jusqu'à la fin du stream, et l'image avec lui. Ce que la file n'a pas
+/// touché de dix secondes ne sert à rien : on le saute.
+#[derive(Default)]
+struct Reserve {
+    creux: Option<usize>,
+    vus: u32,
+}
+
+impl Reserve {
+    /// Dix secondes de paquets de 20 ms.
+    const FENETRE: u32 = 500;
+    /// La réserve gardée contre la gigue, en trames : 60 ms.
+    const GARDEE: usize = SAMPLE_RATE as usize * 60 / 1000;
+    /// En dessous de ce creux on ne touche à rien : 100 ms.
+    const TOLEREE: usize = SAMPLE_RATE as usize / 10;
+
+    /// `en_attente` trames juste avant un nouveau paquet ; rend ce qu'il
+    /// faut sauter.
+    fn observer(&mut self, en_attente: usize) -> Option<usize> {
+        self.creux = Some(self.creux.map_or(en_attente, |c| c.min(en_attente)));
+        self.vus += 1;
+        if self.vus < Self::FENETRE {
+            return None;
+        }
+        let creux = std::mem::take(self).creux.unwrap_or(0);
+        (creux > Self::TOLEREE).then(|| creux - Self::GARDEE)
+    }
+}
+
+/// Retire les `trames` plus anciennes d'une file stéréo entrelacée, en
+/// fondant sur 5 ms ce qu'on allait entendre dans ce qu'on entend.
+pub(crate) fn sauter(file: &mut std::collections::VecDeque<f32>, trames: usize) {
+    const FONDU: usize = SAMPLE_RATE as usize / 200;
+    let n = trames.min(file.len() / 2);
+    let fondu = FONDU.min(n).min(file.len() / 2 - n);
+    for i in 0..fondu {
+        let part = (i + 1) as f32 / (fondu + 1) as f32;
+        for voie in 0..2 {
+            let avant = file[2 * i + voie];
+            let apres = &mut file[2 * (n + i) + voie];
+            *apres = avant + (*apres - avant) * part;
+        }
+    }
+    file.drain(..2 * n);
+}
+
 /// Le lecteur du spectateur : Opus stéréo → la sortie du moteur, en
 /// stéréo — le jeu à gauche et à droite comme chez le streamer.
 pub struct Lecteur {
@@ -431,6 +482,7 @@ pub struct Lecteur {
     dernier: Option<u64>,
     pcm: Vec<f32>,
     niveau: NiveauJeu,
+    reserve: Reserve,
 }
 
 impl Lecteur {
@@ -443,6 +495,7 @@ impl Lecteur {
             // Jusqu'à 60 ms d'un coup, au cas où l'émetteur grouperait.
             pcm: vec![0.0; TRAME * 3 * 2],
             niveau: NiveauJeu::new(),
+            reserve: Reserve::default(),
         })
     }
 
@@ -464,6 +517,9 @@ impl Lecteur {
             }
         }
         self.dernier = Some(seq);
+        if let Some(trames) = self.reserve.observer(engine.aux_pending()) {
+            engine.aux_sauter(trames);
+        }
         if let Ok(n) = self.dec.decode_float(paquet, &mut self.pcm, false) {
             self.pousser(n, engine);
         }
@@ -485,6 +541,48 @@ mod tests {
     #[cfg(windows)]
     use std::sync::mpsc;
     use std::time::Duration;
+
+    /// Un accroc du réseau a laissé 300 ms dans la file : dix secondes plus
+    /// tard il en reste 60, et une file saine n'est jamais touchée.
+    #[test]
+    fn le_retard_du_son_se_rattrape() {
+        let ms = |trames: usize| trames * 1000 / SAMPLE_RATE as usize;
+        for (depart_ms, attendu_ms) in [(300usize, 60), (150, 60), (90, 90), (20, 20)] {
+            let mut r = Reserve::default();
+            let mut file = depart_ms * SAMPLE_RATE as usize / 1000;
+            for _ in 0..3 * Reserve::FENETRE {
+                if let Some(n) = r.observer(file) {
+                    file -= n;
+                }
+            }
+            assert_eq!(ms(file), attendu_ms, "parti de {depart_ms} ms");
+        }
+        // Un creux de temps en temps : la réserve sert, on n'y touche pas.
+        let mut r = Reserve::default();
+        assert!((0..5_000).all(|i| r.observer(if i % 400 == 0 { 0 } else { 14_400 }).is_none()));
+    }
+
+    /// Le saut se raccorde sans marche, garde gauche et droite à leur place,
+    /// et tient sur une file trop courte.
+    #[test]
+    fn le_saut_du_son_se_raccorde_sans_claquer() {
+        // À gauche une rampe lente, à droite son opposée.
+        let mut file: std::collections::VecDeque<f32> =
+            (0..14_400).flat_map(|i| [i as f32 / 14_400.0, -(i as f32) / 14_400.0]).collect();
+        sauter(&mut file, 11_520);
+        assert_eq!(file.len(), 2 * (14_400 - 11_520));
+        let v: Vec<f32> = file.iter().copied().collect();
+        assert!(v[0].abs() < 0.01, "repart d'où l'on en était : {}", v[0]);
+        for p in v.as_chunks::<4>().0 {
+            assert!((p[2] - p[0]).abs() < 0.01, "marche de {}", p[2] - p[0]);
+            assert!((p[0] + p[1]).abs() < 1e-6, "les deux voies se sont mélangées");
+        }
+        for n in [0, 1, 5, 10, 50] {
+            let mut court: std::collections::VecDeque<f32> = vec![0.5; 20].into();
+            sauter(&mut court, n);
+            assert_eq!(court.len(), 20 - 2 * n.min(10));
+        }
+    }
 
     /// La boucle par processus s'ouvre sur cette machine — ou dit pourquoi
     /// pas (pas de périphérique de sortie, Windows trop ancien). On ne

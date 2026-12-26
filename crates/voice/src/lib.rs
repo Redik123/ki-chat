@@ -1126,7 +1126,13 @@ impl VoiceEngine {
         }
     }
 
-    /// Volume du son du jeu reçu (1.0 = 100 %).
+    /// Saute `trames` trames du son du jeu en attente, les plus anciennes :
+    /// un retard à rattraper. Le raccord est fondu sur 5 ms — sans quoi il
+    /// claque.
+    pub(crate) fn aux_sauter(&self, trames: usize) {
+        jeu::sauter(&mut self.shared.aux_buf.lock().unwrap(), trames);
+    }
+
     /// Échantillons de son du jeu en attente de lecture : c'est l'avance du
     /// son sur la sortie, ce dont le spectateur retarde l'image pour que
     /// les deux tombent ensemble.
@@ -1135,6 +1141,7 @@ impl VoiceEngine {
         self.shared.aux_buf.lock().unwrap().len() / 2
     }
 
+    /// Volume du son du jeu reçu (1.0 = 100 %).
     pub fn set_aux_gain(&self, gain: f32) {
         self.shared.aux_gain.store(gain.to_bits(), Ordering::Relaxed);
     }
