@@ -78,11 +78,12 @@ pub struct EtatMateriel {
 impl EtatMateriel {
     /// Une carte son pour les essais.
     fn d_essai() -> Self {
+        let carte = if std::env::var_os("KI_ESSAI_SANS_G8").is_none() { "Sound Blaster G8" } else { "Realtek" };
         Self {
             disponible: true,
-            sortie_nom: Some("Haut-parleurs (Sound Blaster G8 d'essai)".into()),
+            sortie_nom: Some(format!("Haut-parleurs ({carte} d'essai)")),
             sortie: Some(Volume { scalaire: 0.79, db: -3.5, min_db: -64.0, max_db: 0.0, balance: Some(0.0) }),
-            entree_nom: Some("External Mic (Sound Blaster G8 d'essai)".into()),
+            entree_nom: Some(format!("External Mic ({carte} d'essai)")),
             entree: Some(Volume { scalaire: 0.53, db: -3.8, min_db: -48.0, max_db: 9.0, balance: None }),
             topologie_lue: true,
             ..Self::default()

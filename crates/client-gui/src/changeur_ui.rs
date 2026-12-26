@@ -1,4 +1,4 @@
-//! La section « Changeur de voix » de la page Casque : l'interrupteur, les
+//! Le panneau « Changeur » de la page Ma voix : l'interrupteur, les
 //! personnages, où part la voix changée, un raccourci pour basculer — et, en
 //! mode studio, chaque réglage à la main.
 
@@ -6,15 +6,16 @@ use ki_ui::typo::{Texte, Ton};
 use ki_ui::jetons::espace;
 use std::time::Duration;
 
-use eframe::egui::{self, RichText, Vec2};
+use eframe::egui::{self, Vec2};
 use ki_voice::changeur::{ReglagesChangeur, PERSONNAGES, VERS_JEUX, VERS_KICHAT, VERS_TOUT};
 use ki_voice::imitation::{empreinte, rapprocher};
 use ki_voice::{EtatEssai, ESSAI_SECONDES};
 
 use crate::icons::Icon;
-use crate::ptt::PttKey;
 use crate::reglages_audio::curseur;
-use crate::theme::{DANGER, SPEAK, TEXT};
+use crate::theme::DANGER;
+use crate::micro_page::choix_de_touche;
+use crate::trajet::{bascule, en_colonnes, titre, titre_explique};
 use crate::ui;
 use crate::KiApp;
 
@@ -103,233 +104,205 @@ fn pourcent(ui: &mut egui::Ui, v: &mut f32) -> bool {
 impl KiApp {
     /// La section du changeur. `apply` : un réglage du moteur a changé.
     pub(crate) fn changeur_ui(&mut self, ui: &mut egui::Ui, apply: &mut bool) {
-        ui::section(
+        *apply |= bascule(
             ui,
-            Icon::Star,
-            "Changeur de voix",
-            Some(
-                "Un personnage pour ta voix, dans ki-chat, dans les jeux, ou les deux. \
-                 Écoute-le avec l'essai de 5 s (« T'écouter », plus haut).",
-            ),
-            |ui| {
-                ui::ligne(ui, "Changeur", |ui| {
-                    if ui::interrupteur(ui, &mut self.audio.changeur_actif, "Changer ma voix").changed() {
-                        *apply = true;
-                    }
-                    if self.audio.changeur_actif {
-                        let nom = personnage_de(&self.audio.changeur).map(|i| PERSONNAGES[i].0);
-                        let nom = match (self.voix_ia_effective(), nom) {
-                            (Some(v), Some(p)) => format!("{} (IA), effets de {p}", v.nom),
-                            (Some(v), None) => format!("{} (IA)", v.nom),
-                            (None, p) => p.unwrap_or("réglage perso").to_string(),
-                        };
-                        ui.add_space(espace::XS);
-                        ui.horizontal(|ui| ui::status_dot(ui, SPEAK, &format!("allumé : {nom}"), 10.0));
-                    }
-                });
-                ui::ligne(ui, "Personnage", |ui| {
-                    let mut choix = personnage_de(&self.audio.changeur).unwrap_or(usize::MAX);
-                    let options: Vec<(usize, &str)> =
-                        PERSONNAGES.iter().enumerate().map(|(i, (nom, _, _))| (i, *nom)).collect();
-                    if ui::pastilles(ui, &mut choix, &options) {
-                        if let Some((_, _, fabrique)) = PERSONNAGES.get(choix) {
-                            self.audio.changeur = fabrique();
-                            // Choisir un personnage, c'est vouloir l'entendre.
-                            self.audio.changeur_actif = true;
-                            *apply = true;
-                        }
-                    }
-                    let description = PERSONNAGES
-                        .get(choix)
-                        .map(|(_, d, _)| *d)
-                        .unwrap_or("Ton propre mélange — il se règle en mode studio.");
-                    ui::precision(ui, description);
-                });
-                self.voix_ia_ui(ui, apply);
-                self.imitation_ui(ui, apply);
-                ui::ligne(ui, "Où", |ui| {
-                    if ui::segmente(
-                        ui,
-                        &mut self.audio.changeur_vers,
-                        &[(VERS_TOUT, "ki-chat et jeux"), (VERS_JEUX, "Jeux seulement"), (VERS_KICHAT, "ki-chat seulement")],
-                    ) {
-                        *apply = true;
-                    }
-                    ui::precision(
-                        ui,
-                        "Les jeux le reçoivent par le micro pour les jeux (plus bas). « M'écouter » \
-                         le fait entendre dans tous les cas.",
-                    );
-                });
-                ui::ligne(ui, "Raccourci", |ui| {
-                    let actuel = self.audio.hotkey_changeur.map(|k| k.label()).unwrap_or("aucun");
-                    egui::ComboBox::from_id_salt("hotkey_changeur")
-                        .width(120.0)
-                        .selected_text(RichText::new(actuel).color(TEXT))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.audio.hotkey_changeur, None, "aucun");
-                            for key in PttKey::ALL {
-                                ui.selectable_value(&mut self.audio.hotkey_changeur, Some(key), key.label());
-                            }
-                        });
-                    let prise = [self.audio.hotkey_micro, self.audio.hotkey_sourd].contains(&self.audio.hotkey_changeur)
-                        || (self.audio.hotkey_changeur.is_some() && self.audio.hotkey_changeur == Some(self.audio.ptt_key));
-                    if self.audio.hotkey_changeur.is_some() && prise {
-                        ui.label(Texte::Aide.riche_ton(ui, Ton::Alerte, "cette touche sert déjà ailleurs"));
-                    }
-                    ui::precision(ui, "Une pression allume ou coupe le changeur, même en jeu.");
-                });
-
-                if !self.audio.mode_studio {
-                    return;
-                }
-                // --- Le détail, en mode studio ---
-                ui.add_space(espace::XS);
-                ui.label(Texte::Corps.gras(ui, "Réglages"));
-                ui.label(
-                    Texte::Aide.riche(ui, "Toucher un réglage fait ton propre personnage."),
-                );
-                ui.add_space(espace::XS);
-                let montrer = self.audio.explications;
-                let avant = self.audio.changeur;
-                let r = &mut self.audio.changeur;
-                let aide = |ui: &mut egui::Ui, texte: &str| {
-                    if montrer {
-                        ui::precision(ui, texte);
-                    }
-                };
-                ui::ligne(ui, "Hauteur", |ui| {
-                    curseur(ui, &mut r.hauteur, -12.0..=12.0, " demi-tons", Some(0.5));
-                    aide(
-                        ui,
-                        "Monte ou descend ta voix, en demi-tons. -12 : une octave plus grave, voix de \
-                         géant ; +12 : une octave plus aiguë, voix d'enfant. Entre -5 et +5 : la \
-                         voix de quelqu'un d'autre.",
-                    );
-                });
-                ui::ligne(ui, "Timbre", |ui| {
-                    let mut pct = (r.formants - 1.0) * 100.0;
-                    if curseur(ui, &mut pct, -40.0..=60.0, " %", Some(1.0)) {
-                        r.formants = 1.0 + pct / 100.0;
-                    }
-                    let bande = 2f32.powf(r.hauteur / 12.0);
-                    if (r.formants - bande).abs() > 0.005
-                        && ui::Bouton::new("Suivre la hauteur (effet écureuil)").icone(Icon::Repeat).show(ui).clicked()
-                    {
-                        r.formants = bande;
-                    }
-                    aide(
-                        ui,
-                        "La taille de ta bouche et de ta gorge, séparée de la hauteur. À 0, tu gardes \
-                         ta bouche : ta voix monte ou descend sans l'effet écureuil ni ralenti. +15 à \
-                         +20 % avec la hauteur montée : une voix de femme ou d'enfant crédible. -10 à \
-                         -20 % : un homme plus massif, un géant.",
-                    );
-                });
-                ui::ligne(ui, "Chuchotement", |ui| {
-                    pourcent(ui, &mut r.chuchotement);
-                    aide(
-                        ui,
-                        "Ajoute un souffle qui dit les mêmes mots que toi : l'ombre d'Omen, un \
-                         fantôme. À fond, il remplace ta voix — tu chuchotes sans chuchoter.",
-                    );
-                });
-                ui::ligne(ui, "Vocodeur", |ui| {
-                    pourcent(ui, &mut r.vocodeur);
-                    if r.vocodeur > 0.005 {
-                        ui::interrupteur(ui, &mut r.vocodeur_suit, "suit ta voix");
-                        if !r.vocodeur_suit {
-                            curseur(ui, &mut r.vocodeur_hz, 40.0..=500.0, " Hz", Some(1.0));
-                        }
-                    }
-                    aide(
-                        ui,
-                        "Une note de synthèse qui parle avec ta bouche : une voix de robot qu'on \
-                         comprend. Elle suit ta voix au demi-ton près, d'où les marches du robot ; \
-                         ou elle reste sur une note fixe, pour un robot monocorde.",
-                    );
-                });
-                ui::ligne(ui, "Couche grave", |ui| {
-                    pourcent(ui, &mut r.sous_octave);
-                    aide(
-                        ui,
-                        "Ajoute une deuxième voix une octave plus bas, mélangée à la tienne : la \
-                         carrure d'un monstre ou d'un démon.",
-                    );
-                });
-                ui::ligne(ui, "Distorsion", |ui| {
-                    pourcent(ui, &mut r.distorsion);
-                    aide(ui, "Sature ta voix : rauque à petite dose, grésillante et agressive à fond.");
-                });
-                ui::ligne(ui, "Robot", |ui| {
-                    pourcent(ui, &mut r.robot);
-                    if r.robot > 0.005 {
-                        curseur(ui, &mut r.robot_hz, 10.0..=300.0, " Hz", Some(1.0));
-                    }
-                    aide(
-                        ui,
-                        "Module ta voix par une note : une voix de machine. La fréquence change le \
-                         robot — grave et grondant vers 30 Hz, métallique vers 150 Hz.",
-                    );
-                });
-                ui::ligne(ui, "Talkie", |ui| {
-                    ui::interrupteur(ui, &mut r.talkie, "radio de poche");
-                    aide(
-                        ui,
-                        "Réduit ta voix à la bande d'une radio de poche : fine, nasillarde, lointaine.",
-                    );
-                });
-                ui::ligne(ui, "Sombre", |ui| {
-                    let mut khz = r.sombre_hz / 1000.0;
-                    if curseur(ui, &mut khz, 1.0..=20.0, " kHz", Some(0.5)) {
-                        r.sombre_hz = khz * 1000.0;
-                    }
-                    aide(
-                        ui,
-                        "Coupe les aigus au-dessus de cette fréquence : une voix étouffée, derrière \
-                         un mur ou un masque. 20 kHz : rien.",
-                    );
-                });
-                ui::ligne(ui, "Voile", |ui| {
-                    pourcent(ui, &mut r.voile);
-                    aide(ui, "Fait chatoyer ta voix, lentement (un flanger) : l'effet fantôme, d'outre-tombe.");
-                });
-                ui::ligne(ui, "Écho", |ui| {
-                    pourcent(ui, &mut r.echo);
-                    if r.echo > 0.005 {
-                        curseur(ui, &mut r.echo_ms, 40.0..=900.0, " ms", Some(10.0));
-                    }
-                    aide(
-                        ui,
-                        "Répète ta voix après un délai, en s'éteignant : une montagne, un hall \
-                         immense. Le délai règle l'écart entre les répétitions.",
-                    );
-                });
-                ui::ligne(ui, "Réverbération", |ui| {
-                    pourcent(ui, &mut r.reverb);
-                    if r.reverb > 0.005 {
-                        let mut taille = r.reverb_taille * 100.0;
-                        if curseur(ui, &mut taille, 0.0..=100.0, " % de pièce", Some(1.0)) {
-                            r.reverb_taille = taille / 100.0;
-                        }
-                    }
-                    aide(
-                        ui,
-                        "Ajoute la résonance d'un lieu : une petite pièce à 20 %, une cathédrale ou \
-                         une grotte à fond. La taille règle la longueur de la résonance.",
-                    );
-                });
-                if *r != avant {
-                    *r = r.bornes();
+            &mut self.audio.changeur_actif,
+            "Changer ma voix",
+            "Un personnage pour ta voix, dans ki-chat, dans les jeux, ou les deux. Écoute-le avec l'enregistrement de \
+             5 s, plus bas.",
+        );
+        titre(ui, "Personnage");
+        {
+            let mut choix = personnage_de(&self.audio.changeur).unwrap_or(usize::MAX);
+            let options: Vec<(usize, &str)> =
+                PERSONNAGES.iter().enumerate().map(|(i, (nom, _, _))| (i, *nom)).collect();
+            if ui::pastilles(ui, &mut choix, &options) {
+                if let Some((_, _, fabrique)) = PERSONNAGES.get(choix) {
+                    self.audio.changeur = fabrique();
+                    // Choisir un personnage, c'est vouloir l'entendre.
+                    self.audio.changeur_actif = true;
                     *apply = true;
                 }
-                if !self.audio.changeur_actif {
-                    ui.label(
-                        Texte::Aide.riche_ton(ui, Ton::Discret, "Le changeur est coupé : allume-le pour entendre ces réglages."),
-                    );
+            }
+            let description = PERSONNAGES
+                .get(choix)
+                .map(|(_, d, _)| *d)
+                .unwrap_or("Ton propre mélange — il se règle en mode studio.");
+            ui::precision(ui, description);
+        }
+        ui.add_space(espace::XL);
+        self.voix_ia_ui(ui, apply);
+        self.imitation_ui(ui, apply);
+        ui.add_space(espace::S);
+        en_colonnes(ui, |ui, colonne| {
+            if colonne == 0 {
+                titre_explique(
+                    ui,
+                    "Où il s'entend",
+                    "Les jeux le reçoivent par « Les jeux », à droite. « M'écouter » le fait entendre dans tous les cas.",
+                );
+                let ou = [(VERS_TOUT, "Partout"), (VERS_JEUX, "Dans les jeux"), (VERS_KICHAT, "Dans ki-chat")];
+                *apply |= ui::pastilles(ui, &mut self.audio.changeur_vers, &ou);
+            } else {
+                titre_explique(ui, "Raccourci", "Une pression allume ou coupe le changeur, même en jeu.");
+                choix_de_touche(ui, "hotkey_changeur", "Allumer, éteindre", &mut self.audio.hotkey_changeur);
+                let touche = self.audio.hotkey_changeur;
+                let prise = [self.audio.hotkey_micro, self.audio.hotkey_sourd, Some(self.audio.ptt_key)].contains(&touche);
+                if touche.is_some() && prise {
+                    ui.label(Texte::Aide.riche_ton(ui, Ton::Alerte, "Cette touche sert déjà ailleurs."));
                 }
-            },
+            }
+        });
+
+        if !self.audio.mode_studio {
+            return;
+        }
+        ui.add_space(espace::L);
+        // --- Le détail, en mode studio ---
+        ui.add_space(espace::XS);
+        ui.label(Texte::Corps.gras(ui, "Réglages"));
+        ui.label(
+            Texte::Aide.riche(ui, "Toucher un réglage fait ton propre personnage."),
         );
+        ui.add_space(espace::XS);
+        let montrer = self.audio.explications;
+        let avant = self.audio.changeur;
+        let r = &mut self.audio.changeur;
+        let aide = |ui: &mut egui::Ui, texte: &str| {
+            if montrer {
+                ui::precision(ui, texte);
+            }
+        };
+        ui::ligne(ui, "Hauteur", |ui| {
+            curseur(ui, &mut r.hauteur, -12.0..=12.0, " demi-tons", Some(0.5));
+            aide(
+                ui,
+                "Monte ou descend ta voix, en demi-tons. -12 : une octave plus grave, voix de \
+                 géant ; +12 : une octave plus aiguë, voix d'enfant. Entre -5 et +5 : la \
+                 voix de quelqu'un d'autre.",
+            );
+        });
+        ui::ligne(ui, "Timbre", |ui| {
+            let mut pct = (r.formants - 1.0) * 100.0;
+            if curseur(ui, &mut pct, -40.0..=60.0, " %", Some(1.0)) {
+                r.formants = 1.0 + pct / 100.0;
+            }
+            let bande = 2f32.powf(r.hauteur / 12.0);
+            if (r.formants - bande).abs() > 0.005
+                && ui::Bouton::new("Suivre la hauteur (effet écureuil)").icone(Icon::Repeat).show(ui).clicked()
+            {
+                r.formants = bande;
+            }
+            aide(
+                ui,
+                "La taille de ta bouche et de ta gorge, séparée de la hauteur. À 0, tu gardes \
+                 ta bouche : ta voix monte ou descend sans l'effet écureuil ni ralenti. +15 à \
+                 +20 % avec la hauteur montée : une voix de femme ou d'enfant crédible. -10 à \
+                 -20 % : un homme plus massif, un géant.",
+            );
+        });
+        ui::ligne(ui, "Chuchotement", |ui| {
+            pourcent(ui, &mut r.chuchotement);
+            aide(
+                ui,
+                "Ajoute un souffle qui dit les mêmes mots que toi : l'ombre d'Omen, un \
+                 fantôme. À fond, il remplace ta voix — tu chuchotes sans chuchoter.",
+            );
+        });
+        ui::ligne(ui, "Vocodeur", |ui| {
+            pourcent(ui, &mut r.vocodeur);
+            if r.vocodeur > 0.005 {
+                ui::interrupteur(ui, &mut r.vocodeur_suit, "suit ta voix");
+                if !r.vocodeur_suit {
+                    curseur(ui, &mut r.vocodeur_hz, 40.0..=500.0, " Hz", Some(1.0));
+                }
+            }
+            aide(
+                ui,
+                "Une note de synthèse qui parle avec ta bouche : une voix de robot qu'on \
+                 comprend. Elle suit ta voix au demi-ton près, d'où les marches du robot ; \
+                 ou elle reste sur une note fixe, pour un robot monocorde.",
+            );
+        });
+        ui::ligne(ui, "Couche grave", |ui| {
+            pourcent(ui, &mut r.sous_octave);
+            aide(
+                ui,
+                "Ajoute une deuxième voix une octave plus bas, mélangée à la tienne : la \
+                 carrure d'un monstre ou d'un démon.",
+            );
+        });
+        ui::ligne(ui, "Distorsion", |ui| {
+            pourcent(ui, &mut r.distorsion);
+            aide(ui, "Sature ta voix : rauque à petite dose, grésillante et agressive à fond.");
+        });
+        ui::ligne(ui, "Robot", |ui| {
+            pourcent(ui, &mut r.robot);
+            if r.robot > 0.005 {
+                curseur(ui, &mut r.robot_hz, 10.0..=300.0, " Hz", Some(1.0));
+            }
+            aide(
+                ui,
+                "Module ta voix par une note : une voix de machine. La fréquence change le \
+                 robot — grave et grondant vers 30 Hz, métallique vers 150 Hz.",
+            );
+        });
+        ui::ligne(ui, "Talkie", |ui| {
+            ui::interrupteur(ui, &mut r.talkie, "radio de poche");
+            aide(
+                ui,
+                "Réduit ta voix à la bande d'une radio de poche : fine, nasillarde, lointaine.",
+            );
+        });
+        ui::ligne(ui, "Sombre", |ui| {
+            let mut khz = r.sombre_hz / 1000.0;
+            if curseur(ui, &mut khz, 1.0..=20.0, " kHz", Some(0.5)) {
+                r.sombre_hz = khz * 1000.0;
+            }
+            aide(
+                ui,
+                "Coupe les aigus au-dessus de cette fréquence : une voix étouffée, derrière \
+                 un mur ou un masque. 20 kHz : rien.",
+            );
+        });
+        ui::ligne(ui, "Voile", |ui| {
+            pourcent(ui, &mut r.voile);
+            aide(ui, "Fait chatoyer ta voix, lentement (un flanger) : l'effet fantôme, d'outre-tombe.");
+        });
+        ui::ligne(ui, "Écho", |ui| {
+            pourcent(ui, &mut r.echo);
+            if r.echo > 0.005 {
+                curseur(ui, &mut r.echo_ms, 40.0..=900.0, " ms", Some(10.0));
+            }
+            aide(
+                ui,
+                "Répète ta voix après un délai, en s'éteignant : une montagne, un hall \
+                 immense. Le délai règle l'écart entre les répétitions.",
+            );
+        });
+        ui::ligne(ui, "Réverbération", |ui| {
+            pourcent(ui, &mut r.reverb);
+            if r.reverb > 0.005 {
+                let mut taille = r.reverb_taille * 100.0;
+                if curseur(ui, &mut taille, 0.0..=100.0, " % de pièce", Some(1.0)) {
+                    r.reverb_taille = taille / 100.0;
+                }
+            }
+            aide(
+                ui,
+                "Ajoute la résonance d'un lieu : une petite pièce à 20 %, une cathédrale ou \
+                 une grotte à fond. La taille règle la longueur de la résonance.",
+            );
+        });
+        if *r != avant {
+            *r = r.bornes();
+            *apply = true;
+        }
+        if !self.audio.changeur_actif {
+            ui.label(
+                Texte::Aide.riche_ton(ui, Ton::Discret, "Le changeur est coupé : allume-le pour entendre ces réglages."),
+            );
+        }
     }
 }
 
@@ -354,7 +327,8 @@ impl KiApp {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.vocal.imitation_calcul = None,
             }
         }
-        ui::ligne(ui, "Imiter", |ui| {
+        titre(ui, "Imiter une voix");
+        ui.vertical(|ui| {
             // 1. La voix visée.
             if self.vocal.imitation_calcul.is_some() {
                 ui.horizontal(|ui| {

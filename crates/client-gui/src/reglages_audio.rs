@@ -1,23 +1,20 @@
-//! La page Micro des réglages : ce que les autres reçoivent de toi.
-//!
-//! Rangée comme le son circule : ton micro, son niveau, quand il s'ouvre, ce
-//! que ta voix traverse avant de partir. En tête, le réglage conseillé, d'un
-//! geste ; ce qui ne sert qu'au dépannage attend, replié, en bas. Ce qu'on
-//! entend vit dans la page Casque, ce qui change la voix dans « Ma voix ».
+//! Ce que les pages de la voix partagent : le réglage conseillé du micro,
+//! l'enregistrement d'essai et ce qu'il dit de ta voix, la calibration de la
+//! porte. Les pages elles-mêmes : `micro_page`, `casque_page`, `voix_page`.
 
 use ki_ui::typo::Texte;
 use ki_ui::jetons::{espace, texte};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use eframe::egui::{self, Color32, Pos2, RichText, Stroke, Vec2};
 
 use crate::icons::Icon;
 use crate::audio::ReglagesAudio;
-use crate::ptt::PttKey;
-use crate::theme::{self, ACCENT, DANGER, INFO, SPEAK, TEXT, TEXT_DIM, TEXT_FAINT, WARN};
+use crate::theme::{self, ACCENT, DANGER, INFO, SPEAK, TEXT, TEXT_FAINT, WARN};
+use crate::trajet::aide_au_survol;
 use crate::ui::{self, Ton};
-use crate::{KiApp, MicMode, VoiceSnapshot};
-use ki_voice::dynamique::{COMPRESSION_AUCUNE, COMPRESSION_DOUCE, COMPRESSION_FORTE, COMPRESSION_PERSO};
+use crate::{KiApp, MicMode};
+use ki_voice::dynamique::COMPRESSION_DOUCE;
 use ki_voice::egaliseur;
 use ki_voice::spectre::{self, NB_TIERS, TIERS};
 use ki_voice::{EtatEssai, VersionEssai, ESSAI_SECONDES};
@@ -33,14 +30,9 @@ const GRONDEMENT_DB: f32 = 6.0;
 
 /// Au-delà de ce seuil (-30 dBFS), la porte mord sur une voix douce : à
 /// -24 dBFS, elle fermait sur une trame parlée sur six.
-const PORTE_HAUTE: f32 = 0.0316;
+pub(crate) const PORTE_HAUTE: f32 = 0.0316;
 /// Où le réglage conseillé ramène une porte trop haute (-36 dBFS).
 const PORTE_DOUCE: f32 = 0.016;
-
-/// Combien de temps l'alerte de saturation reste affichée après la dernière
-/// trame saturée : assez pour la lire, et qu'elle ne clignote pas entre deux
-/// phrases.
-const ALERTE_SATURATION: Duration = Duration::from_secs(12);
 
 /// Les mêmes réglages, le micro mis comme on le conseille. « Légère » suffit :
 /// un clavier ou des mains qui claquent n'ouvrent pas le micro, et elle ne
@@ -91,573 +83,41 @@ fn ecarts_au_conseil(r: &ReglagesAudio) -> Vec<&'static str> {
 }
 
 impl KiApp {
-    /// Le contenu de l'onglet. `apply` : un réglage du moteur a changé ;
-    /// `restart` : il faut rouvrir les périphériques.
-    pub(crate) fn onglet_micro(
-        &mut self,
-        ui: &mut egui::Ui,
-        voice: &VoiceSnapshot,
-        apply: &mut bool,
-        restart: &mut bool,
-    ) {
-        let engine_up = voice.engine_up;
-        let stats = &voice.stats;
-        if stats.micro_sature {
-            self.vocal.alerte_saturation = Some(Instant::now());
-        }
-
-        self.conseil_ui(ui, apply);
-
-        // --- Micro ----------------------------------------------------
-        ui::section(
-            ui,
-            Icon::Mic,
-            "Micro",
-            Some("Ce que capte ton micro, et comment tu t'entends."),
-            |ui| {
-                ui::ligne(ui, "Périphérique", |ui| {
-                    ui.horizontal(|ui| {
-                        let devices = self.input_devices.clone();
-                        *restart |= combo_peripherique(ui, "input_dev", &devices, &mut self.audio.pref_input);
-                        self.bouton_actualiser(ui);
-                    });
-                    if self.audio.pref_input.is_none() {
-                        ui::precision(
-                            ui,
-                            "Le défaut de Windows — pas celui de communication, que suit \
-                             Discord. Choisis ton casque pour que ki-chat le prenne quoi que \
-                             Windows désigne.",
-                        );
-                    }
-                });
-
-                ui::ligne(ui, "Niveau", |ui| {
-                    ui.horizontal(|ui| {
-                        // En activation vocale, c'est la décision du moteur
-                        // (hystérésis et maintien compris) qui allume le
-                        // voyant — pas la probabilité seule : le micro peut
-                        // encore émettre quand la jauge est repassée sous le
-                        // repère.
-                        let parle = if self.audio.mode == MicMode::Vad {
-                            stats.vad_ouvert
-                        } else {
-                            stats.mic_peak > 0.01
-                        };
-                        let couleur = if !engine_up {
-                            theme::BG_ACTIVE
-                        } else if stats.micro_sature {
-                            DANGER
-                        } else if parle {
-                            SPEAK
-                        } else {
-                            TEXT_DIM
-                        };
-                        // En détection par seuil, le repère est le seuil, et
-                        // la jauge montre le niveau que le seuil juge (avant
-                        // le gain automatique) ; en détection neuronale, le
-                        // repère est sur la jauge de parole.
-                        let par_seuil = self.audio.mode == MicMode::Vad && !self.audio.vad_neural;
-                        let repere = par_seuil.then(|| (self.audio.vad_threshold * 3.0).min(1.0));
-                        let niveau = if par_seuil { stats.niveau_decision } else { stats.mic_peak };
-                        let largeur = (ui.available_width() - 80.0).clamp(120.0, 300.0);
-                        ui::meter_with_threshold(
-                            ui,
-                            (niveau * 3.0).min(1.0),
-                            repere,
-                            Vec2::new(largeur, 10.0),
-                            couleur,
-                        );
-                        if !engine_up {
-                            ui.label(Texte::Aide.riche_ton(ui, Ton::Alerte, "vocal inactif"));
-                        } else if stats.micro_sature {
-                            ui.label(Texte::Aide.gras_ton(ui, Ton::Danger, "saturé"));
-                        }
-                    });
-                });
-
-                // Le micro qui sature à la source : ce que sa carte son a
-                // coupé ne se rattrape plus, ni par la compression, ni par le
-                // gain. Dit clairement, avec le chemin du remède.
-                if self.vocal.alerte_saturation.is_some_and(|t| t.elapsed() < ALERTE_SATURATION) {
-                    ui::bandeau(
-                        ui,
-                        Ton::Alerte,
-                        "Ton micro sature avant même d'arriver dans ki-chat : quand tu parles fort, sa carte \
-                         son coupe le haut de ta voix. Baisse son niveau dans Windows (ou sa molette sur le \
-                         casque) jusqu'à ce que « saturé » ne s'allume plus — le gain automatique remontera \
-                         le reste.",
-                    );
-                    if cfg!(windows) {
-                        ui.add_space(espace::S);
-                        if ui::Bouton::new("Ouvrir le réglage du micro dans Windows").icone(Icon::Gear).show(ui)
-                            .clicked()
-                        {
-                            ouvrir_reglage_micro_windows();
-                        }
-                    }
-                    ui.add_space(espace::L);
-                }
-
-                ui::ligne(ui, "Tester", |ui| {
-                    if ui::interrupteur(ui, &mut self.vocal.loopback, "M'écouter").changed() {
-                        *apply = true;
-                        if self.vocal.loopback {
-                            // Même tampon de lecture : l'un chasse l'autre.
-                            if let Some(e) = self.link.engine.lock().unwrap().as_ref() {
-                                e.arreter_essai();
-                            }
-                        }
-                    }
-                    if self.vocal.loopback {
-                        ui.label(
-                            Texte::Aide.riche_ton(ui, Ton::Alerte, "les autres ne t'entendent pas pendant l'essai"),
-                        );
-                    }
-                    ui::precision(
-                        ui,
-                        "En direct, traitement et codec compris — avec un peu de retard. Sous \
-                         un casque fermé, ta voix t'arrive aussi par les os du crâne : ce \
-                         retard la double et la fait paraître plus creuse qu'elle n'est. L'essai \
-                         est privé — rien ne part vers le salon tant qu'il tourne.",
-                    );
-                    ui.add_space(espace::M);
-                    self.essai_voix_ui(ui, engine_up);
-                });
-            },
-        );
-
-        self.niveau_du_micro(ui, voice, apply);
-
-        // --- Prise de parole ------------------------------------------
-        ui::section(
-            ui,
-            Icon::Chat,
-            "Prise de parole",
-            Some("Quand ton micro s'ouvre pour les autres."),
-            |ui| {
-                ui::ligne(ui, "Mode", |ui| {
-                    if ui::segmente(
-                        ui,
-                        &mut self.audio.mode,
-                        &[
-                            (MicMode::Open, "Ouvert"),
-                            (MicMode::Ptt, "Push-to-talk"),
-                            (MicMode::Vad, "À la voix"),
-                        ],
-                    ) {
-                        *apply = true;
-                    }
-                    ui::precision(
-                        ui,
-                        match self.audio.mode {
-                            MicMode::Open => "Ton micro émet en permanence.",
-                            MicMode::Ptt => "Ton micro s'ouvre tant que tu tiens la touche.",
-                            MicMode::Vad => "Ton micro s'ouvre quand tu parles.",
-                        },
-                    );
-                });
-                match self.audio.mode {
-                    MicMode::Ptt => {
-                        ui::ligne(ui, "Touche", |ui| {
-                            egui::ComboBox::from_id_salt("reglages_ptt_key")
-                                .width(160.0)
-                                .selected_text(RichText::new(self.audio.ptt_key.label()).color(TEXT))
-                                .show_ui(ui, |ui| {
-                                    for key in PttKey::ALL {
-                                        ui.selectable_value(&mut self.audio.ptt_key, key, key.label());
-                                    }
-                                });
-                        });
-                        ui::ligne(ui, "Relâchement", |ui| {
-                            let mut ms = self.audio.ptt_release_ms as f32;
-                            if curseur(ui, &mut ms, 0.0..=500.0, " ms", Some(25.0)) {
-                                self.audio.ptt_release_ms = ms as u32;
-                            }
-                            ui::precision(ui, "Le micro reste ouvert un instant après la touche.");
-                        });
-                    }
-                    MicMode::Vad => {
-                        ui::ligne(ui, "Détection", |ui| {
-                            if ui::interrupteur(ui, &mut self.audio.vad_neural, "Neuronale (Silero)")
-                                .changed()
-                            {
-                                *apply = true;
-                            }
-                            ui::precision(
-                                ui,
-                                "Un clavier, une respiration ou un souffle ne sont plus pris \
-                                 pour une voix. Elle reconnaît de la parole, pas la tienne : \
-                                 quelqu'un qui parle près de ton micro l'ouvre aussi — c'est le \
-                                 rôle de « Voix d'à côté », plus bas.",
-                            );
-                            match stats.silero_etat {
-                                ki_voice::SILERO_ECHEC if self.audio.vad_neural => {
-                                    ui::bandeau(
-                                        ui,
-                                        Ton::Alerte,
-                                        "Le réseau Silero n'a pas pu se charger : la détection se fait au \
-                                         seuil d'amplitude (voir le journal audio, onglet Aide).",
-                                    );
-                                }
-                                ki_voice::SILERO_CHARGEMENT if self.audio.vad_neural => {
-                                    ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, "chargement du réseau…"));
-                                }
-                                _ => {}
-                            }
-                        });
-                        if self.audio.vad_neural {
-                            ui::ligne(ui, "Seuil de parole", |ui| {
-                                let mut pct = self.audio.vad_sens * 100.0;
-                                if curseur(ui, &mut pct, 20.0..=90.0, " %", Some(1.0)) {
-                                    self.audio.vad_sens = pct / 100.0;
-                                    *apply = true;
-                                }
-                                ui.add_space(espace::XS);
-                                let prob = stats.vad_prob;
-                                let largeur = (ui.available_width() - 80.0).clamp(120.0, 300.0);
-                                ui.horizontal(|ui| {
-                                    ui::meter_with_threshold(
-                                        ui,
-                                        prob,
-                                        Some(self.audio.vad_sens),
-                                        Vec2::new(largeur, 8.0),
-                                        if engine_up && stats.vad_ouvert { SPEAK } else { TEXT_DIM },
-                                    );
-                                    if engine_up {
-                                        let (texte, couleur) =
-                                            if stats.vad_ouvert { ("micro ouvert", SPEAK) } else { ("fermé", TEXT_DIM) };
-                                        ui.label(RichText::new(texte).color(couleur).size(texte::PETIT));
-                                    }
-                                });
-                                ui::precision(
-                                    ui,
-                                    &format!(
-                                        "Plus haut : il faut une parole plus nette pour ouvrir — ça \
-                                         n'écarte pas une autre personne. Ouvert, le micro tient \
-                                         jusqu'à {:.0} %, puis le maintien.",
-                                        ki_voice::parole::Decision::seuil_fermeture(self.audio.vad_sens) * 100.0
-                                    ),
-                                );
-                            });
-                        } else {
-                            ui::ligne(ui, "Seuil", |ui| {
-                                let mut pct = self.audio.vad_threshold * 100.0;
-                                if curseur(ui, &mut pct, 0.5..=25.0, " %", None) {
-                                    self.audio.vad_threshold = pct / 100.0;
-                                    *apply = true;
-                                }
-                                ui::precision(ui, "Le repère orange sur la jauge du micro.");
-                            });
-                        }
-                        ui::ligne(ui, "Maintien", |ui| {
-                            let mut ms = self.audio.vad_hangover_ms as f32;
-                            if curseur(ui, &mut ms, 100.0..=1000.0, " ms", Some(50.0)) {
-                                self.audio.vad_hangover_ms = ms as u32;
-                                *apply = true;
-                            }
-                            ui::precision(ui, "Le micro reste ouvert après ta dernière syllabe.");
-                        });
-                    }
-                    MicMode::Open => {}
-                }
-                ui::ligne(ui, "Voix d'à côté", |ui| {
-                    self.voisine_ui(ui, voice, apply);
-                });
-                ui::ligne(ui, "Raccourcis", |ui| {
-                    let touche_ptt = (self.audio.mode == MicMode::Ptt).then_some(self.audio.ptt_key);
-                    for (intitule, salt, choix) in [
-                        ("Couper le micro", "hotkey_micro", &mut self.audio.hotkey_micro),
-                        ("Me rendre sourd", "hotkey_sourd", &mut self.audio.hotkey_sourd),
-                    ] {
-                        ui.horizontal(|ui| {
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(118.0, 22.0),
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    ui.set_min_width(118.0);
-                                    ui.label(Texte::Libelle.riche_ton(ui, Ton::Neutre, intitule));
-                                },
-                            );
-                            let actuel = choix.map(|k| k.label()).unwrap_or("aucun");
-                            egui::ComboBox::from_id_salt(salt)
-                                .width(120.0)
-                                .selected_text(RichText::new(actuel).color(TEXT))
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(choix, None, "aucun");
-                                    for key in PttKey::ALL {
-                                        ui.selectable_value(choix, Some(key), key.label());
-                                    }
-                                });
-                            if choix.is_some() && *choix == touche_ptt {
-                                ui.label(
-                                    Texte::Aide.riche_ton(ui, Ton::Alerte, "c'est la touche du push-to-talk"),
-                                );
-                            }
-                        });
-                        ui.add_space(espace::XS);
-                    }
-                    ui::precision(
-                        ui,
-                        "Ils marchent même en jeu, fenêtre au second plan : une pression \
-                         bascule.",
-                    );
-                });
-            },
-        );
-
-        // --- Traitement de la voix ------------------------------------
-        ui::section(
-            ui,
-            Icon::Sliders,
-            "Traitement de la voix",
-            Some(
-                "Ce que ta voix traverse avant de partir — dans l'ordre réel : écho, pré-ampli, \
-                 suppression de bruit, voix d'à côté, porte, égaliseur, gain automatique, \
-                 compression. En bout de chaîne, un limiteur, toujours là, empêche toute \
-                 saturation.",
-            ),
-            |ui| {
-                ui::ligne(ui, "Suppression de bruit", |ui| {
-                    if ui::segmente(
-                        ui,
-                        &mut self.audio.noise_mode,
-                        &[
-                            (ki_voice::NOISE_OFF, "Aucune"),
-                            (ki_voice::NOISE_RNNOISE, "Légère"),
-                            (ki_voice::NOISE_DEEP, "Studio"),
-                        ],
-                    ) {
-                        *apply = true;
-                    }
-                    ui::precision(
-                        ui,
-                        match self.audio.noise_mode {
-                            ki_voice::NOISE_DEEP => {
-                                "DeepFilterNet3 : clavier, ventilo et bruits de fond effacés, \
-                                 100 % local, 30 ms de plus et environ 10 % d'un cœur du \
-                                 processeur. Les voix autour de toi ne sont pas retirées : \
-                                 c'est « Voix d'à côté », plus haut."
-                            }
-                            ki_voice::NOISE_OFF => "Ta voix telle que le micro la capte.",
-                            _ => {
-                                "RNNoise : sans retard ni charge. En mode « À la voix », un \
-                                 clavier seul n'ouvre pas le micro. S'il s'entend pendant que \
-                                 tu parles, essaie Studio. Les voix autour de toi ne sont pas \
-                                 retirées : c'est « Voix d'à côté », plus haut."
-                            }
-                        },
-                    );
-                });
-
-                ui::ligne(ui, "Compression", |ui| {
-                    if ui::segmente(
-                        ui,
-                        &mut self.audio.compression,
-                        &[
-                            (COMPRESSION_AUCUNE, "Aucune"),
-                            (COMPRESSION_DOUCE, "Douce"),
-                            (COMPRESSION_FORTE, "Forte"),
-                            (COMPRESSION_PERSO, "Perso"),
-                        ],
-                    ) {
-                        *apply = true;
-                    }
-                    ui::precision(
-                        ui,
-                        match self.audio.compression {
-                            COMPRESSION_FORTE => {
-                                "Tient toute ta voix : pour qui parle fort ou crie souvent."
-                            }
-                            COMPRESSION_PERSO => {
-                                "Réglée au chiffre près dans la page Ma voix, mode studio."
-                            }
-                            COMPRESSION_AUCUNE => {
-                                "Ta voix garde toute sa dynamique ; le limiteur empêche quand \
-                                 même la saturation."
-                            }
-                            _ => {
-                                "Ne touche qu'aux éclats : quand tu cries, ta voix reste propre \
-                                 chez les autres."
-                            }
-                        },
-                    );
-                });
-
-                ui::ligne(ui, "Gain automatique", |ui| {
-                    if ui::interrupteur(ui, &mut self.audio.agc, "Garder ma voix au même volume").changed() {
-                        *apply = true;
-                    }
-                    ui::precision(
-                        ui,
-                        "Que tu parles doucement ou fort, les autres t'entendent pareil — au volume \
-                         choisi dans « Ton volume », plus haut.",
-                    );
-                });
-
-                ui::ligne(ui, "Porte de bruit", |ui| {
-                    let mut pct = self.audio.gate_threshold * 100.0;
-                    if curseur(ui, &mut pct, 0.0..=10.0, " %", None) {
-                        self.audio.gate_threshold = pct / 100.0;
-                        *apply = true;
-                    }
-                    let profondeur = self.audio.studio.porte.profondeur_db;
-                    if profondeur > -79.0 {
-                        ui::precision(
-                            ui,
-                            &format!(
-                                "Sous ce niveau, le son baisse de {:.0} dB (profondeur réglée en mode \
-                                 Studio, page Ma voix) ; 0 % la désactive. Mesuré avant le gain \
-                                 automatique.",
-                                -profondeur
-                            ),
-                        );
-                    } else {
-                        ui::precision(
-                            ui,
-                            "Coupe ce qui reste sous ce niveau, mesuré avant le gain automatique ; \
-                             0 % la désactive.",
-                        );
-                    }
-                    if self.audio.gate_threshold > PORTE_HAUTE {
-                        ui.add_space(espace::XS);
-                        ui::bandeau(
-                            ui,
-                            Ton::Alerte,
-                            "Ta porte est réglée haut : quand tu parles doucement, elle coupe aussi ta \
-                             voix. Vise 1 à 2 %.",
-                        );
-                    }
-                    ui.add_space(espace::XS);
-                    self.calibration_ui(ui, engine_up);
-                });
-
-                ui::ligne(ui, "Écho", |ui| {
-                    if ui::interrupteur(ui, &mut self.audio.aec_on, "Annulation d'écho").changed() {
-                        *apply = true;
-                    }
-                    ui::precision(
-                        ui,
-                        "Indispensable sur haut-parleurs : les autres ne s'entendent plus \
-                         revenir. Sans effet notable au casque.",
-                    );
-                });
-            },
-        );
-
-        // --- Avancé ---------------------------------------------------
-        egui::CollapsingHeader::new(
-            Texte::Corps.riche_ton(ui, Ton::Discret, "Avancé — moteur et dépannage"),
-        )
-        .id_salt("reglages_audio_avance")
-        .default_open(false)
-        .show(ui, |ui| {
-            ui.add_space(espace::S);
-            if ui::Bouton::new("Réinitialiser l'audio").icone(Icon::Refresh).show(ui).clicked() {
-                if let Some(engine) = self.link.engine.lock().unwrap().as_ref() {
-                    engine.reset_audio_devices();
-                    self.info = Some(
-                        "micro et sortie rouverts — comme un débranchement/rebranchement du \
-                         casque"
-                            .into(),
-                    );
-                }
-            }
-            ui::precision(
-                ui,
-                "Si le son part en vrille quand un jeu se lance ou se ferme : rouvre tout, \
-                 sans toucher au câble.",
-            );
-            if cfg!(windows) {
-                ui.add_space(espace::L);
-                if ui::interrupteur(ui, &mut self.audio.native_audio, "Moteur audio natif (recommandé)")
-                    .changed()
-                {
-                    *restart = true;
-                }
-                ui::precision(
-                    ui,
-                    "Parle à Windows sans intermédiaire : survit aux jeux qui changent le \
-                     format audio. À décocher seulement si le son se comporte moins bien \
-                     qu'avant.",
-                );
-                if self.audio.native_audio {
-                    ui.add_space(espace::L);
-                    if ui::interrupteur(ui, &mut self.audio.raw_mic, "Micro brut").changed() {
-                        *restart = true;
-                    }
-                    ui::precision(
-                        ui,
-                        "Court-circuite les effets du casque (Sonar, Nahimic, Synapse…) sur \
-                         le micro. À essayer si le micro bugue quand un jeu se lance.",
-                    );
-                    ui.add_space(espace::L);
-                    if ui::interrupteur(ui, &mut self.audio.comms_mic, "Partager le micro avec la voix du jeu")
-                        .changed()
-                    {
-                        *restart = true;
-                    }
-                    ui::precision(
-                        ui,
-                        "Nécessaire quand la voix intégrée d'un jeu affame le micro. Revers : \
-                         Windows peut baisser les autres sons pendant le vocal (Panneau son → \
-                         Communications → « Ne rien faire »).",
-                    );
-                    ui.add_space(espace::L);
-                    if ui::interrupteur(ui, &mut self.audio.robust_output, "Sortie audio robuste")
-                        .changed()
-                    {
-                        *restart = true;
-                    }
-                    ui::precision(
-                        ui,
-                        "Plus de marge, 70 ms de latence en plus : seulement si le docteur \
-                         audio trouve la carte son à sec.",
-                    );
-                }
-            }
-        });
-    }
-
-    /// Le réglage conseillé : ce qui s'en écarte, et de quoi y revenir — ou
-    /// en repartir.
-    fn conseil_ui(&mut self, ui: &mut egui::Ui, apply: &mut bool) {
+    /// Le réglage conseillé, en une ligne au-dessus de la scène : de quoi le
+    /// mettre, ou en repartir.
+    pub(crate) fn conseil_ui(&mut self, ui: &mut egui::Ui, apply: &mut bool) {
         let ecarts = ecarts_au_conseil(&self.audio);
         if ecarts.is_empty() && self.vocal.avant_conseil.is_none() {
             return;
         }
-        ui::section(
-            ui,
-            Icon::Check,
-            "Réglage conseillé",
-            Some("Celui qui va à presque tous les micros, d'un seul geste."),
-            |ui| {
-                if ecarts.is_empty() {
-                    ui.label(Texte::Libelle.riche_ton(ui, Ton::Accent, "Ton micro est au réglage conseillé."));
-                    ui.add_space(espace::S);
-                    if ui::Bouton::new("Reprendre mes réglages d'avant").icone(Icon::Refresh).show(ui).clicked() {
-                        if let Some(avant) = self.vocal.avant_conseil.take() {
-                            poser_le_micro(&mut self.audio, &avant);
-                            *apply = true;
-                        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = espace::M;
+            if ecarts.is_empty() {
+                ui.label(Texte::Libelle.riche_ton(ui, Ton::Accent, "Ton micro est au réglage conseillé."));
+                if ui::Bouton::new("Reprendre mes réglages d'avant").icone(Icon::Refresh).show(ui).clicked() {
+                    if let Some(avant) = self.vocal.avant_conseil.take() {
+                        poser_le_micro(&mut self.audio, &avant);
+                        *apply = true;
                     }
-                    return;
                 }
-                if ui::Bouton::new("Mettre le réglage conseillé").icone(Icon::Check).principal().show(ui).clicked() {
-                    self.vocal.avant_conseil = Some(Box::new(self.audio.clone()));
-                    let conseil = conseil(&self.audio);
-                    poser_le_micro(&mut self.audio, &conseil);
-                    *apply = true;
-                }
-                ui::precision(
-                    ui,
-                    &format!(
-                        "Ce qui changerait : {}. Ton égaliseur et ton changeur de voix ne bougent \
-                         pas, et tu pourras revenir en arrière.",
-                        ecarts.join(", ")
-                    ),
-                );
-            },
-        );
+                return;
+            }
+            if ui::Bouton::new("Mettre le réglage conseillé").icone(Icon::Check).show(ui).clicked() {
+                self.vocal.avant_conseil = Some(Box::new(self.audio.clone()));
+                let conseil = conseil(&self.audio);
+                poser_le_micro(&mut self.audio, &conseil);
+                *apply = true;
+            }
+            aide_au_survol(
+                ui,
+                &format!(
+                    "Celui qui va à presque tous les micros. Ce qui changerait : {}. Ton égaliseur et ton \
+                     changeur de voix ne bougent pas, et tu pourras revenir en arrière.",
+                    ecarts.join(", ")
+                ),
+            );
+        });
+        ui.add_space(espace::L);
     }
 
     /// Le bouton qui relit la liste des périphériques.
@@ -691,11 +151,20 @@ impl KiApp {
         let mut geste = None;
         match etat {
             EtatEssai::Vide => {
-                if ui::Bouton::new(&format!("Enregistrer {ESSAI_SECONDES} s et réécouter")).icone(Icon::Mic).show(ui)
-                    .clicked()
-                {
-                    geste = Some(Geste::Enregistrer);
-                }
+                let aide = format!(
+                    "Parle {ESSAI_SECONDES} s comme en partie : ki-chat te rejoue ce que les autres reçoivent, sans \
+                     retard. Puis compare à ton micro brut, remis au même volume : ce qui sonne creux dans le premier \
+                     et pas dans le second vient des réglages. Personne ne t'entend dans ki-chat pendant \
+                     l'enregistrement{}.",
+                    if self.audio.micro_jeux { " (le micro des jeux, lui, continue)" } else { "" }
+                );
+                ui.horizontal(|ui| {
+                    let libelle = format!("Enregistrer {ESSAI_SECONDES} s et réécouter");
+                    if ui::Bouton::new(&libelle).icone(Icon::Mic).show(ui).clicked() {
+                        geste = Some(Geste::Enregistrer);
+                    }
+                    aide_au_survol(ui, &aide);
+                });
             }
             EtatEssai::Enregistre(avancement) => {
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
@@ -741,16 +210,6 @@ impl KiApp {
                 self.clarte_de_l_essai(ui, numero);
             }
         }
-        ui::precision(
-            ui,
-            &format!(
-                "Parle {ESSAI_SECONDES} s comme en partie : ki-chat te rejoue ce que les autres \
-                 reçoivent, sans retard. Puis compare à ton micro brut, remis au même volume — \
-                 ce qui sonne creux dans le premier et pas dans le second vient des réglages. \
-                 Personne ne t'entend dans ki-chat pendant l'enregistrement{}."
-                , if self.audio.micro_jeux { " (le micro des jeux, lui, continue)" } else { "" }
-            ),
-        );
         match geste {
             Some(Geste::Enregistrer) => {
                 if self.vocal.loopback {
@@ -843,7 +302,7 @@ impl KiApp {
                     ui,
                     &format!(
                         "Le débruitage ou le codec en retirent {:.0} dB de plus : essaie un autre \
-                         débruitage, section Traitement.",
+                         débruitage, page Micro, « Nettoyage ».",
                         -par_chaine
                     ),
                 );
@@ -915,7 +374,7 @@ impl KiApp {
 
     /// La calibration de la porte (et du seuil d'activation) sur le bruit de
     /// la pièce : le bouton, ou sa progression.
-    fn calibration_ui(&mut self, ui: &mut egui::Ui, engine_up: bool) {
+    pub(crate) fn calibration_ui(&mut self, ui: &mut egui::Ui, engine_up: bool) {
         match self.vocal.calibrating {
             None => {
                 if engine_up
@@ -1142,7 +601,7 @@ pub(crate) use crate::ui::curseur;
 
 /// Le panneau « Enregistrement » de Windows : c'est là que se règle le
 /// niveau du micro, celui qui sature avant ki-chat.
-fn ouvrir_reglage_micro_windows() {
+pub(crate) fn ouvrir_reglage_micro_windows() {
     #[cfg(windows)]
     {
         let _ = std::process::Command::new("rundll32.exe")
@@ -1154,6 +613,7 @@ fn ouvrir_reglage_micro_windows() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ki_voice::dynamique::COMPRESSION_AUCUNE;
 
     #[test]
     fn le_conseil_corrige_le_micro_et_se_defait() {

@@ -17,6 +17,7 @@ use ki_voice::dynamique::{
 use crate::icons::Icon;
 use crate::reglages_audio::curseur;
 use crate::theme::{ACCENT, DANGER, SPEAK, TEXT, TEXT_DIM, TEXT_FAINT, WARN};
+use crate::trajet;
 use crate::ui;
 use crate::{KiApp, VoiceSnapshot};
 
@@ -195,427 +196,424 @@ impl KiApp {
     pub(crate) fn chaine_studio_ui(&mut self, ui: &mut egui::Ui, voice: &VoiceSnapshot, apply: &mut bool) {
         let stats = &voice.stats;
         let actif = voice.engine_up;
-        ui::section(
+        trajet::titre_explique(
             ui,
-            Icon::Sliders,
             "Chaîne de ta voix",
-            Some(
-                "Dans l'ordre où ta voix la traverse, chaque bloc avec ses réglages et son \
-                 aiguille. Tout s'entend aussitôt avec « M'écouter » (page Micro).",
-            ),
-            |ui| {
-                ui::ligne(ui, "Aide", |ui| {
-                    ui::interrupteur(ui, &mut self.audio.explications, "Expliquer chaque réglage");
-                    ui::precision(ui, "Masque les explications une fois connues : le survol d'un nom les rappelle.");
-                });
-                let montrer = self.audio.explications;
+            "Dans l'ordre où ta voix la traverse, chaque bloc avec ses réglages et son aiguille. Tout s'entend \
+             aussitôt avec « M'écouter en direct » (page Micro, « Les autres »).",
+        );
+        trajet::bascule(
+            ui,
+            &mut self.audio.explications,
+            "Expliquer chaque réglage",
+            "Éteint, le survol d'un nom rappelle son explication.",
+        );
+        let montrer = self.audio.explications;
 
-                // --- Profils ---
-                ui::ligne(ui, "Profil", |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        let actuel = self.profil_actuel("");
-                        let nom_actuel = self.audio
-                            .profils_voix
-                            .iter()
-                            .find(|p| ProfilVoix { nom: String::new(), ..(*p).clone() } == actuel)
-                            .map(|p| p.nom.clone());
-                        egui::ComboBox::from_id_salt("profils_voix")
-                            .width(160.0)
-                            .selected_text(
-                                RichText::new(nom_actuel.clone().unwrap_or_else(|| "— non enregistré —".into()))
-                                    .color(TEXT),
-                            )
-                            .show_ui(ui, |ui| {
-                                let mut choisi = None;
-                                for (i, p) in self.audio.profils_voix.iter().enumerate() {
-                                    if ui.selectable_label(nom_actuel.as_deref() == Some(p.nom.as_str()), &p.nom).clicked() {
-                                        choisi = Some(i);
-                                    }
-                                }
-                                if let Some(i) = choisi {
-                                    let p = self.audio.profils_voix[i].clone();
-                                    self.appliquer_profil(&p);
-                                    *apply = true;
-                                }
-                            });
-                        if let Some(nom) = &nom_actuel {
-                            if ui::Bouton::icone_seule(Icon::Trash).bulle("Supprimer ce profil").show(ui).clicked() {
-                                self.audio.profils_voix.retain(|p| &p.nom != nom);
+        // --- Profils ---
+        ui::ligne(ui, "Profil", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let actuel = self.profil_actuel("");
+                let nom_actuel = self.audio
+                    .profils_voix
+                    .iter()
+                    .find(|p| ProfilVoix { nom: String::new(), ..(*p).clone() } == actuel)
+                    .map(|p| p.nom.clone());
+                egui::ComboBox::from_id_salt("profils_voix")
+                    .width(160.0)
+                    .selected_text(
+                        RichText::new(nom_actuel.clone().unwrap_or_else(|| "— non enregistré —".into()))
+                            .color(TEXT),
+                    )
+                    .show_ui(ui, |ui| {
+                        let mut choisi = None;
+                        for (i, p) in self.audio.profils_voix.iter().enumerate() {
+                            if ui.selectable_label(nom_actuel.as_deref() == Some(p.nom.as_str()), &p.nom).clicked() {
+                                choisi = Some(i);
                             }
                         }
-                    });
-                    ui.add_space(espace::XS);
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.vocal.profil_nom)
-                                .margin(egui::Margin::symmetric(4, 5))
-                                .hint_text("nom du profil")
-                                .desired_width(160.0),
-                        );
-                        let nom = self.vocal.profil_nom.trim().to_string();
-                        if ui
-                            .add_enabled(!nom.is_empty(), egui::Button::new("Enregistrer"))
-                            .on_hover_text("un profil du même nom est remplacé")
-                            .clicked()
-                        {
-                            let profil = self.profil_actuel(&nom);
-                            match self.audio.profils_voix.iter_mut().find(|p| p.nom == nom) {
-                                Some(p) => *p = profil,
-                                None => self.audio.profils_voix.push(profil),
-                            }
-                            self.vocal.profil_nom.clear();
-                        }
-                    });
-                    if montrer {
-                        ui::precision(
-                            ui,
-                            "Toute ta chaîne — égaliseur compris — sous un nom, pour la retrouver \
-                             d'un clic : une pour jouer, une pour streamer, une pour le soir…",
-                        );
-                    }
-                });
-
-                // --- 1. Porte de bruit ---
-                titre_bloc(
-                    ui,
-                    1,
-                    "Porte de bruit",
-                    "Coupe (ou baisse) le son quand tu ne parles pas : le clavier, le ventilateur, \
-                     ta respiration entre deux phrases ne partent plus.",
-                    montrer,
-                );
-                let mut porte_on = self.audio.gate_threshold > 0.0;
-                parametre(ui, "Active", "Allume ou coupe la porte.", false, |ui| {
-                    if ui::interrupteur(ui, &mut porte_on, "coupe le fond entre tes phrases").changed() {
-                        self.audio.gate_threshold = if porte_on { 0.01 } else { 0.0 };
-                        *apply = true;
-                    }
-                });
-                if porte_on {
-                    let mut seuil = 20.0 * self.audio.gate_threshold.max(1e-4).log10();
-                    parametre(
-                        ui,
-                        "Seuil",
-                        "Le niveau à partir duquel ta voix ouvre la porte. Parle normalement : \
-                         l'aiguille doit dire « ouverte » ; tais-toi : « fermée ». Trop haut, elle \
-                         mange tes débuts de mots ; trop bas, elle laisse passer le clavier.",
-                        montrer,
-                        |ui| {
-                            if curseur(ui, &mut seuil, -80.0..=-20.0, " dBFS", Some(1.0)) {
-                                self.audio.gate_threshold = 10f32.powf(seuil / 20.0);
-                                *apply = true;
-                            }
-                        },
-                    );
-                    let p = &mut self.audio.studio.porte;
-                    parametre(
-                        ui,
-                        "Profondeur",
-                        "Ce qu'il reste du son quand elle est fermée. -80 dB : silence total ; \
-                         -15 dB : le fond reste, juste plus bas — plus naturel. -6 dB au plus : \
-                         au-dessus, la porte ne ferait plus rien.",
-                        montrer,
-                        |ui| {
-                            *apply |= curseur(
-                                ui,
-                                &mut p.profondeur_db,
-                                -80.0..=ReglagesPorte::PROFONDEUR_MAX_DB,
-                                " dB",
-                                Some(1.0),
-                            );
-                        },
-                    );
-                    parametre(
-                        ui,
-                        "Attaque",
-                        "Le temps pour s'ouvrir quand tu parles. 1 à 2 ms : aucun début de mot \
-                         n'est mangé.",
-                        montrer,
-                        |ui| {
-                            *apply |= curseur(ui, &mut p.attaque_ms, 0.5..=50.0, " ms", Some(0.5));
-                        },
-                    );
-                    parametre(
-                        ui,
-                        "Maintien",
-                        "Combien de temps elle reste ouverte après ta dernière syllabe : ni les \
-                         fins de mots, ni les petites pauses ne sont coupées.",
-                        montrer,
-                        |ui| {
-                            *apply |= curseur(ui, &mut p.maintien_ms, 0.0..=1000.0, " ms", Some(10.0));
-                        },
-                    );
-                    parametre(
-                        ui,
-                        "Relâchement",
-                        "Le temps pour se refermer ensuite. Long : un fondu doux ; court : une \
-                         coupure nette.",
-                        montrer,
-                        |ui| {
-                            *apply |= curseur(ui, &mut p.relachement_ms, 10.0..=1000.0, " ms", Some(10.0));
-                        },
-                    );
-                    // L'état du détecteur, pas le gain : fermée, une porte
-                    // douce garde un gain proche de 1 et disait « ouverte ».
-                    let g = stats.porte_gain.clamp(0.0, 1.0);
-                    let (couleur, texte) = if !actif {
-                        (TEXT_FAINT, "vocal inactif")
-                    } else if stats.porte_ouverte {
-                        (SPEAK, "ouverte")
-                    } else {
-                        (TEXT_DIM, "fermée")
-                    };
-                    aiguille(ui, if actif { g } else { 0.0 }, couleur, texte);
-                }
-
-                // --- 2. Égaliseur ---
-                titre_bloc(
-                    ui,
-                    2,
-                    "Égaliseur",
-                    "Change le timbre de ta voix — plus ou moins de graves, de médiums, \
-                     d'aigus. Sa courbe est plus haut.",
-                    true,
-                );
-
-                // --- 3. Gain automatique ---
-                titre_bloc(
-                    ui,
-                    3,
-                    "Gain automatique",
-                    "Ramène ta voix à un niveau constant : tu parles doucement, il monte ; tu \
-                     cries, il baisse.",
-                    montrer,
-                );
-                parametre(
-                    ui,
-                    "Actif",
-                    "Coupé, ta voix garde les écarts de niveau naturels de ton micro.",
-                    montrer,
-                    |ui| {
-                        *apply |=
-                            ui::interrupteur(ui, &mut self.audio.agc, "ramène ta voix à un niveau constant").changed();
-                    },
-                );
-                if self.audio.agc {
-                    let mut pct = self.audio.agc_target * 100.0;
-                    parametre(
-                        ui,
-                        "Niveau visé",
-                        "Le niveau que ta voix vise. Plus haut : plus forte chez les autres.",
-                        montrer,
-                        |ui| {
-                            if curseur(ui, &mut pct, 15.0..=50.0, " %", Some(1.0)) {
-                                self.audio.agc_target = pct / 100.0;
-                                *apply = true;
-                            }
-                        },
-                    );
-                }
-
-                // --- 4. De-esser ---
-                titre_bloc(
-                    ui,
-                    4,
-                    "De-esser",
-                    "Calme les « s », « ch » et « z » qui sifflent dans les oreilles des autres, \
-                     sans ternir le reste de ta voix.",
-                    montrer,
-                );
-                let mut deesser_on = self.audio.studio.deesser.is_some();
-                parametre(ui, "Actif", "Allume ou coupe le de-esser.", false, |ui| {
-                    if ui::interrupteur(ui, &mut deesser_on, "calme les « s » et « ch » qui sifflent").changed() {
-                        self.audio.studio.deesser = deesser_on.then(ReglagesDeesser::default);
-                        *apply = true;
-                    }
-                });
-                if let Some(d) = self.audio.studio.deesser.as_mut() {
-                    let mut khz = d.frequence / 1000.0;
-                    parametre(
-                        ui,
-                        "Fréquence",
-                        "Où se trouvent tes sifflantes : entre 5 et 8 kHz d'habitude. Monte-la si \
-                         tes « s » sont très aigus, descends-la pour les « ch ».",
-                        montrer,
-                        |ui| {
-                            if curseur(ui, &mut khz, 3.0..=10.0, " kHz", Some(0.1)) {
-                                d.frequence = khz * 1000.0;
-                                *apply = true;
-                            }
-                        },
-                    );
-                    parametre(
-                        ui,
-                        "Seuil",
-                        "À partir de quel niveau de sifflante il agit. Plus bas : il agit plus \
-                         souvent.",
-                        montrer,
-                        |ui| {
-                            *apply |= curseur(ui, &mut d.seuil_db, -50.0..=0.0, " dB", Some(1.0));
-                        },
-                    );
-                    parametre(
-                        ui,
-                        "Réduction max",
-                        "De combien, au plus, il baisse une sifflante. Trop : tu zozotes.",
-                        montrer,
-                        |ui| {
-                            *apply |= curseur(ui, &mut d.reduction_max_db, 1.0..=20.0, " dB", Some(1.0));
-                        },
-                    );
-                    let r = -stats.reduction_deesser_db.min(0.0);
-                    aiguille(ui, (r / 20.0).min(1.0), WARN, &format!("−{r:.1} dB"));
-                }
-
-                // --- 5. Compresseur ---
-                titre_bloc(
-                    ui,
-                    5,
-                    "Compresseur",
-                    "Rapproche les passages forts des passages faibles : ta voix reste lisible, et \
-                     ne claque pas dans les oreilles des autres quand tu t'emportes.",
-                    montrer,
-                );
-                parametre(
-                    ui,
-                    "Mode",
-                    "Doux : seulement les éclats. Fort : toute la voix tenue. Perso : tes \
-                     réglages, ci-dessous.",
-                    montrer,
-                    |ui| {
-                        *apply |= ui::segmente(
-                            ui,
-                            &mut self.audio.compression,
-                            &[
-                                (COMPRESSION_AUCUNE, "Aucun"),
-                                (COMPRESSION_DOUCE, "Doux"),
-                                (COMPRESSION_FORTE, "Fort"),
-                                (COMPRESSION_PERSO, "Perso"),
-                            ],
-                        );
-                    },
-                );
-                if self.audio.compression != COMPRESSION_AUCUNE {
-                    // Doux et Fort se montrent tels qu'ils sont ; toucher à un
-                    // réglage passe en « Perso », à partir de ces valeurs.
-                    let mut r = ReglagesCompresseur::du_niveau(self.audio.compression).unwrap_or(self.audio.studio.compresseur);
-                    let avant = r;
-                    parametre(
-                        ui,
-                        "Seuil",
-                        "Au-dessus de ce niveau, il agit. Plus bas : il tient une plus grande part \
-                         de ta voix.",
-                        montrer,
-                        |ui| {
-                            curseur(ui, &mut r.seuil_db, -60.0..=0.0, " dB", Some(0.5));
-                        },
-                    );
-                    parametre(
-                        ui,
-                        "Ratio",
-                        "Sa force : à 3:1, pour 3 dB de trop, 1 seul passe. À 10:1 et au-delà, ta \
-                         voix ne dépasse plus du tout le seuil.",
-                        montrer,
-                        |ui| {
-                            ui::curseurs_a_la_largeur(ui);
-                            ui.add(
-                                egui::Slider::new(&mut r.ratio, 1.0..=20.0)
-                                    .logarithmic(true)
-                                    .custom_formatter(|v, _| format!("{v:.1}:1")),
-                            );
-                        },
-                    );
-                    parametre(
-                        ui,
-                        "Attaque",
-                        "Sa vitesse de réaction. 1 à 5 ms : il tient les cris ; 20 ms et plus : il \
-                         laisse passer le mordant des consonnes.",
-                        montrer,
-                        |ui| {
-                            curseur(ui, &mut r.attaque_ms, 0.1..=100.0, " ms", Some(0.1));
-                        },
-                    );
-                    parametre(
-                        ui,
-                        "Relâchement",
-                        "Le temps pour relâcher après un éclat. Trop court, ça « pompe » ; trop \
-                         long, ta voix reste écrasée après un cri.",
-                        montrer,
-                        |ui| {
-                            curseur(ui, &mut r.relachement_ms, 10.0..=1000.0, " ms", Some(5.0));
-                        },
-                    );
-                    parametre(
-                        ui,
-                        "Genou",
-                        "Adoucit l'entrée en compression : 0, d'un coup ; 6 et plus, en douceur — \
-                         plus naturel.",
-                        montrer,
-                        |ui| {
-                            curseur(ui, &mut r.genou_db, 0.0..=18.0, " dB", Some(0.5));
-                        },
-                    );
-                    parametre(
-                        ui,
-                        "Rattrapage",
-                        "Remonte toute ta voix après la compression, pour retrouver le volume \
-                         qu'elle a pris.",
-                        montrer,
-                        |ui| {
-                            curseur(ui, &mut r.rattrapage_db, 0.0..=24.0, " dB", Some(0.5));
-                        },
-                    );
-                    if r != avant {
-                        self.audio.studio.compresseur = r.bornes();
-                        self.audio.compression = COMPRESSION_PERSO;
-                        *apply = true;
-                    }
-                    let red = -stats.reduction_compresseur_db.min(0.0);
-                    let couleur = if red > 12.0 { DANGER } else if red > 6.0 { WARN } else { ACCENT };
-                    aiguille(ui, (red / 24.0).min(1.0), couleur, &format!("−{red:.1} dB"));
-                }
-
-                // --- 6. Chaleur ---
-                titre_bloc(
-                    ui,
-                    6,
-                    "Chaleur",
-                    "Une saturation douce, façon lampe : la voix paraît plus pleine, plus « radio ».",
-                    montrer,
-                );
-                let mut chaleur = self.audio.studio.chaleur * 100.0;
-                parametre(
-                    ui,
-                    "Saturation",
-                    "0 % : rien. 20 à 30 % : de la présence. Au-delà, ça commence à grésiller.",
-                    montrer,
-                    |ui| {
-                        if curseur(ui, &mut chaleur, 0.0..=100.0, " %", Some(1.0)) {
-                            self.audio.studio.chaleur = chaleur / 100.0;
+                        if let Some(i) = choisi {
+                            let p = self.audio.profils_voix[i].clone();
+                            self.appliquer_profil(&p);
                             *apply = true;
                         }
-                    },
+                    });
+                if let Some(nom) = &nom_actuel {
+                    if ui::Bouton::icone_seule(Icon::Trash).bulle("Supprimer ce profil").show(ui).clicked() {
+                        self.audio.profils_voix.retain(|p| &p.nom != nom);
+                    }
+                }
+            });
+            ui.add_space(espace::XS);
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.vocal.profil_nom)
+                        .margin(egui::Margin::symmetric(4, 5))
+                        .hint_text("nom du profil")
+                        .desired_width(160.0),
                 );
+                let nom = self.vocal.profil_nom.trim().to_string();
+                if ui
+                    .add_enabled(!nom.is_empty(), egui::Button::new("Enregistrer"))
+                    .on_hover_text("un profil du même nom est remplacé")
+                    .clicked()
+                {
+                    let profil = self.profil_actuel(&nom);
+                    match self.audio.profils_voix.iter_mut().find(|p| p.nom == nom) {
+                        Some(p) => *p = profil,
+                        None => self.audio.profils_voix.push(profil),
+                    }
+                    self.vocal.profil_nom.clear();
+                }
+            });
+            if montrer {
+                ui::precision(
+                    ui,
+                    "Toute ta chaîne — égaliseur compris — sous un nom, pour la retrouver \
+                     d'un clic : une pour jouer, une pour streamer, une pour le soir…",
+                );
+            }
+        });
 
-                // --- 7. Limiteur ---
-                titre_bloc(
+        // --- 1. Porte de bruit ---
+        titre_bloc(
+            ui,
+            1,
+            "Porte de bruit",
+            "Coupe (ou baisse) le son quand tu ne parles pas : le clavier, le ventilateur, \
+             ta respiration entre deux phrases ne partent plus.",
+            montrer,
+        );
+        let mut porte_on = self.audio.gate_threshold > 0.0;
+        parametre(ui, "Active", "Allume ou coupe la porte.", false, |ui| {
+            if ui::interrupteur(ui, &mut porte_on, "coupe le fond entre tes phrases").changed() {
+                self.audio.gate_threshold = if porte_on { 0.01 } else { 0.0 };
+                *apply = true;
+            }
+        });
+        if porte_on {
+            let mut seuil = 20.0 * self.audio.gate_threshold.max(1e-4).log10();
+            parametre(
+                ui,
+                "Seuil",
+                "Le niveau à partir duquel ta voix ouvre la porte. Parle normalement : \
+                 l'aiguille doit dire « ouverte » ; tais-toi : « fermée ». Trop haut, elle \
+                 mange tes débuts de mots ; trop bas, elle laisse passer le clavier.",
+                montrer,
+                |ui| {
+                    if curseur(ui, &mut seuil, -80.0..=-20.0, " dBFS", Some(1.0)) {
+                        self.audio.gate_threshold = 10f32.powf(seuil / 20.0);
+                        *apply = true;
+                    }
+                },
+            );
+            let p = &mut self.audio.studio.porte;
+            parametre(
+                ui,
+                "Profondeur",
+                "Ce qu'il reste du son quand elle est fermée. -80 dB : silence total ; \
+                 -15 dB : le fond reste, juste plus bas — plus naturel. -6 dB au plus : \
+                 au-dessus, la porte ne ferait plus rien.",
+                montrer,
+                |ui| {
+                    *apply |= curseur(
+                        ui,
+                        &mut p.profondeur_db,
+                        -80.0..=ReglagesPorte::PROFONDEUR_MAX_DB,
+                        " dB",
+                        Some(1.0),
+                    );
+                },
+            );
+            parametre(
+                ui,
+                "Attaque",
+                "Le temps pour s'ouvrir quand tu parles. 1 à 2 ms : aucun début de mot \
+                 n'est mangé.",
+                montrer,
+                |ui| {
+                    *apply |= curseur(ui, &mut p.attaque_ms, 0.5..=50.0, " ms", Some(0.5));
+                },
+            );
+            parametre(
+                ui,
+                "Maintien",
+                "Combien de temps elle reste ouverte après ta dernière syllabe : ni les \
+                 fins de mots, ni les petites pauses ne sont coupées.",
+                montrer,
+                |ui| {
+                    *apply |= curseur(ui, &mut p.maintien_ms, 0.0..=1000.0, " ms", Some(10.0));
+                },
+            );
+            parametre(
+                ui,
+                "Relâchement",
+                "Le temps pour se refermer ensuite. Long : un fondu doux ; court : une \
+                 coupure nette.",
+                montrer,
+                |ui| {
+                    *apply |= curseur(ui, &mut p.relachement_ms, 10.0..=1000.0, " ms", Some(10.0));
+                },
+            );
+            // L'état du détecteur, pas le gain : fermée, une porte
+            // douce garde un gain proche de 1 et disait « ouverte ».
+            let g = stats.porte_gain.clamp(0.0, 1.0);
+            let (couleur, texte) = if !actif {
+                (TEXT_FAINT, "vocal inactif")
+            } else if stats.porte_ouverte {
+                (SPEAK, "ouverte")
+            } else {
+                (TEXT_DIM, "fermée")
+            };
+            aiguille(ui, if actif { g } else { 0.0 }, couleur, texte);
+        }
+
+        // --- 2. Égaliseur ---
+        titre_bloc(
+            ui,
+            2,
+            "Égaliseur",
+            "Change le timbre de ta voix — plus ou moins de graves, de médiums, \
+             d'aigus. Sa courbe est dans « Égaliseur ».",
+            true,
+        );
+
+        // --- 3. Gain automatique ---
+        titre_bloc(
+            ui,
+            3,
+            "Gain automatique",
+            "Ramène ta voix à un niveau constant : tu parles doucement, il monte ; tu \
+             cries, il baisse.",
+            montrer,
+        );
+        parametre(
+            ui,
+            "Actif",
+            "Coupé, ta voix garde les écarts de niveau naturels de ton micro.",
+            montrer,
+            |ui| {
+                *apply |=
+                    ui::interrupteur(ui, &mut self.audio.agc, "ramène ta voix à un niveau constant").changed();
+            },
+        );
+        if self.audio.agc {
+            let mut pct = self.audio.agc_target * 100.0;
+            parametre(
+                ui,
+                "Niveau visé",
+                "Le niveau que ta voix vise. Plus haut : plus forte chez les autres.",
+                montrer,
+                |ui| {
+                    if curseur(ui, &mut pct, 15.0..=50.0, " %", Some(1.0)) {
+                        self.audio.agc_target = pct / 100.0;
+                        *apply = true;
+                    }
+                },
+            );
+        }
+
+        // --- 4. De-esser ---
+        titre_bloc(
+            ui,
+            4,
+            "De-esser",
+            "Calme les « s », « ch » et « z » qui sifflent dans les oreilles des autres, \
+             sans ternir le reste de ta voix.",
+            montrer,
+        );
+        let mut deesser_on = self.audio.studio.deesser.is_some();
+        parametre(ui, "Actif", "Allume ou coupe le de-esser.", false, |ui| {
+            if ui::interrupteur(ui, &mut deesser_on, "calme les « s » et « ch » qui sifflent").changed() {
+                self.audio.studio.deesser = deesser_on.then(ReglagesDeesser::default);
+                *apply = true;
+            }
+        });
+        if let Some(d) = self.audio.studio.deesser.as_mut() {
+            let mut khz = d.frequence / 1000.0;
+            parametre(
+                ui,
+                "Fréquence",
+                "Où se trouvent tes sifflantes : entre 5 et 8 kHz d'habitude. Monte-la si \
+                 tes « s » sont très aigus, descends-la pour les « ch ».",
+                montrer,
+                |ui| {
+                    if curseur(ui, &mut khz, 3.0..=10.0, " kHz", Some(0.1)) {
+                        d.frequence = khz * 1000.0;
+                        *apply = true;
+                    }
+                },
+            );
+            parametre(
+                ui,
+                "Seuil",
+                "À partir de quel niveau de sifflante il agit. Plus bas : il agit plus \
+                 souvent.",
+                montrer,
+                |ui| {
+                    *apply |= curseur(ui, &mut d.seuil_db, -50.0..=0.0, " dB", Some(1.0));
+                },
+            );
+            parametre(
+                ui,
+                "Réduction max",
+                "De combien, au plus, il baisse une sifflante. Trop : tu zozotes.",
+                montrer,
+                |ui| {
+                    *apply |= curseur(ui, &mut d.reduction_max_db, 1.0..=20.0, " dB", Some(1.0));
+                },
+            );
+            let r = -stats.reduction_deesser_db.min(0.0);
+            aiguille(ui, (r / 20.0).min(1.0), WARN, &format!("−{r:.1} dB"));
+        }
+
+        // --- 5. Compresseur ---
+        titre_bloc(
+            ui,
+            5,
+            "Compresseur",
+            "Rapproche les passages forts des passages faibles : ta voix reste lisible, et \
+             ne claque pas dans les oreilles des autres quand tu t'emportes.",
+            montrer,
+        );
+        parametre(
+            ui,
+            "Mode",
+            "Doux : seulement les éclats. Fort : toute la voix tenue. Perso : tes \
+             réglages, ci-dessous.",
+            montrer,
+            |ui| {
+                *apply |= ui::segmente(
                     ui,
-                    7,
-                    "Limiteur",
-                    "Le mur que rien ne franchit, pas même un cri : la dernière sécurité avant \
-                     l'envoi. Toujours là.",
-                    montrer,
+                    &mut self.audio.compression,
+                    &[
+                        (COMPRESSION_AUCUNE, "Aucun"),
+                        (COMPRESSION_DOUCE, "Doux"),
+                        (COMPRESSION_FORTE, "Fort"),
+                        (COMPRESSION_PERSO, "Perso"),
+                    ],
                 );
-                parametre(
-                    ui,
-                    "Plafond",
-                    "Le niveau maximum de ta voix. -1 dB est conseillé : de quoi laisser \
-                     respirer le codec.",
-                    montrer,
-                    |ui| {
-                        *apply |= curseur(ui, &mut self.audio.studio.plafond_db, -12.0..=0.0, " dBFS", Some(0.5));
-                    },
-                );
+            },
+        );
+        if self.audio.compression != COMPRESSION_AUCUNE {
+            // Doux et Fort se montrent tels qu'ils sont ; toucher à un
+            // réglage passe en « Perso », à partir de ces valeurs.
+            let mut r = ReglagesCompresseur::du_niveau(self.audio.compression).unwrap_or(self.audio.studio.compresseur);
+            let avant = r;
+            parametre(
+                ui,
+                "Seuil",
+                "Au-dessus de ce niveau, il agit. Plus bas : il tient une plus grande part \
+                 de ta voix.",
+                montrer,
+                |ui| {
+                    curseur(ui, &mut r.seuil_db, -60.0..=0.0, " dB", Some(0.5));
+                },
+            );
+            parametre(
+                ui,
+                "Ratio",
+                "Sa force : à 3:1, pour 3 dB de trop, 1 seul passe. À 10:1 et au-delà, ta \
+                 voix ne dépasse plus du tout le seuil.",
+                montrer,
+                |ui| {
+                    ui::curseurs_a_la_largeur(ui);
+                    ui.add(
+                        egui::Slider::new(&mut r.ratio, 1.0..=20.0)
+                            .logarithmic(true)
+                            .custom_formatter(|v, _| format!("{v:.1}:1")),
+                    );
+                },
+            );
+            parametre(
+                ui,
+                "Attaque",
+                "Sa vitesse de réaction. 1 à 5 ms : il tient les cris ; 20 ms et plus : il \
+                 laisse passer le mordant des consonnes.",
+                montrer,
+                |ui| {
+                    curseur(ui, &mut r.attaque_ms, 0.1..=100.0, " ms", Some(0.1));
+                },
+            );
+            parametre(
+                ui,
+                "Relâchement",
+                "Le temps pour relâcher après un éclat. Trop court, ça « pompe » ; trop \
+                 long, ta voix reste écrasée après un cri.",
+                montrer,
+                |ui| {
+                    curseur(ui, &mut r.relachement_ms, 10.0..=1000.0, " ms", Some(5.0));
+                },
+            );
+            parametre(
+                ui,
+                "Genou",
+                "Adoucit l'entrée en compression : 0, d'un coup ; 6 et plus, en douceur — \
+                 plus naturel.",
+                montrer,
+                |ui| {
+                    curseur(ui, &mut r.genou_db, 0.0..=18.0, " dB", Some(0.5));
+                },
+            );
+            parametre(
+                ui,
+                "Rattrapage",
+                "Remonte toute ta voix après la compression, pour retrouver le volume \
+                 qu'elle a pris.",
+                montrer,
+                |ui| {
+                    curseur(ui, &mut r.rattrapage_db, 0.0..=24.0, " dB", Some(0.5));
+                },
+            );
+            if r != avant {
+                self.audio.studio.compresseur = r.bornes();
+                self.audio.compression = COMPRESSION_PERSO;
+                *apply = true;
+            }
+            let red = -stats.reduction_compresseur_db.min(0.0);
+            let couleur = if red > 12.0 { DANGER } else if red > 6.0 { WARN } else { ACCENT };
+            aiguille(ui, (red / 24.0).min(1.0), couleur, &format!("−{red:.1} dB"));
+        }
+
+        // --- 6. Chaleur ---
+        titre_bloc(
+            ui,
+            6,
+            "Chaleur",
+            "Une saturation douce, façon lampe : la voix paraît plus pleine, plus « radio ».",
+            montrer,
+        );
+        let mut chaleur = self.audio.studio.chaleur * 100.0;
+        parametre(
+            ui,
+            "Saturation",
+            "0 % : rien. 20 à 30 % : de la présence. Au-delà, ça commence à grésiller.",
+            montrer,
+            |ui| {
+                if curseur(ui, &mut chaleur, 0.0..=100.0, " %", Some(1.0)) {
+                    self.audio.studio.chaleur = chaleur / 100.0;
+                    *apply = true;
+                }
+            },
+        );
+
+        // --- 7. Limiteur ---
+        titre_bloc(
+            ui,
+            7,
+            "Limiteur",
+            "Le mur que rien ne franchit, pas même un cri : la dernière sécurité avant \
+             l'envoi. Toujours là.",
+            montrer,
+        );
+        parametre(
+            ui,
+            "Plafond",
+            "Le niveau maximum de ta voix. -1 dB est conseillé : de quoi laisser \
+             respirer le codec.",
+            montrer,
+            |ui| {
+                *apply |= curseur(ui, &mut self.audio.studio.plafond_db, -12.0..=0.0, " dBFS", Some(0.5));
             },
         );
     }

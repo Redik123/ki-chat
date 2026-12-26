@@ -255,12 +255,12 @@ impl KiApp {
             if !mot.is_empty() {
                 ui.label(Texte::Aide.gras(ui, mot).color(couleur));
             }
+            crate::trajet::aide_au_survol(
+                ui,
+                "Le niveau brut du micro. Trait vert : ta voix ; trait orange : en dessous, c'est « à côté », le \
+                 micro reste fermé et le son baisse.",
+            );
         });
-        ui::precision(
-            ui,
-            "Le niveau brut du micro. Trait vert : ta voix ; trait orange : en dessous, c'est « à \
-             côté », le micro reste fermé et le son baisse.",
-        );
         if engine_up && stats.prox_gain < 0.9 {
             ui.label(
                 Texte::Aide.riche_ton(ui, Ton::Discret, format!("en ce moment : {:+.0} dB", 20.0 * stats.prox_gain.max(1e-4).log10())),

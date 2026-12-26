@@ -106,6 +106,26 @@ pub fn hors_ecran() -> bool {
     actif() && std::env::var_os("KI_ESSAI_HORS_ECRAN").is_some()
 }
 
+/// Un essai qui fait semblant de parler (`KI_ESSAI_PARLE`) : la carte son y
+/// est coupée, et sans voix les pages du micro se jugeraient au repos.
+pub fn parle() -> bool {
+    actif() && std::env::var_os("KI_ESSAI_PARLE").is_some()
+}
+
+/// Les mesures d'une voix qui parle, `temps` en secondes.
+pub fn fausse_voix(stats: &mut ki_voice::VoiceStats, temps: f32) {
+    let v = 0.6 + 0.4 * (temps * 7.0).sin() * (temps * 2.3).cos();
+    stats.mic_peak = 0.24 * v;
+    stats.niveau_decision = 0.2 * v;
+    stats.crete_brute = 0.3 * v;
+    stats.vad_prob = 0.55 + 0.45 * v;
+    stats.vad_ouvert = true;
+    stats.porte_ouverte = true;
+    stats.porte_gain = 1.0;
+    stats.reduction_deesser_db = -6.0 * v;
+    stats.reduction_compresseur_db = -10.0 * v;
+}
+
 /// La toute première chose que fait `main` : si c'est un essai, la carte son
 /// est coupée et son dossier créé avant que quoi que ce soit d'autre ne
 /// démarre. Faux si l'essai demandé n'est pas possible — ki-chat s'arrête là.

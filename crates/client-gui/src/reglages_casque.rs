@@ -1,5 +1,6 @@
-//! Les réglages du micro et de sa voix : les gains de la carte son, que le
-//! calibrage ajuste en cinq secondes, l'égaliseur, et le micro pour les jeux.
+//! Ce que les pages Micro, Casque et Ma voix ont dessous : les gains de la
+//! carte son, que le calibrage ajuste en cinq secondes, les égaliseurs, et le
+//! micro pour les jeux.
 //!
 //! Un casque en jack n'a ni puce ni logiciel : ses gains sont ceux de la
 //! carte son où il est branché (`ki_voice::materiel`). Ce qu'on entend, et
@@ -14,8 +15,8 @@ use ki_voice::egaliseur::{Bande, Prereglage, PREREGLAGES_ECOUTE, PREREGLAGES_VOI
 use ki_voice::materiel::{EtatMateriel, Gain, Materiel, Ordre};
 
 use crate::icons::Icon;
-use crate::reglages_audio::curseur;
-use crate::theme::{self, ACCENT, DANGER, SPEAK, TEXT, TEXT_FAINT, WARN};
+use crate::theme::{ACCENT, DANGER, SPEAK, TEXT, TEXT_FAINT, WARN};
+use crate::trajet::{aide_au_survol, titre_explique};
 use crate::ui::{self, Ton};
 use crate::egaliseur_ui;
 use crate::{KiApp, VoiceSnapshot};
@@ -24,7 +25,7 @@ use crate::{KiApp, VoiceSnapshot};
 const CALIBRAGE: Duration = Duration::from_secs(5);
 /// Où poser le cri le plus fort : 6 dB sous la saturation. Le gain
 /// automatique remonte la voix normale ; le limiteur tient le reste.
-const CIBLE_DB: f32 = -6.0;
+pub(crate) const CIBLE_DB: f32 = -6.0;
 /// Ce qu'on retire quand la carte a saturé : la vraie crête est inconnue,
 /// quelque part au-dessus du plafond — on redescend franchement, et l'on
 /// affine au calibrage suivant.
@@ -38,15 +39,15 @@ const VERDICT: Duration = Duration::from_secs(40);
 /// vrais gains ajoutés ; le niveau, lui, se juge par sa position dans la
 /// plage de la carte (sur une G8 le maximum est +9 dB, sur une Realtek +12
 /// plus 30 d'amplification : le même chiffre ne veut rien dire).
-const GAIN_TROP_DB: f32 = 20.0;
+pub(crate) const GAIN_TROP_DB: f32 = 20.0;
 /// Au-delà de cette position dans sa plage, le niveau est « au maximum ».
-const NIVEAU_AU_MAX: f32 = 0.9;
+pub(crate) const NIVEAU_AU_MAX: f32 = 0.9;
 /// Trames écrêtées (20 ms chacune) pendant le calibrage avant de parler de
 /// saturation : en dessous, c'est un choc sur la perche ou une plosive, et
 /// la crête suffit à régler.
 const SATURATION_SOUTENUE: u64 = 5;
 /// La jauge « Marge » retient sa crête ce temps-là.
-const RETENUE_MARGE: Duration = Duration::from_millis(300);
+pub(crate) const RETENUE_MARGE: Duration = Duration::from_millis(300);
 
 /// Le volume que l'on donne le plus souvent aux gens : la médiane de ceux
 /// qu'on a réglés.
@@ -64,7 +65,7 @@ pub(crate) struct Calibrage {
     saturations: u64,
 }
 
-fn en_db(x: f32) -> f32 {
+pub(crate) fn en_db(x: f32) -> f32 {
     20.0 * x.max(1e-6).log10()
 }
 
@@ -194,31 +195,6 @@ impl KiApp {
         }
     }
 
-    /// La page « Ma voix » : ce qui la change — l'égaliseur, la chaîne
-    /// studio, le changeur — et le micro pour les jeux.
-    pub(crate) fn onglet_ma_voix(
-        &mut self,
-        ui: &mut egui::Ui,
-        voice: &VoiceSnapshot,
-        apply: &mut bool,
-        restart: &mut bool,
-    ) {
-        ui.ctx().request_repaint_after(Duration::from_millis(33));
-        self.choix_du_mode(ui);
-        self.section_egaliseur(ui, voice, apply);
-        if self.audio.mode_studio {
-            self.chaine_studio_ui(ui, voice, apply);
-        }
-        self.changeur_ui(ui, apply);
-        self.section_micro_jeux(ui, voice, restart);
-    }
-
-    /// Le niveau du micro, pour la page Micro.
-    pub(crate) fn niveau_du_micro(&mut self, ui: &mut egui::Ui, voice: &VoiceSnapshot, apply: &mut bool) {
-        let etat = self.materiel_de_la_page(ui, voice);
-        self.section_niveau(ui, voice, &etat, apply);
-    }
-
     /// Les volumes réglés à la main pour quelqu'un, le bot musique à part.
     pub(crate) fn volumes_a_la_main(&self) -> Vec<(u64, f32)> {
         self.audio
@@ -262,7 +238,7 @@ impl KiApp {
             ui::segmente(ui, &mut self.audio.mode_studio, &[(false, "Simple"), (true, "Studio")]);
             ui.label(
                 Texte::Aide.riche(ui, if self.audio.mode_studio {
-                    "toute la chaîne de ta voix, réglage par réglage"
+                    "chaque réglage de la chaîne"
                 } else {
                     "l'essentiel, en préréglages"
                 }),
@@ -271,390 +247,132 @@ impl KiApp {
         ui.add_space(espace::L);
     }
 
-    /// Son volume chez les autres, et les gains de la carte son.
-    fn section_niveau(
-        &mut self,
-        ui: &mut egui::Ui,
-        voice: &VoiceSnapshot,
-        etat: &EtatMateriel,
-        apply: &mut bool,
-    ) {
-        let materiel = Materiel::global();
-        let engine_up = voice.engine_up;
-        // --- Micro ----------------------------------------------------
-        ui::section(
-            ui,
-            Icon::Volume,
-            "Ton niveau",
-            Some("Ton volume chez les autres, et le gain de ta carte son."),
-            |ui| {
-                // Le vrai bouton du volume chez les autres.
-                ui::ligne(ui, "Ton volume", |ui| {
-                    if self.audio.agc {
-                        let mut pct = self.audio.agc_target * 100.0;
-                        if curseur(ui, &mut pct, 15.0..=50.0, " %", Some(1.0)) {
-                            self.audio.agc_target = pct / 100.0;
-                            *apply = true;
-                        }
-                        ui::precision(
-                            ui,
-                            "Ce que les autres entendent de toi. Pour être plus fort, c'est ici — \
-                             pas dans les gains de la carte : le gain automatique les compense, et \
-                             les monter ne fait que remonter le fond et la voix d'à côté.",
-                        );
-                    } else {
-                        let mut pct = self.audio.input_gain * 100.0;
-                        if curseur(ui, &mut pct, 0.0..=200.0, " %", Some(1.0)) {
-                            self.audio.input_gain = pct / 100.0;
-                            *apply = true;
-                        }
-                        ui::precision(
-                            ui,
-                            "Le gain automatique est coupé : ton volume chez les autres suit ce \
-                             gain, et ceux de la carte.",
-                        );
-                    }
-                });
-                ui::ligne(ui, "Marge", |ui| {
-                    // La page dessine toutes les 33 ms, le moteur mesure toutes
-                    // les 20 ms : sans retenue, un cri court échappait à la
-                    // jauge une fois sur deux.
-                    let maintenant = Instant::now();
-                    let crete = match self.vocal.marge_crete {
-                        Some((c, quand)) if c >= voice.stats.crete_brute && maintenant - quand < RETENUE_MARGE => c,
-                        _ => {
-                            self.vocal.marge_crete = Some((voice.stats.crete_brute, maintenant));
-                            voice.stats.crete_brute
-                        }
-                    };
-                    let crete_db = en_db(crete);
-                    let couleur = if !engine_up {
-                        theme::BG_ACTIVE
-                    } else if crete >= 0.985 || voice.stats.micro_sature {
-                        DANGER
-                    } else if crete_db > CIBLE_DB {
-                        WARN
-                    } else {
-                        SPEAK
-                    };
-                    ui.horizontal(|ui| {
-                        let largeur = (ui.available_width() - 90.0).clamp(120.0, 300.0);
-                        ui::meter_with_threshold(
-                            ui,
-                            ((crete_db + 60.0) / 60.0).clamp(0.0, 1.0),
-                            Some((CIBLE_DB + 60.0) / 60.0),
-                            Vec2::new(largeur, 10.0),
-                            couleur,
-                        );
-                        let texte = if !engine_up {
-                            "vocal inactif".to_string()
-                        } else if crete < 0.001 {
-                            "silence".to_string()
-                        } else {
-                            format!("{crete_db:+.0} dB")
-                        };
-                        ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, texte));
-                    });
-                    ui::precision(
-                        ui,
-                        "Ton micro tel que la carte son le livre. Parle fort : la barre doit \
-                         s'arrêter avant le repère — tout au bout, c'est la saturation.",
-                    );
-                });
-
-                let Some(niveau) = etat.entree.clone().filter(|_| etat.disponible) else {
-                    ui::precision(
-                        ui,
-                        if !cfg!(windows) {
-                            "Les gains de la carte son se règlent depuis Windows seulement."
-                        } else if !etat.disponible {
-                            "Lecture des gains de la carte son…"
-                        } else if etat.entree_nom.is_none() {
-                            "Micro introuvable : rien à régler tant qu'il n'est pas branché."
-                        } else {
-                            "Les gains de ce micro ne se règlent pas d'ici."
-                        },
-                    );
-                    return;
-                };
-                if etat.entree_repli {
-                    ui::bandeau(
-                        ui,
-                        Ton::Alerte,
-                        &format!( "Ton micro réglé est introuvable : ce que tu vois ici, ce sont les gains de « {} », le micro par défaut de Windows.", etat.entree_nom.as_deref().unwrap_or("?") ),
-                    );
-                    ui.add_space(espace::S);
-                }
-                if let Some(e) = &etat.derniere_erreur {
-                    ui::bandeau(ui, Ton::Alerte, e);
-                    ui.add_space(espace::S);
-                }
-                // La position dans la plage de la carte : c'est elle qui dit
-                // « au maximum », pas le chiffre en dB.
-                let position = if niveau.max_db > niveau.min_db {
-                    ((niveau.db - niveau.min_db) / (niveau.max_db - niveau.min_db)).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let total = niveau.db + etat.amplis.iter().map(|g| g.db).sum::<f32>();
-                ui::ligne(ui, "Calibrer", |ui| {
-                    self.calibrage_ui(ui, voice, total, etat.topologie_lue);
-                });
-                ui::ligne(ui, "Gain du micro", |ui| {
-                    let mut pct = niveau.scalaire * 100.0;
-                    if curseur(ui, &mut pct, 0.0..=100.0, " %", Some(1.0)) {
-                        materiel.ordonner(Ordre::NiveauMicro(pct / 100.0));
-                        if self.audio.niveau_micro_garde.is_some() {
-                            self.audio.niveau_micro_garde = Some(pct / 100.0);
-                        }
-                    }
-                    ui::precision(
-                        ui,
-                        &format!(
-                            "{:+.1} dB{} — le volume du micro dans Windows. Il règle ta marge \
-                             avant la saturation, et ce qui franchit la porte de bruit et la \
-                             « voix d'à côté » : pas ton volume chez les autres.",
-                            niveau.db,
-                            if position >= NIVEAU_AU_MAX {
-                                " (le maximum de la carte)"
-                            } else {
-                                ""
-                            }
-                        ),
-                    );
-                });
-                ui::ligne(ui, "", |ui| {
-                    let mut garder = self.audio.niveau_micro_garde.is_some();
-                    if ui::interrupteur(ui, &mut garder, "Garder ce niveau").changed() {
-                        self.audio.niveau_micro_garde = garder.then_some(niveau.scalaire);
-                    }
-                    ui::precision(
-                        ui,
-                        "Si un autre programme le change — la voix d'un jeu, le logiciel de la carte son, \
-                         un appel dans le navigateur —, ki-chat le remet aussitôt, et note dans son journal \
-                         l'empreinte du programme. Pour le changer, utilise le curseur d'ici.",
-                    );
-                });
-                for g in &etat.amplis {
-                    ui::ligne(ui, "Amplification", |ui| {
-                        let mut v = g.db;
-                        let pas = if g.pas_db > 0.0 { g.pas_db as f64 } else { 1.0 };
-                        if curseur(ui, &mut v, g.min_db..=g.max_db, " dB", Some(pas)) {
-                            materiel.ordonner(Ordre::Ampli { id: g.id.clone(), db: v });
-                        }
-                        ui::precision(
-                            ui,
-                            &format!(
-                                "« {} » : un gain en plus du niveau, caché dans le panneau de \
-                                 Windows.",
-                                g.nom
-                            ),
-                        );
-                    });
-                }
-                let amplis_db: f32 = etat.amplis.iter().map(|g| g.db).sum();
-                // Le piège : monter ces gains pour « parler plus fort ». Vu
-                // chez drion le 29/09 : +32 dB, une voix « caverneuse » et pas
-                // plus forte pour autant. Et le 02/10 sur la G8 : niveau à
-                // 100 %, +9 dB, le maximum de la carte — la voix d'à côté
-                // passait au-dessus de tous les seuils.
-                if amplis_db > GAIN_TROP_DB || position >= NIVEAU_AU_MAX {
-                    let constat = if amplis_db > GAIN_TROP_DB {
-                        format!("{total:+.0} dB de gain en tout, c'est beaucoup pour un micro-casque")
-                    } else {
-                        "Le niveau du micro est au maximum de la carte".to_string()
-                    };
-                    ui::bandeau(
-                        ui,
-                        Ton::Alerte,
-                        &format!( "{constat} : ta voix sature dès que tu hausses le ton, et le fond de la pièce — la personne à côté comprise — monte avec elle. Ça ne te rend pas plus fort chez les autres : le gain automatique te ramène toujours au même niveau. Clique « Régler mon micro », puis règle « Ton volume » juste au-dessus." ),
-                    );
-                    ui.add_space(espace::M);
-                }
-                // Le pré-ampli de ki-chat s'ajoute au gain de la carte avant la
-                // porte et les seuils ; caché quand le gain automatique est
-                // allumé, il n'en agissait pas moins.
-                if self.audio.agc && (self.audio.input_gain - 1.0).abs() > 0.01 {
-                    ui::ligne(ui, "Pré-ampli", |ui| {
-                        let mut pct = self.audio.input_gain * 100.0;
-                        if curseur(ui, &mut pct, 0.0..=200.0, " %", Some(1.0)) {
-                            self.audio.input_gain = pct / 100.0;
-                            *apply = true;
-                        }
-                        ui::precision(
-                            ui,
-                            &format!(
-                                "{:+.1} dB dans ki-chat, avant la porte et la « voix d'à côté ». Avec le \
-                                 gain automatique il ne te rend pas plus fort : 100 % est la bonne valeur.",
-                                20.0 * self.audio.input_gain.max(1e-3).log10()
-                            ),
-                        );
-                    });
-                }
-            },
-        );
-    }
-
     /// Sa voix traitée, comme micro dans les jeux.
-    fn section_micro_jeux(
+    pub(crate) fn micro_jeux_ui(
         &mut self,
         ui: &mut egui::Ui,
         voice: &VoiceSnapshot,
         restart: &mut bool,
     ) {
         let engine_up = voice.engine_up;
-        // --- Micro pour les jeux ---------------------------------------
-        ui::section(
+        titre_explique(
             ui,
-            Icon::Send,
-            "Micro pour les jeux",
-            Some(
-                "Ta voix traitée par ki-chat — débruitage, gain, compression — comme micro \
-                 dans Valorant ou n'importe quel jeu, qui n'en fait rien de tout ça.",
-            ),
-            |ui| {
-                if !cfg!(windows) {
-                    ui::precision(ui, "Windows seulement pour l'instant.");
-                    return;
+            "Ton micro dans les jeux",
+            "Ta voix traitée par ki-chat — débruitage, gain, compression, changeur — comme micro dans Valorant ou \
+             n'importe quel jeu, qui n'en fait rien de tout ça. ki-chat doit rester ouvert et connecté, même réduit. \
+             Environ 100 ms de retard, comme un vocal en ligne.",
+        );
+        if !cfg!(windows) {
+            ui::precision(ui, "Windows seulement pour l'instant.");
+            return;
+        }
+        let cables: Vec<String> = self.output_devices.iter().filter(|d| est_cable(d)).cloned().collect();
+        if cables.is_empty() {
+            ui::bandeau(
+                ui,
+                Ton::Info,
+                "Il faut un câble audio virtuel : VB-Cable, gratuit. Installe-le (Windows demande de \
+                 redémarrer), puis clique sur Actualiser.",
+            );
+            ui.add_space(espace::S);
+            ui.horizontal(|ui| {
+                if ui::Bouton::new("Télécharger VB-Cable").icone(Icon::Download).show(ui).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab("https://vb-audio.com/Cable/"));
                 }
-                let cables: Vec<String> = self.output_devices.iter().filter(|d| est_cable(d)).cloned().collect();
-                if cables.is_empty() {
-                    ui::bandeau(
-                        ui,
-                        Ton::Info,
-                        "Il faut un câble audio virtuel : VB-Cable, gratuit. Installe-le (Windows demande de \
-                         redémarrer), puis clique sur Actualiser.",
-                    );
-                    ui.add_space(espace::S);
-                    ui.horizontal(|ui| {
-                        if ui::Bouton::new("Télécharger VB-Cable").icone(Icon::Download).show(ui).clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab("https://vb-audio.com/Cable/"));
-                        }
-                        if ui::Bouton::new("Actualiser").icone(Icon::Refresh).show(ui).clicked() {
-                            let (entrees, sorties) = ki_voice::list_devices();
-                            self.input_devices = entrees;
-                            self.output_devices = sorties;
-                        }
-                    });
-                    return;
+                if ui::Bouton::new("Actualiser").icone(Icon::Refresh).show(ui).clicked() {
+                    let (entrees, sorties) = ki_voice::list_devices();
+                    self.input_devices = entrees;
+                    self.output_devices = sorties;
                 }
-                let boucle = self.audio.pref_input.as_deref().is_some_and(est_entree_de_cable);
-                ui::ligne(ui, "Envoi", |ui| {
-                    if ui::interrupteur(ui, &mut self.audio.micro_jeux, "Envoyer ma voix aux jeux").changed() {
+            });
+            return;
+        }
+        let boucle = self.audio.pref_input.as_deref().is_some_and(est_entree_de_cable);
+        if ui::interrupteur(ui, &mut self.audio.micro_jeux, "Envoyer ma voix aux jeux").changed() {
+            *restart = true;
+        }
+        if self.audio.micro_jeux {
+            let (couleur, texte) = if boucle {
+                (DANGER, "coupé : le micro de ki-chat est le câble lui-même")
+            } else if !engine_up {
+                (TEXT_FAINT, "actif dès que tu es connecté à un serveur")
+            } else if voice.stats.micro_jeux_actif {
+                (SPEAK, "ta voix part dans le câble")
+            } else {
+                (WARN, "ouverture du câble…")
+            };
+            ui.add_space(espace::S);
+            ui.horizontal(|ui| ui::status_dot(ui, couleur, texte, 10.0));
+        }
+        ui.add_space(espace::L);
+        if !self.audio.micro_jeux {
+            return;
+        }
+        ui::ligne(ui, "Câble", |ui| {
+            let auto = cable_virtuel(&self.output_devices).unwrap_or_default();
+            let actuel = self.audio
+                .micro_jeux_sortie
+                .clone()
+                .unwrap_or_else(|| format!("Automatique ({auto})"));
+            let largeur = (ui.available_width() - 10.0).clamp(160.0, 340.0);
+            egui::ComboBox::from_id_salt("micro_jeux_cable")
+                .width(largeur)
+                .selected_text(RichText::new(actuel).color(TEXT))
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(self.audio.micro_jeux_sortie.is_none(), format!("Automatique ({auto})"))
+                        .clicked()
+                        && self.audio.micro_jeux_sortie.is_some()
+                    {
+                        self.audio.micro_jeux_sortie = None;
                         *restart = true;
                     }
-                    if self.audio.micro_jeux {
-                        let (couleur, texte) = if boucle {
-                            (DANGER, "coupé : le micro de ki-chat est le câble lui-même")
-                        } else if !engine_up {
-                            (TEXT_FAINT, "actif dès que tu es connecté à un serveur")
-                        } else if voice.stats.micro_jeux_actif {
-                            (SPEAK, "ta voix part dans le câble")
-                        } else {
-                            (WARN, "ouverture du câble…")
-                        };
-                        ui.add_space(espace::XS);
-                        ui.horizontal(|ui| ui::status_dot(ui, couleur, texte, 10.0));
+                    for c in &cables {
+                        let choisi = self.audio.micro_jeux_sortie.as_deref() == Some(c.as_str());
+                        if ui.selectable_label(choisi, c).clicked() && !choisi {
+                            self.audio.micro_jeux_sortie = Some(c.clone());
+                            *restart = true;
+                        }
                     }
-                    ui::precision(
-                        ui,
-                        "ki-chat doit rester ouvert et connecté — réduit dans la barre des \
-                         tâches, ça suffit. Environ 100 ms de retard, comme un vocal en ligne.",
-                    );
                 });
-                if !self.audio.micro_jeux {
-                    return;
-                }
-                ui::ligne(ui, "Câble", |ui| {
-                    let auto = cable_virtuel(&self.output_devices).unwrap_or_default();
-                    let actuel = self.audio
-                        .micro_jeux_sortie
-                        .clone()
-                        .unwrap_or_else(|| format!("Automatique ({auto})"));
-                    let largeur = (ui.available_width() - 10.0).clamp(160.0, 340.0);
-                    egui::ComboBox::from_id_salt("micro_jeux_cable")
-                        .width(largeur)
-                        .selected_text(RichText::new(actuel).color(TEXT))
-                        .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(self.audio.micro_jeux_sortie.is_none(), format!("Automatique ({auto})"))
-                                .clicked()
-                                && self.audio.micro_jeux_sortie.is_some()
-                            {
-                                self.audio.micro_jeux_sortie = None;
-                                *restart = true;
-                            }
-                            for c in &cables {
-                                let choisi = self.audio.micro_jeux_sortie.as_deref() == Some(c.as_str());
-                                if ui.selectable_label(choisi, c).clicked() && !choisi {
-                                    self.audio.micro_jeux_sortie = Some(c.clone());
-                                    *restart = true;
-                                }
-                            }
-                        });
-                });
-                ui::ligne(ui, "Dans le jeu", |ui| {
-                    let entree = self
-                        .input_devices
-                        .iter()
-                        .find(|e| e.to_lowercase().contains("cable output"))
-                        .or_else(|| self.input_devices.iter().find(|e| est_entree_de_cable(e)))
-                        .cloned()
-                        .unwrap_or_else(|| "CABLE Output (VB-Audio Virtual Cable)".into());
-                    ui.label(
-                        Texte::Libelle.riche_ton(ui, Ton::Neutre, format!("Prends « {entree} » comme micro.")),
-                    );
-                    ui::precision(
-                        ui,
-                        "Valorant : Paramètres → Audio → Chat vocal → Périphérique d'entrée. \
-                         Laisse le volume d'entrée du jeu à 100 % : ki-chat règle déjà le \
-                         niveau. Et jamais ce câble comme micro de ki-chat ni comme micro \
-                         par défaut de Windows : ta voix tournerait en rond.",
-                    );
-                });
-            },
-        );
-    }
-
-    /// L'égaliseur de sa voix.
-    fn section_egaliseur(&mut self, ui: &mut egui::Ui, voice: &VoiceSnapshot, apply: &mut bool) {
-        ui::section(
-            ui,
-            Icon::Sliders,
-            "Égaliseur",
-            Some("Ta voix telle qu'elle part, dans ki-chat comme dans les jeux."),
-            |ui| self.corps_egaliseur(ui, voice, true, apply),
-        );
+        });
+        ui::ligne(ui, "Dans le jeu", |ui| {
+            let entree = self
+                .input_devices
+                .iter()
+                .find(|e| e.to_lowercase().contains("cable output"))
+                .or_else(|| self.input_devices.iter().find(|e| est_entree_de_cable(e)))
+                .cloned()
+                .unwrap_or_else(|| "CABLE Output (VB-Audio Virtual Cable)".into());
+            ui.label(
+                Texte::Libelle.riche_ton(ui, Ton::Neutre, format!("Prends « {entree} » comme micro.")),
+            );
+            ui::precision(
+                ui,
+                "Valorant : Paramètres → Audio → Chat vocal → Périphérique d'entrée. \
+                 Laisse le volume d'entrée du jeu à 100 % : ki-chat règle déjà le \
+                 niveau. Et jamais ce câble comme micro de ki-chat ni comme micro \
+                 par défaut de Windows : ta voix tournerait en rond.",
+            );
+        });
     }
 
     /// L'égaliseur de sa voix, ou celui des voix reçues.
     pub(crate) fn corps_egaliseur(
         &mut self,
         ui: &mut egui::Ui,
-        voice: &VoiceSnapshot,
         ta_voix: bool,
         apply: &mut bool,
     ) {
         self.vocal.egaliseur_vue = if ta_voix { VUE_TA_VOIX } else { VUE_LES_AUTRES };
-        if ta_voix {
+        if !ta_voix {
+            ui::precision(ui, "Ni les jeux, ni tes notifications : les voix seulement.");
+        } else if self.audio.mode_studio {
             ui::precision(
                 ui,
-                if self.audio.mode_studio {
-                    "Derrière la courbe, ta voix en direct : parle, et regarde où elle \
-                     gonfle. « Micro-casque » coupe sous la voix — le grondement, l'effet \
-                     de proximité — sans toucher à son corps. « Comparer », allumé puis \
-                     éteint, fait entendre la différence."
-                } else {
-                    "« Micro-casque » coupe sous la voix — le grondement, l'effet de \
-                     proximité — sans toucher à son corps. Enregistre-toi juste en \
-                     dessous pour l'entendre."
-                },
+                "Derrière la courbe, ta voix en direct : parle, et regarde où elle gonfle. « Comparer », allumé puis \
+                 éteint, fait entendre la différence.",
             );
-        } else {
-            ui::precision(ui, "Ni les jeux, ni tes notifications : les voix seulement.");
-        }
-        if ta_voix {
-            ui::ligne(ui, "T'écouter", |ui| self.essai_voix_ui(ui, voice.engine_up));
         }
         let (bandes, prereglages): (&mut Vec<Bande>, &[Prereglage]) = if ta_voix {
             (&mut self.audio.egaliseur_micro, &PREREGLAGES_VOIX)
@@ -709,18 +427,27 @@ impl KiApp {
     }
 
     /// Le calibrage des gains : le bouton, sa progression, son verdict.
-    fn calibrage_ui(&mut self, ui: &mut egui::Ui, voice: &VoiceSnapshot, total_db: f32, topologie_lue: bool) {
+    pub(crate) fn calibrage_ui(&mut self, ui: &mut egui::Ui, voice: &VoiceSnapshot, total_db: f32, topologie_lue: bool) {
         match &self.vocal.calibrage_micro {
             None => {
                 // Sans les amplifications de la carte (lues quelques secondes
                 // après les volumes sur certaines cartes USB), le calibrage
                 // ne réglerait que la moitié du chemin.
                 let pret = voice.engine_up && topologie_lue;
-                ui.add_enabled_ui(pret, |ui| {
-                    if ui::Bouton::new("Régler mon micro (5 s)").icone(Icon::Target).show(ui)
-                        .on_hover_text("parle aussi fort qu'en jeu — crie un bon coup")
-                        .clicked()
-                    {
+                let aide = if pret {
+                    format!(
+                        "Clique, puis parle aussi fort qu'en jeu, crie un bon coup. ki-chat règle les gains pour que \
+                         ton cri le plus fort reste 6 dB sous la saturation ; le gain automatique remonte ta voix \
+                         normale. Gain actuel : {total_db:+.0} dB sur la carte."
+                    )
+                } else if voice.engine_up {
+                    "Lecture des gains de ta carte son…".to_string()
+                } else {
+                    "Connecte-toi à un serveur : c'est là que ton micro s'ouvre.".to_string()
+                };
+                ui.horizontal(|ui| {
+                    let bouton = ui::Bouton::new("Régler mon micro (5 s)").icone(Icon::Target).actif(pret);
+                    if bouton.show(ui).clicked() {
                         if let Some(engine) = self.link.engine.lock().unwrap().as_ref() {
                             // Remise à zéro de la crête relevée.
                             let _ = engine.crete_brute_max();
@@ -732,27 +459,8 @@ impl KiApp {
                         });
                         self.vocal.calibrage_verdict = None;
                     }
+                    aide_au_survol(ui, &aide);
                 });
-                ui::precision(
-                    ui,
-                    &if pret {
-                        format!(
-                            "Clique, puis parle aussi fort qu'en jeu pendant 5 secondes. ki-chat \
-                             règle les gains pour que ton cri le plus fort reste 6 dB sous la \
-                             saturation ; le gain automatique remonte ta voix normale. Gain \
-                             actuel : {total_db:+.0} dB sur la carte{}.",
-                            if (self.audio.input_gain - 1.0).abs() > 0.01 {
-                                format!(", {:+.1} dB de pré-ampli dans ki-chat", 20.0 * self.audio.input_gain.max(1e-3).log10())
-                            } else {
-                                String::new()
-                            }
-                        )
-                    } else if voice.engine_up {
-                        "Lecture des gains de ta carte son…".to_string()
-                    } else {
-                        "Connecte-toi à un serveur : c'est là que ton micro s'ouvre.".to_string()
-                    },
-                );
             }
             Some(cal) => {
                 let progression = (cal.debut.elapsed().as_secs_f32() / CALIBRAGE.as_secs_f32()).min(1.0);

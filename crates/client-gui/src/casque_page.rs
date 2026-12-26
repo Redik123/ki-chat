@@ -6,20 +6,22 @@
 //! fois : un appareil de plus est un dessin de plus, pas une page plus
 //! longue.
 //!
-//! C'est la page pilote d'un nouveau dessin des réglages : ses briques
-//! ([`reglette`], [`bascule`], [`en_colonnes`]) restent ici tant qu'aucune
-//! autre page ne s'en sert.
+//! La scène et ses briques sont communes aux pages Micro et Ma voix
+//! ([`trajet`]). La carte son n'y paraît que si ki-chat sait lui parler : la
+//! Sound Blaster G8, tant qu'elle est branchée.
 
-use std::ops::RangeInclusive;
-
-use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Vec2};
-use ki_ui::jetons::{espace, marge, rayon, texte};
+use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, Vec2};
+use ki_ui::jetons::{espace, rayon, texte};
 use ki_ui::typo::Texte;
 use ki_voice::g8::{self, Effet, EtatG8, Prise, G8};
 use ki_voice::materiel::{scinder_nom, EtatMateriel, Materiel, Ordre};
 
-use crate::icons::{self, Icon};
+use crate::icons::Icon;
 use crate::theme::{self, ACCENT, DANGER, INFO, SPEAK, TEXT, TEXT_DIM, TEXT_FAINT, WARN};
+use crate::trajet::{
+    self, bascule, coins_ronds, dessiner_voix, en_colonnes, interrupteur_explique, titre, Brin, Etape,
+    Reglette, Tete, DEUX_COLONNES,
+};
 use crate::ui::{self, Ton};
 use crate::{KiApp, VoiceSnapshot};
 
@@ -32,13 +34,8 @@ pub(crate) enum Objet {
     Casque,
 }
 
-/// La hauteur de la scène, et la place des dessins dedans.
-const SCENE: f32 = 236.0;
-const DESSINS: f32 = 158.0;
-/// En dessous, les deux colonnes d'un panneau s'empilent.
-const DEUX_COLONNES: f32 = 540.0;
 /// Le nom que Windows donne à la carte.
-const NOM_G8: &str = "Sound Blaster G8";
+pub(crate) const NOM_G8: &str = "Sound Blaster G8";
 /// Au-delà, la réduction de bruit de la carte prend de la voix avec.
 const BRUIT_FORT: f32 = 0.8;
 
@@ -51,14 +48,6 @@ const PREREGLAGES_G8: [(&str, [f32; 10]); 5] = [
     ("Moins de basses", [-3.0, -5.0, -5.0, -1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
     ("Plus d'aigus", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 4.0, 4.0]),
 ];
-
-/// Ce que la scène montre d'un objet : lequel, son nom, son état en deux mots.
-struct Etiquette {
-    objet: Objet,
-    nom: String,
-    etat: String,
-    ton: Color32,
-}
 
 impl KiApp {
     /// La page Casque. `apply` : un réglage du moteur a changé ; `restart` :
@@ -76,143 +65,48 @@ impl KiApp {
         if !carte.presente && self.vocal.casque_objet == Objet::G8 {
             self.vocal.casque_objet = Objet::Casque;
         }
-        egui::Frame::NONE
-            .fill(theme::BG_RAISED)
-            .stroke(Stroke::new(1.0_f32, theme::BORDER_SOFT))
-            .corner_radius(CornerRadius::same(rayon::XL))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                self.scene(ui, voice, &etat, &carte);
-                egui::Frame::NONE.inner_margin(marge::egale(espace::XL)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    match self.vocal.casque_objet {
-                        Objet::Voix => self.panneau_voix(ui, voice, apply),
-                        Objet::G8 => self.panneau_g8(ui, &etat, &carte),
-                        Objet::Casque => self.panneau_casque(ui, voice, &etat, apply, restart),
-                    }
-                });
+        trajet::carte(ui, |ui| {
+            self.scene(ui, voice, &etat, &carte);
+            trajet::panneau(ui, |ui| match self.vocal.casque_objet {
+                Objet::Voix => self.panneau_voix(ui, apply),
+                Objet::G8 => self.panneau_g8(ui, &etat, &carte),
+                Objet::Casque => self.panneau_casque(ui, voice, &etat, apply, restart),
             });
-        ui.add_space(espace::L);
+        });
     }
 
     // --- La scène ------------------------------------------------------
 
     fn scene(&mut self, ui: &mut egui::Ui, voice: &VoiceSnapshot, etat: &EtatMateriel, carte: &EtatG8) {
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), SCENE), Sense::hover());
-        if !ui.is_rect_visible(rect) {
-            return;
-        }
-        let coins = CornerRadius { nw: rayon::XL, ne: rayon::XL, sw: 0, se: 0 };
-        ui.painter().rect_filled(rect, coins, theme::BG_DEEP);
-
         let coupe = self.vocal.muted || self.vocal.sourd;
         let gens = self.gens_du_vocal();
         // Quelqu'un parle : le câble vit, si bas soit-il.
         let plancher = if gens.iter().any(|t| t.parle) && !self.vocal.sourd { 0.35 } else { 0.0 };
-        let voix = ui.ctx().animate_value_with_time(
-            ui.scope_id().with("niveau-voix"),
-            (voice.levels.values().fold(0f32, |m, &l| m.max(l)) * 3.0).clamp(plancher, 1.0),
-            0.12,
-        );
-        let micro = ui.ctx().animate_value_with_time(
-            ui.scope_id().with("niveau-micro"),
-            if coupe || !voice.engine_up { 0.0 } else { (voice.stats.mic_peak * 3.0).min(1.0) },
-            0.12,
-        );
+        let voix = trajet::anime(ui, "niveau-voix", (voice.levels.values().fold(0f32, |m, &l| m.max(l)) * 3.0).clamp(plancher, 1.0));
+        let micro = trajet::anime(ui, "niveau-micro", if coupe || !voice.engine_up { 0.0 } else { (voice.stats.mic_peak * 3.0).min(1.0) });
 
-        let etiquettes = self.etiquettes(voice, etat, carte, gens.len(), coupe);
-        let pas = rect.width() / etiquettes.len() as f32;
-        let echelle = (pas / 235.0).clamp(0.5, 1.0);
-        let axe = rect.top() + espace::M + DESSINS * 0.5;
-        let centre = |i: usize| Pos2::new(rect.left() + pas * (i as f32 + 0.5), axe);
-
-        // Les clics d'abord : le survol éclaire l'objet qu'on va dessiner.
-        let mut survol = None;
-        for (i, e) in etiquettes.iter().enumerate() {
-            let zone = Rect::from_min_size(Pos2::new(rect.left() + pas * i as f32, rect.top()), Vec2::new(pas, SCENE));
-            let r = ui.interact(zone, ui.scope_id().with(("objet", e.objet)), Sense::click());
-            r.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::Button, true, self.vocal.casque_objet == e.objet, e.nom.as_str())
-            });
-            if r.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                survol = Some(e.objet);
-            }
-            if r.has_focus() {
-                ui.painter().rect_stroke(
-                    zone.shrink(espace::XS),
-                    CornerRadius::same(rayon::L),
-                    Stroke::new(1.5_f32, theme::alpha(ACCENT, 160)),
-                    StrokeKind::Inside,
-                );
-            }
-            if r.clicked() {
-                self.vocal.casque_objet = e.objet;
-            }
-        }
-        let choisi = self.vocal.casque_objet;
-
-        // Le câble passe derrière les objets.
-        let temps = ui.input(|i| i.time) as f32;
-        let demi = |o: Objet| match o {
-            Objet::Voix => 62.0 * echelle,
-            Objet::G8 => 88.0 * echelle,
-            Objet::Casque => 74.0 * echelle,
-        };
-        for i in 1..etiquettes.len() {
-            let a = centre(i - 1) + Vec2::new(demi(etiquettes[i - 1].objet), 14.0 * echelle);
-            let b = centre(i) + Vec2::new(-demi(etiquettes[i].objet), 14.0 * echelle);
-            let decalage = i as f32 * 0.37;
-            cable(ui.painter(), a, b, 0.0, ACCENT, voix, temps * 0.55 + decalage);
-            cable(ui.painter(), b, a, 9.0 * echelle, INFO, micro, temps * 0.55 + decalage);
-        }
-
-        for (i, e) in etiquettes.iter().enumerate() {
-            let c = centre(i);
-            if e.objet == choisi {
-                ui::glow(ui.painter(), c, 118.0 * echelle, theme::alpha(ACCENT, 16));
-            }
-            match e.objet {
-                Objet::Voix => dessiner_voix(ui.painter(), c, echelle, &gens),
-                Objet::G8 => self.dessiner_g8(ui, c, echelle, etat, carte),
-                Objet::Casque => {
-                    let taille = Vec2::new(196.0, 156.0) * echelle;
-                    dessiner_casque(
-                        ui.painter(),
-                        Rect::from_center_size(c, taille),
-                        voix,
-                        micro,
-                        voice.stats.micro_sature,
-                        coupe,
-                    );
-                }
-            }
-            // Le nom, et l'état dessous.
-            let allume = e.objet == choisi || survol == Some(e.objet);
-            let y = rect.top() + espace::M + DESSINS + espace::XS;
-            let place = pas - espace::L;
-            let nom = une_ligne(ui, &e.nom, Texte::TitreSection.police(ui.ctx()), place);
-            let bas = une_ligne(ui, &e.etat, Texte::Aide.police(ui.ctx()), place);
-            let p = ui.painter();
-            let x = |g: &egui::Galley| c.x - g.size().x * 0.5;
-            p.galley_with_override_text_color(Pos2::new(x(&nom), y), nom.clone(), if allume { TEXT } else { TEXT_DIM });
-            p.galley_with_override_text_color(Pos2::new(x(&bas), y + 21.0), bas.clone(), e.ton);
-        }
-
-        // L'encoche : le panneau du dessous pointe l'objet dont il parle.
-        if let Some(i) = etiquettes.iter().position(|e| e.objet == choisi) {
-            let x = ui.ctx().animate_value_with_time(ui.scope_id().with("encoche"), centre(i).x - rect.left(), 0.16) + rect.left();
-            let (bas, l, h) = (rect.bottom() + 1.0, 13.0, 11.0);
-            ui.painter().add(Shape::convex_polygon(
-                vec![Pos2::new(x - l, bas), Pos2::new(x, bas - h), Pos2::new(x + l, bas)],
-                theme::BG_RAISED,
-                Stroke::NONE,
-            ));
-        }
+        let etapes = self.etapes(voice, etat, carte, gens.len(), coupe);
+        let brins: Vec<Brin> = (0..etapes.len() - 1)
+            .flat_map(|apres| [Brin::vers_la_droite(apres, ACCENT, voix), Brin::vers_la_gauche(apres, INFO, micro)])
+            .collect();
+        let mut choisi = self.vocal.casque_objet;
+        trajet::scene(ui, &etapes, &mut choisi, &brins, |ui, objet, c, echelle| match objet {
+            Objet::Voix => dessiner_voix(ui.painter(), c, echelle, &gens),
+            Objet::G8 => self.dessiner_g8(ui, c, echelle, etat, carte),
+            Objet::Casque => dessiner_casque(
+                ui.painter(),
+                Rect::from_center_size(c, Vec2::new(196.0, 156.0) * echelle),
+                voix,
+                micro,
+                voice.stats.micro_sature,
+                coupe,
+            ),
+        });
+        self.vocal.casque_objet = choisi;
     }
 
     /// Les gens du salon vocal où l'on est, soi et le bot musique à part.
-    fn gens_du_vocal(&self) -> Vec<Tete> {
+    pub(crate) fn gens_du_vocal(&self) -> Vec<Tete> {
         let Some(salon) = self.session.voice_channel else { return Vec::new() };
         self.session
             .members
@@ -222,16 +116,17 @@ impl KiApp {
             .collect()
     }
 
-    fn etiquettes(
+    fn etapes(
         &self,
         voice: &VoiceSnapshot,
         etat: &EtatMateriel,
         carte: &EtatG8,
         n: usize,
         coupe: bool,
-    ) -> Vec<Etiquette> {
-        let mut v = vec![Etiquette {
-            objet: Objet::Voix,
+    ) -> Vec<Etape<Objet>> {
+        let mut v = vec![Etape {
+            cle: Objet::Voix,
+            demi: 62.0,
             nom: "Les voix".into(),
             etat: match n {
                 0 if self.session.voice_channel.is_some() => "tu es seul en vocal".into(),
@@ -258,7 +153,7 @@ impl KiApp {
                     n => (format!("{n} effets allumés"), TEXT_DIM),
                 }
             };
-            v.push(Etiquette { objet: Objet::G8, nom: NOM_G8.into(), etat, ton });
+            v.push(Etape { cle: Objet::G8, demi: 88.0, nom: NOM_G8.into(), etat, ton });
         }
         let nom = if self.audio.casque_nom.trim().is_empty() { "Mon casque" } else { self.audio.casque_nom.trim() };
         let (etat, ton) = if !voice.engine_up {
@@ -275,7 +170,7 @@ impl KiApp {
         } else {
             ("prêt".into(), TEXT_DIM)
         };
-        v.push(Etiquette { objet: Objet::Casque, nom: nom.into(), etat, ton });
+        v.push(Etape { cle: Objet::Casque, demi: 74.0, nom: nom.into(), etat, ton });
         v
     }
 
@@ -474,7 +369,7 @@ impl KiApp {
     }
 
     /// Les voix des autres : au même volume, et leur égaliseur.
-    fn panneau_voix(&mut self, ui: &mut egui::Ui, voice: &VoiceSnapshot, apply: &mut bool) {
+    fn panneau_voix(&mut self, ui: &mut egui::Ui, apply: &mut bool) {
         en_colonnes(ui, |ui, colonne| {
             if colonne == 0 {
                 titre(ui, "Leur volume");
@@ -516,7 +411,7 @@ impl KiApp {
         ui.add_space(espace::L);
         titre(ui, "Égaliseur des voix");
         self.choix_du_mode(ui);
-        self.corps_egaliseur(ui, voice, false, apply);
+        self.corps_egaliseur(ui, false, apply);
     }
 
     /// La Sound Blaster G8, sans le logiciel de Creative.
@@ -680,184 +575,6 @@ fn effet_ui(ui: &mut egui::Ui, g8: &G8, carte: &EtatG8, effet: Effet, nom: &str,
     }
 }
 
-// ---------------------------------------------------------------------
-// Les briques
-// ---------------------------------------------------------------------
-
-fn titre(ui: &mut egui::Ui, t: &str) {
-    ui.label(Texte::TitreSection.riche(ui, t));
-    ui.add_space(espace::M);
-}
-
-/// Deux colonnes quand la place le permet, l'une sous l'autre sinon.
-fn en_colonnes(ui: &mut egui::Ui, mut colonne: impl FnMut(&mut egui::Ui, usize)) {
-    if ui.available_width() < DEUX_COLONNES {
-        for i in 0..2 {
-            ui.push_id(i, |ui| colonne(ui, i));
-            ui.add_space(espace::M);
-        }
-        return;
-    }
-    // Pas `ui.columns` : un contenu trop large y élargit toutes les colonnes,
-    // et la page avec.
-    const ECART: f32 = 40.0;
-    let largeur = (ui.available_width() - ECART) * 0.5;
-    let ecart = ui.spacing().item_spacing.x;
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        for i in 0..2 {
-            ui.allocate_ui_with_layout(Vec2::new(largeur, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.spacing_mut().item_spacing.x = ecart;
-                ui.set_width(largeur);
-                colonne(ui, i);
-            });
-            if i == 0 {
-                ui.add_space(ECART);
-            }
-        }
-    });
-}
-
-/// L'explication d'un réglage, au survol : la page montre les réglages, pas
-/// leur mode d'emploi.
-fn aide_au_survol(ui: &mut egui::Ui, aide: &str) {
-    if aide.is_empty() {
-        return;
-    }
-    let (rect, r) = ui.allocate_exact_size(Vec2::splat(15.0), Sense::hover());
-    let couleur = if r.hovered() { TEXT } else { TEXT_FAINT };
-    icons::draw(ui.painter(), rect.shrink(1.0), Icon::Info, couleur);
-    r.on_hover_text(aide);
-}
-
-/// Un interrupteur et son explication. Rend vrai quand on l'a basculé.
-fn bascule(ui: &mut egui::Ui, on: &mut bool, libelle: &str, aide: &str) -> bool {
-    let change = interrupteur_explique(ui, on, libelle, aide);
-    ui.add_space(espace::L);
-    change
-}
-
-/// Le même, sans rien dessous : pour une rangée d'interrupteurs.
-fn interrupteur_explique(ui: &mut egui::Ui, on: &mut bool, libelle: &str, aide: &str) -> bool {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = espace::M;
-        let change = ui::interrupteur(ui, on, libelle).changed();
-        aide_au_survol(ui, aide);
-        change
-    })
-    .inner
-}
-
-/// Un réglage qui se glisse : son nom à gauche, sa valeur à droite, la piste
-/// dessous sur toute la largeur.
-struct Reglette<'a> {
-    libelle: &'a str,
-    aide: &'a str,
-    plage: RangeInclusive<f32>,
-    /// Où revient un double-clic.
-    repos: Option<f32>,
-    /// D'où part la partie remplie de la piste.
-    origine: f32,
-    valeur: fn(f32) -> String,
-}
-
-impl<'a> Reglette<'a> {
-    fn pour_cent(libelle: &'a str, max: f32) -> Self {
-        Self {
-            libelle,
-            aide: "",
-            plage: 0.0..=max,
-            repos: None,
-            origine: 0.0,
-            valeur: |v| format!("{v:.0} %"),
-        }
-    }
-
-    /// Rend vrai quand l'utilisateur l'a bougée.
-    fn show(&self, ui: &mut egui::Ui, v: &mut f32) -> bool {
-        self.monter(ui, None, v).1
-    }
-
-    /// Avec un interrupteur devant le nom : éteinte, elle se replie, et la
-    /// page ne montre que ce qui joue.
-    /// Rend (basculé, bougé).
-    fn avec_interrupteur(&self, ui: &mut egui::Ui, on: &mut bool, v: &mut f32) -> (bool, bool) {
-        self.monter(ui, Some(on), v)
-    }
-
-    fn monter(&self, ui: &mut egui::Ui, on: Option<&mut bool>, v: &mut f32) -> (bool, bool) {
-        let mut allumee = true;
-        let mut change = false;
-        ui.horizontal(|ui| {
-            match on {
-                Some(on) => {
-                    change = ui::interrupteur(ui, on, self.libelle).changed();
-                    allumee = *on;
-                }
-                None => {
-                    ui.label(Texte::Corps.riche(ui, self.libelle));
-                }
-            }
-            aide_au_survol(ui, self.aide);
-            if allumee {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new((self.valeur)(*v)).size(texte::COURANT).color(TEXT));
-                });
-            }
-        });
-        let bouge = allumee && ui.push_id(self.libelle, |ui| self.piste(ui, v)).inner;
-        ui.add_space(espace::L);
-        (change, bouge)
-    }
-
-    fn piste(&self, ui: &mut egui::Ui, v: &mut f32) -> bool {
-        const BOUTON: f32 = 7.0;
-        let (min, max) = (*self.plage.start(), *self.plage.end());
-        let active = ui.is_enabled();
-        let (rect, r) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), Sense::click_and_drag());
-        let avant = *v;
-        let (gauche, course) = (rect.left() + BOUTON, rect.width() - 2.0 * BOUTON);
-        // Seul un geste compte : une valeur venue d'ailleurs ne doit jamais
-        // repartir arrondie vers la carte (voir `ki_ui::curseur`).
-        if active {
-            if let Some(p) = r.interact_pointer_pos().filter(|_| r.dragged() || r.clicked()) {
-                *v = (min + (p.x - gauche) / course * (max - min)).round().clamp(min, max);
-            }
-            if r.double_clicked() {
-                if let Some(repos) = self.repos {
-                    *v = repos;
-                }
-            }
-            if r.has_focus() {
-                ui.memory_mut(|m| {
-                    m.set_focus_lock_filter(r.id, egui::EventFilter { horizontal_arrows: true, ..Default::default() });
-                });
-                let pas = ui.input(|i| {
-                    i.num_presses(egui::Key::ArrowRight) as f32 - i.num_presses(egui::Key::ArrowLeft) as f32
-                });
-                if pas != 0.0 {
-                    *v = (v.round() + pas).clamp(min, max);
-                }
-            }
-        }
-        r.widget_info(|| egui::WidgetInfo::slider(active, *v as f64, self.libelle));
-        if ui.is_rect_visible(rect) {
-            let x = |v: f32| gauche + ((v - min) / (max - min)).clamp(0.0, 1.0) * course;
-            let y = rect.center().y;
-            let p = ui.painter();
-            let piste = |a: f32, b: f32| Rect::from_min_max(Pos2::new(a, y - 2.0), Pos2::new(b, y + 2.0));
-            p.rect_filled(piste(gauche, gauche + course), CornerRadius::same(2), theme::BG_ACTIVE);
-            let (a, b) = (x(self.origine), x(*v));
-            p.rect_filled(piste(a.min(b), a.max(b)), CornerRadius::same(2), if active { ACCENT } else { TEXT_FAINT });
-            if active && (r.hovered() || r.dragged() || r.has_focus()) {
-                p.circle_filled(Pos2::new(b, y), BOUTON + 4.0, theme::alpha(ACCENT, 50));
-            }
-            p.circle_filled(Pos2::new(b, y), BOUTON, TEXT);
-        }
-        *v != avant
-    }
-}
-
 /// L'égaliseur de la carte : dix points à glisser, la courbe qui les relie.
 /// Rend la bande touchée et sa valeur.
 fn courbe(ui: &mut egui::Ui, bandes: &[f32; 10], active: bool) -> Option<(usize, f32)> {
@@ -973,104 +690,9 @@ fn lisser(valeurs: &[f32], pas: usize, place: impl Fn(f32, f32) -> Pos2) -> Vec<
     v
 }
 
-fn une_ligne(ui: &egui::Ui, t: &str, police: egui::FontId, largeur: f32) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::simple_singleline(t.to_owned(), police, TEXT);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(largeur);
-    ui.fonts_mut(|f| f.layout_job(job))
-}
-
 // ---------------------------------------------------------------------
 // Les dessins
 // ---------------------------------------------------------------------
-
-/// Quelqu'un du salon vocal.
-struct Tete {
-    nom: String,
-    parle: bool,
-    photo: Option<egui::TextureHandle>,
-}
-
-/// Un brin du câble, de `a` à `b`. Le signal y court quand il y en a un :
-/// au silence, rien ne bouge.
-fn cable(p: &egui::Painter, a: Pos2, b: Pos2, plus_bas: f32, couleur: Color32, niveau: f32, temps: f32) {
-    const POINTS: usize = 32;
-    let bas = Vec2::new(0.0, plus_bas);
-    let (a, b) = (a + bas, b + bas);
-    let mou = Vec2::new(0.0, ((b.x - a.x).abs() * 0.22).clamp(4.0, 22.0));
-    let (c1, c2) = (a + (b - a) * 0.3 + mou, a + (b - a) * 0.7 + mou);
-    let point = |t: f32| {
-        let u = 1.0 - t;
-        let v = a.to_vec2() * (u * u * u) + c1.to_vec2() * (3.0 * u * u * t) + c2.to_vec2() * (3.0 * u * t * t) + b.to_vec2() * (t * t * t);
-        v.to_pos2()
-    };
-    let trace: Vec<Pos2> = (0..=POINTS).map(|i| point(i as f32 / POINTS as f32)).collect();
-    p.add(Shape::line(trace.clone(), Stroke::new(3.0_f32, theme::BG_ACTIVE)));
-    if niveau < 0.03 {
-        return;
-    }
-    p.add(Shape::line(trace, Stroke::new(1.5_f32, theme::alpha(couleur, (40.0 + 90.0 * niveau) as u8))));
-    for k in 0..3 {
-        let t = (temps + k as f32 / 3.0).rem_euclid(1.0);
-        // Un grain naît et s'éteint aux bouts, au lieu d'y surgir.
-        let fondu = (t * std::f32::consts::PI).sin();
-        p.circle_filled(point(t), 2.0 + 2.5 * niveau, theme::alpha(couleur, (235.0 * fondu) as u8));
-    }
-}
-
-/// Les gens qu'on entend : trois têtes au plus, le reste compté. Personne :
-/// trois places vides.
-fn dessiner_voix(p: &egui::Painter, c: Pos2, s: f32, gens: &[Tete]) {
-    let grand = 33.0 * s;
-    let petit = 25.0 * s;
-    let places = [(Vec2::new(-36.0, 10.0) * s, petit), (Vec2::new(36.0, 10.0) * s, petit), (Vec2::new(0.0, -8.0) * s, grand)];
-    // Ceux qui parlent d'abord : ce sont eux qu'on entend.
-    let mut ordre: Vec<&Tete> = gens.iter().collect();
-    ordre.sort_by_key(|t| !t.parle);
-    for (i, (d, r)) in places.iter().enumerate() {
-        let centre = c + *d;
-        // La grande place, au milieu et peinte en dernier, revient au premier.
-        let qui = ordre.get((i + 1) % 3);
-        p.circle_filled(centre, r + 3.0, theme::BG_DEEP);
-        match qui {
-            Some(t) => ui::paint_avatar(
-                p,
-                Rect::from_center_size(centre, Vec2::splat(r * 2.0)),
-                &t.nom,
-                t.parle,
-                t.photo.as_ref(),
-                theme::BG_DEEP,
-            ),
-            None => {
-                p.circle(centre, *r, theme::BG_SIDE, Stroke::new(1.5_f32, theme::BG_ACTIVE));
-                let tete = centre - Vec2::new(0.0, r * 0.22);
-                p.circle_filled(tete, r * 0.26, theme::BG_ACTIVE);
-                let epaules = Rect::from_center_size(centre + Vec2::new(0.0, r * 0.42), Vec2::new(r * 0.95, r * 0.42));
-                p.rect_filled(epaules, CornerRadius::same((r * 0.21) as u8), theme::BG_ACTIVE);
-            }
-        }
-    }
-    if ordre.len() > 3 {
-        let texte_ = format!("+{}", ordre.len() - 3);
-        p.text(c + Vec2::new(0.0, 46.0) * s, Align2::CENTER_CENTER, texte_, egui::FontId::proportional(texte::COURANT), TEXT_DIM);
-    }
-}
-
-/// Un polygone convexe aux coins arrondis.
-fn coins_ronds(points: &[Pos2], r: f32) -> Vec<Pos2> {
-    let n = points.len();
-    let mut v = Vec::with_capacity(n * 6);
-    for i in 0..n {
-        let (avant, ici, apres) = (points[(i + n - 1) % n], points[i], points[(i + 1) % n]);
-        let a = ici + (avant - ici).normalized() * r;
-        let b = ici + (apres - ici).normalized() * r;
-        for k in 0..=5 {
-            let t = k as f32 / 5.0;
-            let u = 1.0 - t;
-            v.push((a.to_vec2() * (u * u) + ici.to_vec2() * (2.0 * u * t) + b.to_vec2() * (t * t)).to_pos2());
-        }
-    }
-    v
-}
 
 /// Le casque dessiné : arceau, oreillettes, perche du micro. Les oreillettes
 /// s'allument avec les voix qu'on entend, la capsule du micro avec la sienne

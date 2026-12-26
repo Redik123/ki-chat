@@ -16,7 +16,7 @@ const PLAFONDS: [(&str, usize); 8] = [
     ("Color32::from_rgba", 4),
     ("Slider::new(", 21),
     ("egui::Window::new(", 0),
-    ("ComboBox::", 32),
+    ("ComboBox::", 31),
     ("selectable_label(", 22),
     ("ui.checkbox(", 30),
     ("ui.button(", 13),

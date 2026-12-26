@@ -64,6 +64,9 @@ mod valo_detache;
 mod reglages_audio;
 mod reglages_casque;
 mod casque_page;
+mod trajet;
+mod micro_page;
+mod voix_page;
 mod egaliseur_ui;
 mod essai;
 mod studio_ui;
@@ -1354,9 +1357,13 @@ impl KiApp {
         match self.link.engine.lock().unwrap().as_ref() {
             Some(engine) => {
                 let comms_proposal = engine.comms_proposal();
+                let mut stats = engine.stats();
+                if essai::parle() {
+                    essai::fausse_voix(&mut stats, self.vocal.essai_depart.elapsed().as_secs_f32());
+                }
                 VoiceSnapshot {
                     engine_up: true,
-                    stats: engine.stats(),
+                    stats,
                     ping,
                     levels: engine.user_levels().into_iter().collect(),
                     device_trouble: engine.device_trouble(),
@@ -3560,7 +3567,7 @@ impl KiApp {
         engine.set_transmit(autorise);
 
         // Émission réelle (après VAD) : indicateur TX + diffusion aux autres.
-        let sending = engine.is_sending();
+        let sending = engine.is_sending() || (essai::parle() && autorise);
         drop(engine_guard);
         if sending != self.vocal.transmitting {
             self.vocal.transmitting = sending;

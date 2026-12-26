@@ -316,7 +316,10 @@ impl G8 {
         // une fausse, dont les réglages ne vont nulle part.
         #[cfg(debug_assertions)]
         if crate::coupe::est_coupee() {
-            partage.lock().unwrap().etat = EtatG8::d_essai();
+            // `KI_ESSAI_SANS_G8` : la page de qui n'a pas cette carte.
+            if std::env::var_os("KI_ESSAI_SANS_G8").is_none() {
+                partage.lock().unwrap().etat = EtatG8::d_essai();
+            }
             return Self { partage, ordres: None, eveil, depart };
         }
         #[cfg(windows)]
