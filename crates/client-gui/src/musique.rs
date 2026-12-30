@@ -8,7 +8,7 @@ use eframe::egui::{self, RichText, Sense, Vec2};
 use ki_protocol::ClientMsg;
 use ki_ui::jetons::{espace, rayon, texte};
 
-use crate::{images, theme, ui, KiApp};
+use crate::{images, ui, KiApp};
 use crate::formats::mmss;
 use crate::icons::Icon;
 use crate::membres::pastille_bot;

@@ -2,9 +2,10 @@
 //! posé vaut pour tout le programme.
 
 use egui::Color32;
-use ki_ui::jetons::en_egui;
+use ki_ui::jetons::{couleur, en_egui};
 use ki_ui::theme::{self, courantes, Accent, Theme};
 use ki_ui::{egui, mouvement, style};
+use ki_ui_base::Couleur;
 
 /// L'allure d'egui dans ce contexte, et le thème qu'il croit avoir.
 fn allure(ctx: &egui::Context) -> (egui::Theme, egui::Visuals) {
@@ -14,6 +15,30 @@ fn allure(ctx: &egui::Context) -> (egui::Theme, egui::Visuals) {
     })
     .drop_without_applying_deltas();
     vu.unwrap()
+}
+
+/// Ce que les écrans calculent à partir du thème : la ligne choisie d'une
+/// liste, l'insigne d'un serveur, une couleur venue d'ailleurs.
+fn les_teintes_calculees_se_lisent(choisi: Theme, visuals: &egui::Visuals) {
+    let base = |c: Color32| Couleur::rgb(c.r(), c.g(), c.b());
+    let contraste = |encre: Color32, fond: Color32| base(encre).contraste(base(fond));
+    if choisi != Theme::Sombre {
+        let choisie = courantes::BG_RAISED().blend(visuals.selection.bg_fill);
+        let c = contraste(visuals.selection.stroke.color, choisie);
+        assert!(c >= 4.4, "{choisi:?} : la ligne choisie à {c:.2}");
+    }
+    for graine in ["a", "b", "salon", "127.0.0.1", "Chez nous", "zz"] {
+        let encre = couleur::d_insigne(graine);
+        let c = contraste(encre, couleur::melanger(courantes::BG_RAISED(), encre, 0.20));
+        assert!(c >= 3.0, "{choisi:?} : l'insigne « {graine} » à {c:.2}");
+    }
+    for vive in [0xfff29a, 0x4ae8c5, 0xffffff, 0xb489c4, 0x59a9b6, 0xeeb5e8] {
+        let encre = theme::adapter(Color32::from_rgb((vive >> 16) as u8, (vive >> 8) as u8, vive as u8));
+        for fond in [courantes::BG_BASE(), courantes::BG_RAISED(), courantes::BG_SIDE()] {
+            let c = contraste(encre, fond);
+            assert!(c >= 4.4, "{choisi:?} : {vive:06x} à {c:.2}");
+        }
+    }
 }
 
 #[test]
@@ -34,6 +59,7 @@ fn un_theme_se_pose_partout_et_se_retire() {
         let (vu, visuals) = allure(&ctx);
         assert_eq!(vu == egui::Theme::Light, palette.clair);
         assert_eq!(visuals.dark_mode, !palette.clair);
+        les_teintes_calculees_se_lisent(choisi, &visuals);
 
         // Ce qui reste sombre le reste, menus compris, et tout revient après.
         theme::contexte_toujours_sombre(&ctx, || {

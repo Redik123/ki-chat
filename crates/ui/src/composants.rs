@@ -233,6 +233,12 @@ impl<'a> Bouton<'a> {
 
             let (bg, border, fg) = match self.variante {
                 // Bouton principal : fond plein, plus présent au survol.
+                // Grisé dans un thème clair, son encre blanche se perdait dans
+                // le vert délavé : il prend une teinte et l'encre d'accent.
+                Variante::Principal if !enabled && crate::theme::est_clair() => {
+                    let c = theme::ACCENT();
+                    (theme::translucide(c, 70), Stroke::NONE, theme::melanger(c, theme::TEXT_DIM(), 0.5))
+                }
                 Variante::Principal => {
                     let c = theme::ACCENT();
                     let base = if pressed {
@@ -271,7 +277,13 @@ impl<'a> Bouton<'a> {
                 }
             };
 
-            let alpha = if enabled { 1.0 } else { 0.45 };
+            let alpha = match (enabled, crate::theme::est_clair()) {
+                (true, _) => 1.0,
+                // En clair, estomper deux fois (egui le fait déjà dans un `Ui`
+                // désactivé) ne laissait rien à lire.
+                (false, true) => if self.actif { 1.0 } else { 0.7 },
+                (false, false) => 0.45,
+            };
             let painter = ui.painter();
             painter.rect(
                 rect,

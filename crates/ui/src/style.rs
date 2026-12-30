@@ -157,8 +157,11 @@ pub fn allure() -> egui::Visuals {
 
     // Sert au surlignage du texte, au remplissage des curseurs, et au
     // contour du champ de saisie qui a le focus — d'où l'accent.
+    // La ligne choisie d'une liste s'écrit en accent sur ce fond-là : plus
+    // léger hors du sombre d'origine, elle s'y lit mieux.
+    let d_origine = BG_BASE() == crate::jetons::en_egui(crate::theme::SOMBRE.bg_base);
     v.selection = Selection {
-        bg_fill: translucide(ACCENT(), 105),
+        bg_fill: translucide(ACCENT(), if d_origine { 105 } else { 62 }),
         stroke: Stroke::new(1.0_f32, ACCENT()),
     };
     v.hyperlink_color = INFO();

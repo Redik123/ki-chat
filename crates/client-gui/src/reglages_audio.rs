@@ -6,7 +6,7 @@ use ki_ui::typo::Texte;
 use ki_ui::jetons::{espace, texte};
 use std::time::Duration;
 
-use eframe::egui::{self, Color32, Pos2, RichText, Stroke, Vec2};
+use eframe::egui::{self, Pos2, RichText, Stroke, Vec2};
 
 use crate::icons::Icon;
 use crate::audio::ReglagesAudio;
