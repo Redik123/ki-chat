@@ -12,7 +12,7 @@ use ki_ui::jetons::{espace, marge, rayon, texte};
 use ki_ui::liste::Liste;
 
 use crate::{
-    icons, images, jeux_fiche, jeux_ui, medias, porte_ui, prendre_echap, safe_name, theme, ui, visionneuse, KiApp,
+    icons, images, jeux_fiche, jeux_ui, medias, porte_ui, prendre_echap, safe_name, soiree_carte, soiree_ui, theme, ui, visionneuse, KiApp,
     COMPTES_TUS_MAX, PIED_MARGE,
 };
 use crate::formats::{date_complete, day_key, day_label, format_time, shorten};
@@ -34,6 +34,7 @@ pub(crate) fn clean_record(mut record: ChatRecord) -> ChatRecord {
     record.reply_to = record.reply_to.map(clean_reply);
     record.reactions.retain(|r| ki_protocol::clean_emoji(&r.emoji).is_some());
     record.partie = record.partie.and_then(clean_partie);
+    record.soiree = record.soiree.and_then(|s| soiree_ui::nettoyer(*s)).map(Box::new);
     record
 }
 
@@ -125,6 +126,8 @@ pub(crate) enum MessageAction {
     /// « Rejoindre » sur une fiche d'invitation : la partie, et son salon vocal
     /// si on le veut.
     RejoindreUnJeu { partie: u64, vocal: bool },
+    /// Un clic sur la carte d'une soirée.
+    Soiree(soiree_carte::Geste),
 }
 
 /// Séparateur de journée dans la conversation.
@@ -241,6 +244,10 @@ pub(crate) struct MessageRow<'a> {
     /// La fiche d'une invitation à jouer : elle remplace le texte, qui dit la
     /// même chose à ceux qui ne la voient pas.
     pub(crate) fiche: Option<jeux_fiche::Fiche>,
+    /// La carte d'une soirée prévue, à la place du texte elle aussi.
+    pub(crate) soiree: Option<soiree_carte::Carte>,
+    /// « Modifier » a un sens ici, pour moi.
+    pub(crate) modifiable: bool,
 }
 
 pub(crate) fn message_block(
@@ -248,7 +255,7 @@ pub(crate) fn message_block(
     row: MessageRow<'_>,
     previews: &mut images::Previews,
 ) -> MessageAction {
-    let MessageRow { msg, with_header, photo, color, membres, moi, moi_id, fiche } = row;
+    let MessageRow { msg, with_header, photo, color, membres, moi, moi_id, fiche, soiree, modifiable } = row;
     const GUTTER: f32 = 36.0;
     let bg_slot = ui.painter().add(egui::Shape::Noop);
     let mut action = MessageAction::Rien;
@@ -301,6 +308,14 @@ pub(crate) fn message_block(
                     }
                 }
                 match (&msg.partie, &fiche) {
+                    _ if soiree.is_some() => {
+                        let geste = ui.push_id(("soiree", msg.ts), |ui| {
+                            soiree.as_ref().and_then(|s| soiree_carte::dessiner(ui, s, chrono::Local::now()))
+                        });
+                        if let Some(geste) = geste.inner {
+                            action = MessageAction::Soiree(geste);
+                        }
+                    }
                     (Some(carte), Some(fiche)) => {
                         let choix = ui.push_id(("fiche", msg.ts), |ui| jeux_fiche::dessiner(ui, fiche)).inner;
                         if let Some(vocal) = choix {
@@ -309,7 +324,7 @@ pub(crate) fn message_block(
                     }
                     _ => message_body(ui, &msg.text, membres, moi, (msg.user_id, msg.ts)),
                 }
-                if msg.edited {
+                if msg.edited && soiree.is_none() {
                     ui.label(Texte::Minuscule.riche(ui, "(modifié)"));
                 }
                 // Les images partagées s'affichent sous le message. Sans
@@ -393,8 +408,7 @@ pub(crate) fn message_block(
                 TEXT_FAINT,
             );
         }
-        // Une fiche ne se modifie pas : son texte ne se voit pas ici.
-        if let Some(geste) = barre_d_actions(ui, row, moi_id == Some(msg.user_id) && msg.partie.is_none()) {
+        if let Some(geste) = barre_d_actions(ui, row, modifiable) {
             action = geste;
         }
         // Clic droit n'importe où sur le message : son menu. Détecté à la
@@ -1411,6 +1425,7 @@ impl KiApp {
         let moi_id = self.session.my_id;
         let vocal_permis = self.can(ki_protocol::perm::CONNECT_VOICE);
         let modere = self.can(ki_protocol::perm::KICK);
+        let droits = self.droits_de_soiree();
         // Les images des jeux dont une fiche se voit, et qui ne sont pas là.
         let mut images_de_jeux: Vec<String> = Vec::new();
         // PageHaut, PageBas, Échap : lus ici, la saisie étant déjà passée.
@@ -1548,6 +1563,12 @@ impl KiApp {
                     if let Some(f) = fiche.as_ref().filter(|f| f.image.is_none()) {
                         images_de_jeux.push(f.jeu.clone());
                     }
+                    // Une fiche ne se modifie pas : son texte ne se voit pas
+                    // ici. Une soirée se change, par son formulaire.
+                    let modifiable = match &msg.soiree {
+                        Some(_) => droits.peut_changer(msg),
+                        None => moi_id == Some(msg.user_id) && msg.partie.is_none(),
+                    };
                     let action = message_block(
                         ui,
                         MessageRow {
@@ -1559,6 +1580,8 @@ impl KiApp {
                             moi: moi.as_deref(),
                             moi_id,
                             fiche,
+                            soiree: msg.soiree.as_ref().zip(regard.as_ref()).map(|(s, regard)| regard.soiree(s)),
+                            modifiable,
                         },
                         previews,
                     );
@@ -1605,8 +1628,10 @@ impl KiApp {
                     }
                 }
                 MessageAction::Modifier => {
-                    if let Some(msg) = self.message_du_fil(message) {
-                        self.commencer_edition(&msg);
+                    match self.message_du_fil(message) {
+                        Some(msg) if msg.soiree.is_some() => self.changer_la_soiree(&msg),
+                        Some(msg) => self.commencer_edition(&msg),
+                        None => {}
                     }
                 }
                 MessageAction::Enregistrer(url) => self.enregistrer_fichier(ui.ctx(), &url),
@@ -1623,6 +1648,7 @@ impl KiApp {
                 MessageAction::RejoindreUnJeu { partie, vocal } => {
                     self.executer_jeux(Action::Rejoindre { partie, vocal }, &ui.ctx().clone());
                 }
+                MessageAction::Soiree(geste) => self.geste_de_soiree(message, geste),
                 MessageAction::Rien => {}
             }
         }
@@ -1824,9 +1850,16 @@ impl KiApp {
                     // un bouton qui échoue n'apprend rien.
                     if Some(msg.user_id) == self.session.my_id
                         && msg.partie.is_none()
+                        && msg.soiree.is_none()
                         && ui::Bouton::new("Modifier").icone(Icon::Pencil).largeur(largeur).show(ui).clicked()
                     {
                         self.commencer_edition(&msg);
+                        fermer = true;
+                    }
+                    if self.droits_de_soiree().peut_changer(&msg)
+                        && ui::Bouton::new("Modifier la soirée").icone(Icon::Pencil).largeur(largeur).show(ui).clicked()
+                    {
+                        self.changer_la_soiree(&msg);
                         fermer = true;
                     }
                     // Une fiche : fermer sa partie, pour qui l'héberge ou modère.

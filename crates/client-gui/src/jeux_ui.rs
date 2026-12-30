@@ -109,6 +109,11 @@ impl Jeux {
         self.biblio.fiches().len()
     }
 
+    /// Le nom de tous les jeux que je connais.
+    pub(crate) fn noms(&self) -> impl Iterator<Item = String> + '_ {
+        self.biblio.fiches().iter().map(|f| f.jeu.nom.clone())
+    }
+
     /// Le jeu ouvert d'ici : de quoi dire aux autres à quoi je joue.
     pub(crate) fn nom_du_jeu_ouvert(&self) -> Option<&str> {
         self.ouvert.as_ref().map(|o| o.nom.as_str())
@@ -226,7 +231,7 @@ pub(crate) struct Regard<'a> {
 }
 
 impl Regard<'_> {
-    fn personne(&self, id: UserId) -> Personne {
+    pub(crate) fn personne(&self, id: UserId) -> Personne {
         Personne { nom: nom_du_membre(self.membres, id), photo: self.photos.get(&id).map(|(_, t)| t.clone()) }
     }
 
