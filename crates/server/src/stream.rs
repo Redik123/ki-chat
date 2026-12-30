@@ -1819,6 +1819,8 @@ mod tests {
         const TAILLE: usize = 60 * 1024;
 
         let s = serveur("quatre-streams");
+        // Le banc n'ouvre que le relais : le battement se lance à part.
+        tokio::spawn(boucle(s.state.clone()));
         let mut spectateur = Membre::entrer(s.addr, "spectateur").await;
         spectateur.dire(&ClientMsg::JoinVoice { channel: 101, password: None }).await;
         let mut streamers = Vec::new();
