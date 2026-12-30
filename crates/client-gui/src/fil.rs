@@ -131,6 +131,8 @@ pub(crate) enum MessageAction {
 pub(crate) fn day_separator(ui: &mut egui::Ui, label: &str) {
     ui.add_space(espace::XL);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), Sense::hover());
+    // Avant de sortir : hors de vue, la hauteur doit rester la même.
+    ui.add_space(espace::S);
     if !ui.is_rect_visible(rect) {
         return;
     }
@@ -164,7 +166,6 @@ pub(crate) fn day_separator(ui: &mut egui::Ui, label: &str) {
         galley,
         TEXT_FAINT(),
     );
-    ui.add_space(espace::S);
 }
 
 /// « — nouveaux messages — » : le même dessin qu'un changement de jour, à
@@ -194,6 +195,8 @@ pub(crate) enum CleFil {
 pub(crate) fn separateur_nouveaux(ui: &mut egui::Ui) {
     ui.add_space(espace::L);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), Sense::hover());
+    // Avant de sortir : hors de vue, la hauteur doit rester la même.
+    ui.add_space(espace::XS);
     if !ui.is_rect_visible(rect) {
         return;
     }
@@ -213,7 +216,6 @@ pub(crate) fn separateur_nouveaux(ui: &mut egui::Ui) {
         stroke,
     );
     painter.galley(egui::pos2(rect.center().x - half, y - galley.size().y / 2.0), galley, ACCENT());
-    ui.add_space(espace::XS);
 }
 
 /// Un message : en-tête (avatar + pseudo + heure) si c'est le premier du
@@ -1886,5 +1888,36 @@ mod tests {
         assert_eq!(libelle_redescendre(0), "Revenir en bas");
         assert_eq!(libelle_redescendre(1), "1 nouveau message");
         assert_eq!(libelle_redescendre(12), "12 nouveaux messages");
+    }
+
+    /// Le fil mesure un message sans le montrer avant de le poser : ce qui
+    /// n'a pas la même hauteur dans les deux cas le fait trembler, d'une
+    /// image à l'autre, tant qu'il est en haut de l'écran.
+    #[test]
+    fn un_filet_a_la_meme_hauteur_mesure_et_montre() {
+        fn hauteur(montrer: bool, filet: fn(&mut egui::Ui)) -> f32 {
+            let ctx = egui::Context::default();
+            ki_ui::style::installer(&ctx);
+            let mut h = 0.0;
+            for _ in 0..2 {
+                let entree = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(600.0, 400.0))),
+                    ..Default::default()
+                };
+                let mut fin = ctx.run_ui(entree, |ui| {
+                    let cadre = egui::UiBuilder::new().max_rect(ui.max_rect());
+                    let mut enfant = ui.new_child(if montrer { cadre } else { cadre.invisible() });
+                    filet(&mut enfant);
+                    h = enfant.min_rect().height();
+                });
+                fin.textures_delta.clear();
+            }
+            h
+        }
+        let filets: [(&str, fn(&mut egui::Ui)); 2] =
+            [("nouveaux messages", separateur_nouveaux), ("changement de jour", |ui| day_separator(ui, "Aujourd'hui"))];
+        for (nom, filet) in filets {
+            assert_eq!(hauteur(false, filet), hauteur(true, filet), "« {nom} »");
+        }
     }
 }
