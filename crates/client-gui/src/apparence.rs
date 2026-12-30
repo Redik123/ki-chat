@@ -314,8 +314,8 @@ impl KiApp {
                     ui,
                     ui::Ton::Info,
                     &format!(
-                        "Le thème {} est mis pour tout le monde en ce moment. Le tien reviendra après : \
-                         tu peux déjà le choisir ici.",
+                        "Le thème {} est mis pour tout le monde en ce moment. \
+                         Celui que tu choisis ici reviendra après.",
                         impose.nom()
                     ),
                 );
