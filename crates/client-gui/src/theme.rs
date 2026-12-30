@@ -26,9 +26,14 @@ pub use ki_ui::jetons::couleur::{melanger as mix, pour_pseudo as color_for, tran
 /// le plus difficile d'entre eux, teinte gardée ; une couleur déjà lisible ne bouge pas.
 pub fn member_color(color: Option<u32>, username: &str) -> Color32 {
     match color {
-        Some(rgb) => ki_ui::jetons::couleur::lisible_sur(Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8), ki_ui::theme::fond_exigeant()),
+        Some(rgb) => ki_ui::jetons::couleur::lisible_sur(couleur_choisie(rgb), ki_ui::theme::fond_exigeant()),
         None => color_for(username),
     }
+}
+
+/// La couleur d'un rôle telle que le serveur la garde, sans la rendre lisible.
+pub fn couleur_choisie(rgb: u32) -> Color32 {
+    Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
 /// L'allure de ki-chat — polices, palette, espacements, thème sombre —,

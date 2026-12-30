@@ -487,15 +487,7 @@ impl KiApp {
             ui::field_label(ui, "Thème pour tout le monde");
             let actuel = self.session.theme_impose.as_deref();
             let mut choix = actuel;
-            egui::ComboBox::from_id_salt("theme_impose")
-                .width(240.0)
-                .selected_text(CHOIX.iter().find(|(cle, _)| *cle == choix).map_or("Aucun", |(_, nom)| *nom))
-                .show_ui(ui, |ui| {
-                    for (cle, nom) in CHOIX {
-                        ui.selectable_value(&mut choix, cle, nom);
-                    }
-                });
-            if choix != actuel {
+            if ui::segmente(ui, &mut choix, &CHOIX) {
                 to_send.push(ClientMsg::AdminSetTheme { theme: choix.map(str::to_string) });
             }
             ui::hint(ui, "Tout le monde l'aura tant que tu le laisses. Chacun retrouve son thème ensuite.");
@@ -1602,10 +1594,7 @@ impl KiApp {
                             name: role.name.clone(),
                             // Celle du serveur, pas celle qu'on lit ici : foncée
                             // pour un thème clair, elle serait enregistrée ainsi.
-                            color: role.color.map_or_else(
-                                || theme::color_for(&role.name),
-                                |rgb| egui::Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8),
-                            ),
+                            color: role.color.map_or_else(|| theme::color_for(&role.name), theme::couleur_choisie),
                             colored: role.color.is_some(),
                             rank: role.rank,
                             rank_saved: Some(role.rank),
