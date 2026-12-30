@@ -1,5 +1,5 @@
 //! L'allure des applis ki-* : polices, palette, tailles de texte,
-//! espacements, thème sombre, appliqués au contexte egui en un appel —
+//! espacements, thème en cours, appliqués au contexte egui en un appel —
 //! `ki_ui::style::installer(ctx)` à la création de la fenêtre.
 
 use std::sync::Arc;
@@ -21,7 +21,7 @@ pub fn installer(ctx: &egui::Context) {
     install_fonts(ctx);
 
     let mut style = (*ctx.global_style()).clone();
-    style.visuals = visuals();
+    style.visuals = allure();
     style.text_styles = text_styles();
 
     let s = &mut style.spacing;
@@ -50,25 +50,53 @@ pub fn installer(ctx: &egui::Context) {
 
     style.interaction.tooltip_delay = 0.35;
     style.interaction.selectable_labels = true;
-    // egui 0.35 a doublé la durée de ses animations (0,2 s) : on garde la
-    // vivacité d'avant.
-    style.animation_time = 0.1;
+    style.animation_time = duree_des_transitions();
 
     // Depuis egui 0.34, Ctrl+Q ferme l'application. Pas ici : c'est une
     // touche qu'on frôle en écrivant, et ki-chat se quitte par sa croix ou
     // par le menu de son icône. (Sous macOS, le menu natif garde Cmd+Q.)
     ctx.options_mut(|o| o.quit_shortcuts.clear());
 
-    // Le client n'a qu'un thème, celui-ci : ses couleurs sont des
-    // constantes, peintes partout. Or egui suit par défaut le thème du
-    // système, et `set_style` ne règle que le thème courant — chez qui a
-    // Windows en clair, les widgets passaient en clair pendant que les
-    // tuiles, les tableaux et les graphiques gardaient leurs couleurs
-    // sombres : du texte blanc sur du blanc. On impose donc le sombre, et
-    // l'on remplit les deux cases pour ne dépendre d'aucun ordre.
-    ctx.set_theme(egui::ThemePreference::Dark);
+    // C'est `crate::theme` qui commande, pas Windows. Or egui suit par
+    // défaut le thème du système, et `set_style` ne règle que le thème
+    // courant — chez qui a Windows en clair, les widgets passaient en clair
+    // pendant que les tuiles, les tableaux et les graphiques gardaient leurs
+    // couleurs sombres : du texte blanc sur du blanc. On impose donc le
+    // nôtre, et l'on remplit les deux cases pour ne dépendre d'aucun ordre.
+    ctx.set_theme(preference());
     ctx.set_style_of(egui::Theme::Dark, style.clone());
     ctx.set_style_of(egui::Theme::Light, style);
+}
+
+/// Remet l'allure d'egui d'accord avec le thème et le réglage des animations
+/// du moment, sans toucher au reste du style (la taille du texte de la
+/// barre, les espacements). [`crate::theme::poser`] s'en charge.
+pub fn rafraichir(ctx: &egui::Context) {
+    ctx.set_theme(preference());
+    ctx.all_styles_mut(|style| {
+        style.visuals = allure();
+        style.animation_time = duree_des_transitions();
+    });
+}
+
+/// Clair ou sombre, pour egui : il en déduit la barre de titre de chacune
+/// des fenêtres.
+fn preference() -> egui::ThemePreference {
+    if crate::theme::est_clair() {
+        egui::ThemePreference::Light
+    } else {
+        egui::ThemePreference::Dark
+    }
+}
+
+/// egui 0.35 a doublé la durée de ses animations (0,2 s) : on garde la
+/// vivacité d'avant. Sans animation, on arrive tout de suite.
+fn duree_des_transitions() -> f32 {
+    if crate::mouvement::reduit() {
+        0.0
+    } else {
+        0.1
+    }
 }
 
 /// Ajoute Hack à la famille proportionnelle.
@@ -110,8 +138,9 @@ fn text_styles() -> std::collections::BTreeMap<TextStyle, FontId> {
     .into()
 }
 
-fn visuals() -> egui::Visuals {
-    let mut v = egui::Visuals::dark();
+/// Les couleurs d'egui dans le thème en cours.
+pub fn allure() -> egui::Visuals {
+    let mut v = if crate::theme::est_clair() { egui::Visuals::light() } else { egui::Visuals::dark() };
 
     v.panel_fill = BG_BASE;
     v.window_fill = BG_RAISED;

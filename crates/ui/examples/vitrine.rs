@@ -19,8 +19,13 @@ use ki_ui::tableau::{Colonne, Tableau};
 fn main() -> eframe::Result {
     // Le mouchard de ki-ui parle au journal : on le veut dans le terminal.
     let _ = tracing_subscriber::fmt().try_init();
+    let mut fenetre = egui::ViewportBuilder::default().with_inner_size([1100.0, 860.0]).with_title("Vitrine ki-ui");
+    if std::env::var_os("VITRINE_CAPTURE").is_some() {
+        // Personne ne regarde : loin des écrans, sans prendre le clavier.
+        fenetre = fenetre.with_position([-12000.0, -12000.0]).with_taskbar(false).with_active(false);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 860.0]).with_title("Vitrine ki-ui"),
+        viewport: fenetre,
         ..Default::default()
     };
     eframe::run_native(
@@ -70,7 +75,8 @@ struct Capture {
 impl eframe::App for Vitrine {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // Les vumètres et le sablier bougent : une image par 30 ms.
-        let temps = ui.input(|i| i.time);
+        // En capture, l'heure est arrêtée : deux photos se comparent.
+        let temps = if self.capture.is_some() { 1.0 } else { ui.input(|i| i.time) };
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
         let niveau = ((temps * 1.7).sin() * 0.5 + 0.5) as f32;
 
