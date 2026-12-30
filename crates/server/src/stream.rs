@@ -39,6 +39,15 @@
 //! que personne ne voit. Un battement, quatre fois par seconde, prend ces
 //! décisions même quand rien n'arrive du streamer.
 //!
+//! # Plusieurs streams à la fois (0.2.9)
+//!
+//! Un spectateur est rangé par stream : en regarder quatre, c'est être quatre
+//! fois spectateur, avec quatre files et quatre placements, sur une seule
+//! connexion. Pour chacun, il dit comment il l'affiche
+//! ([`Streams::affichage`]) : en petit, la qualité basse lui suffit — il y
+//! passe sans que l'image s'interrompe, à la prochaine trame clé de l'autre
+//! qualité — ; caché, plus une image ne part, le son continue.
+//!
 //! # La connexion du streamer
 //!
 //! Le palier ne regardait que les spectateurs. Un streamer dont la liaison
@@ -56,9 +65,9 @@ use std::time::{Duration, Instant};
 
 use ki_protocol::{ChannelId, MediaHeader, StreamMeta, UserId};
 
-/// Deux diffusions au plus par salon (v1) : au-delà, plus personne ne sait
-/// quel écran regarder, et la liaison montante du serveur non plus.
-const MAX_PAR_SALON: usize = 2;
+/// Les diffusions d'un salon, au plus. Deux jusqu'à 0.2.8 : on n'en regardait
+/// qu'une à la fois.
+const MAX_PAR_SALON: usize = ki_protocol::STREAMS_PAR_SALON;
 
 /// Le débit qu'un streamer peut annoncer : il sert de plafond aux paliers et
 /// de base aux calculs de débit, et venait du client sans borne. Voir
@@ -123,6 +132,12 @@ const PLANCHER_HAUTE_MAX: u32 = 8000;
 /// suit le débit chez le streamer (1080p30 dès 3500, 720p30 à 1500, 480p30
 /// à 700, 360p30 en dessous).
 const PALIERS_BASSE: [u32; 7] = [5000, 3500, 2500, 1500, 1000, 700, 450];
+/// Le débit de la basse quand elle ne sert qu'à de petites images : du 720p
+/// à 30 i/s, plus que ce qu'une case de mosaïque montre.
+const BASSE_PETITE: u32 = 2500;
+/// Deux vignettes d'un même stream, au plus près. Le client en envoie une
+/// toutes les [`ki_protocol::VIGNETTE_STREAM_PAS_S`] secondes.
+const VIGNETTE_PAS: Duration = Duration::from_secs(5);
 /// Sans spectateur en basse depuis ce délai, elle s'éteint.
 const BASSE_INUTILE: Duration = Duration::from_secs(10);
 /// Demandée, la basse doit arriver dans ce délai — sinon le streamer ne sait
@@ -207,6 +222,58 @@ struct Viewer {
     /// compte quand elle revient — deux secondes sur les trois dernières —,
     /// pas pour un hoquet.
     historique: u8,
+    /// Il l'affiche en petit : la basse lui suffit.
+    petit: bool,
+    /// Il est en basse pour cette raison-là, et non parce que sa connexion ne
+    /// suit pas : agrandi, il revient en haute sans attendre d'essai.
+    par_taille: bool,
+    /// Personne ne voit l'image chez lui : plus une trame ne part.
+    cache: bool,
+    /// En route vers l'autre qualité (vrai : la basse). Celle d'avant
+    /// continue jusqu'à sa première trame clé : l'image ne s'arrête pas.
+    passage: Option<bool>,
+}
+
+impl Viewer {
+    /// Il lui faut la haute : il la regarde, ou il y va.
+    fn veut_haute(&self) -> bool {
+        !self.cache && (!self.basse || self.passage == Some(false))
+    }
+
+    /// Il lui faut la basse, de même.
+    fn veut_basse(&self) -> bool {
+        !self.cache && (self.basse || self.passage == Some(true))
+    }
+
+    /// La première trame clé de la qualité attendue est là : il y est.
+    fn arriver(&mut self, basse: bool) {
+        self.passage = None;
+        self.basse = basse;
+        self.par_taille = basse;
+        self.en_essai = false;
+        self.depuis = Instant::now();
+        self.essai_le = self.depuis + self.attente_essai;
+    }
+}
+
+/// La dernière petite image d'une diffusion — en mémoire seulement, elle
+/// s'oublie avec elle.
+struct Vignette {
+    image: String,
+    version: u64,
+    recue: Instant,
+}
+
+/// Où va un spectateur d'après la taille à laquelle il affiche le stream
+/// (`Some(vrai)` : la basse), `None` s'il est bien là où il est.
+/// `basse_ouverte` : la basse peut l'accueillir. Seul celui que sa taille y a
+/// mis en revient par sa taille.
+fn placer_par_taille(petit: bool, basse: bool, par_taille: bool, basse_ouverte: bool) -> Option<bool> {
+    match (petit, basse) {
+        (true, false) if basse_ouverte => Some(true),
+        (false, true) if par_taille => Some(false),
+        _ => None,
+    }
 }
 
 /// Une diffusion en cours.
@@ -234,6 +301,7 @@ struct Live {
     /// Les derniers spectateurs annoncés au salon, triés — `None` : pas
     /// encore annoncés (même personne : le streamer doit le lire).
     spectateurs_annonces: Option<Vec<UserId>>,
+    vignette: Option<Vignette>,
 }
 
 /// Le palier de débit de la qualité haute : ce que le serveur demande au
@@ -610,8 +678,13 @@ fn mesurer(live: &mut Live) -> Issue {
             live.basse.kbps = None;
             live.basse.demandee_le = None;
             live.basse.panne_jusqu = Some(maintenant + BASSE_PANNE);
-            for v in live.viewers.values_mut().filter(|v| v.basse) {
+            for v in live.viewers.values_mut() {
+                v.passage = None;
+                if !v.basse {
+                    continue;
+                }
                 v.basse = false;
+                v.par_taille = false;
                 v.en_essai = false;
                 v.depuis = maintenant;
                 v.needs_idr.store(true, Ordering::Relaxed);
@@ -624,18 +697,45 @@ fn mesurer(live: &mut Live) -> Issue {
     //    basse, et que sa propre liaison ne sature pas (alors ce ne sont
     //    pas les spectateurs qui coincent).
     let basse_possible = live.couches && plafond > 0 && live.basse.panne_jusqu.is_none_or(|t| maintenant >= t);
+
+    //    D'abord la taille à laquelle chacun l'affiche. La basse s'ajoute à
+    //    ce qui monte du streamer : une liaison déjà bridée ne la porte en
+    //    plus que si personne n'a besoin de la haute.
+    let haute_utile = live.viewers.values().any(|v| v.veut_haute() && !v.petit);
+    let montant_libre = !montant_sature && live.montant.palier >= plafond;
+    let basse_ouverte = basse_possible && (live.basse.kbps.is_some() || montant_libre || !haute_utile);
+    for (user, v) in live.viewers.iter_mut() {
+        if v.cache || !v.couches {
+            continue;
+        }
+        v.passage = placer_par_taille(v.petit, v.basse, v.par_taille, basse_ouverte);
+        if v.passage == Some(true) && live.basse.kbps.is_none() {
+            // Qui suit part au débit d'une petite image ; qui sature, sous
+            // ce qu'il avale.
+            let max = max_basse(live.palier.courant.min(live.montant.palier)).min(BASSE_PETITE);
+            live.basse.kbps = Some(match avales.get(user) {
+                Some(a) if a.sature => palier_initial_basse(a.kbps, max),
+                _ => max,
+            });
+            live.basse.demandee_le = Some(maintenant);
+            live.basse.derniere_montee = maintenant;
+        }
+    }
+
     if basse_possible && !montant_sature {
         let plancher = plancher_haute(plafond);
         let haute = live.palier.courant.min(live.montant.palier);
         let mut un_essai = false;
         for (user, v) in live.viewers.iter_mut() {
-            let Some(a) = avales.get(user).copied() else { continue };
-            match placer(a, v.couches, v.basse, plancher, maintenant >= v.essai_le) {
+            let Some(a) = avales.get(user).copied().filter(|_| !v.cache) else { continue };
+            match placer(a, v.couches, v.basse, plancher, !v.petit && maintenant >= v.essai_le) {
                 Some(Mouvement::VersBasse) => {
                     if v.en_essai {
                         v.attente_essai = (v.attente_essai * 2).min(ESSAI_MAX);
                     }
                     v.basse = true;
+                    v.par_taille = false;
+                    v.passage = None;
                     v.en_essai = false;
                     v.depuis = maintenant;
                     v.essai_le = maintenant + v.attente_essai;
@@ -652,6 +752,8 @@ fn mesurer(live: &mut Live) -> Issue {
                         a.kbps
                     );
                 }
+                // Il y va déjà : sa taille l'y renvoie.
+                Some(Mouvement::VersHaute) if v.passage.is_some() => {}
                 Some(Mouvement::VersHaute) if !un_essai => {
                     // Un essai par seconde au plus : deux spectateurs qui
                     // saturent ensemble ne se départageraient pas.
@@ -678,7 +780,7 @@ fn mesurer(live: &mut Live) -> Issue {
     let hautes: Vec<Avale> = live
         .viewers
         .iter()
-        .filter(|(_, v)| !v.basse)
+        .filter(|(_, v)| !v.basse && !v.cache)
         .filter_map(|(u, _)| avales.get(u).copied())
         .collect();
     if hautes.is_empty() {
@@ -697,13 +799,14 @@ fn mesurer(live: &mut Live) -> Issue {
     let basses: Vec<Avale> = live
         .viewers
         .iter()
-        .filter(|(_, v)| v.basse)
+        .filter(|(_, v)| v.basse && !v.cache)
         .filter_map(|(u, _)| avales.get(u).copied())
         .collect();
-    if live.viewers.values().any(|v| v.basse) {
+    if live.viewers.values().any(Viewer::veut_basse) {
         live.basse.sans_spectateur = None;
         if let Some(k) = live.basse.kbps {
-            let max = max_basse(haute);
+            let que_des_petites = live.viewers.values().filter(|v| v.veut_basse()).all(|v| v.petit);
+            let max = max_basse(haute).min(if que_des_petites { BASSE_PETITE } else { u32::MAX });
             let echelle: Vec<u32> = PALIERS_BASSE.iter().copied().filter(|p| *p <= max).collect();
             let mut k = k.min(max);
             if let Some(n) = prochain_palier_sur(&echelle, k, &basses, live.basse.derniere_montee.elapsed()) {
@@ -724,7 +827,7 @@ fn mesurer(live: &mut Live) -> Issue {
     // 7. Le budget, dit au streamer s'il a changé. Personne en haute : elle
     //    ne part plus (0) — seulement vers un streamer qui le comprend, un
     //    client d'avant y lirait un palier.
-    let personne_en_haute = !live.viewers.values().any(|v| !v.basse);
+    let personne_en_haute = !live.viewers.values().any(Viewer::veut_haute);
     let budget = Budget {
         haute: if live.couches && personne_en_haute { 0 } else { haute },
         basse: live.basse.kbps.filter(|_| live.couches),
@@ -810,7 +913,7 @@ impl Streams {
             .filter(|l| l.channel == channel)
             .count();
         if dans_le_salon >= MAX_PAR_SALON {
-            return Err("deux diffusions tournent déjà dans ce salon");
+            return Err("quatre diffusions tournent déjà dans ce salon");
         }
         let id = inner.next_id;
         inner.next_id = inner.next_id.wrapping_add(1).max(1);
@@ -831,6 +934,7 @@ impl Streams {
                 montant: Montant::neuf(reglage),
                 annonce: Budget { haute: demande, basse: None, montant: false },
                 spectateurs_annonces: None,
+                vignette: None,
             },
         );
         Ok(id)
@@ -985,6 +1089,10 @@ impl Streams {
                 essai_le: maintenant + ESSAI_PREMIER,
                 attente_essai: ESSAI_PREMIER,
                 historique: 0,
+                petit: false,
+                par_taille: false,
+                cache: false,
+                passage: None,
             },
         );
         let ask = live.last_idr_ask.elapsed() >= IDR_COOLDOWN;
@@ -995,6 +1103,49 @@ impl Streams {
         // suspendue (personne ne la regardait), elle doit repartir.
         live.palier.derniere_mesure = Instant::now() - Duration::from_secs(1);
         Ok((live.key_hex.clone(), live.meta, ask, live.streamer))
+    }
+
+    /// Comment ce spectateur affiche ce stream : en petit, ou plus du tout.
+    /// Le prochain battement en tire les conséquences.
+    pub fn affichage(&self, stream_id: u32, user: UserId, petit: bool, cache: bool) {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(live) = inner.by_id.get_mut(&stream_id) else { return };
+        let Some(v) = live.viewers.get_mut(&user) else { return };
+        if (v.petit, v.cache) == (petit, cache) {
+            return;
+        }
+        if v.cache && !cache {
+            // Il a manqué des trames : il repart d'une trame clé, et rien de
+            // ce qu'on mesurait avant ne le décrit plus.
+            v.needs_idr.store(true, Ordering::Relaxed);
+            v.depuis = Instant::now();
+            v.historique = 0;
+        }
+        v.petit = petit;
+        v.cache = cache;
+        live.palier.derniere_mesure = Instant::now() - Duration::from_secs(1);
+    }
+
+    /// La petite image que le streamer donne de sa diffusion. Faux : il ne
+    /// diffuse pas, ou il en donne trop souvent. L'appelant l'a vérifiée
+    /// ([`ki_protocol::check_vignette_stream`]).
+    pub fn poser_vignette(&self, streamer: UserId, image: String) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(live) = inner.by_id.values_mut().find(|l| l.streamer == streamer) else { return false };
+        if live.vignette.as_ref().is_some_and(|v| v.recue.elapsed() < VIGNETTE_PAS) {
+            return false;
+        }
+        let version = live.vignette.as_ref().map_or(0, |v| v.version) + 1;
+        live.vignette = Some(Vignette { image, version, recue: Instant::now() });
+        true
+    }
+
+    /// La vignette d'un stream, pour qui est dans le salon vocal `salon` : la
+    /// même condition que pour regarder. `None` aussi s'il a déjà la dernière.
+    pub fn vignette(&self, stream_id: u32, salon: Option<ChannelId>, depuis: u64) -> Option<(String, u64)> {
+        let inner = self.inner.lock().unwrap();
+        let live = inner.by_id.get(&stream_id).filter(|l| salon == Some(l.channel))?;
+        live.vignette.as_ref().filter(|v| v.version > depuis).map(|v| (v.image.clone(), v.version))
     }
 
     /// Un datagramme de son du jeu arrive du streamer : vers chaque
@@ -1074,7 +1225,13 @@ impl Streams {
 
         let mut ask = false;
         let mut partis: Vec<UserId> = Vec::new();
-        for (user, v) in live.viewers.iter() {
+        for (user, v) in live.viewers.iter_mut() {
+            if v.cache {
+                continue;
+            }
+            if header.idr && v.passage == Some(basse) {
+                v.arriver(basse);
+            }
             // Chacun sa qualité.
             if v.basse != basse {
                 continue;
@@ -1196,8 +1353,12 @@ pub async fn boucle(state: Arc<crate::state::AppState>) {
 /// celles qu'attendent des spectateurs — au plus une par demi-seconde et
 /// par qualité, et jamais pour une basse éteinte.
 fn finir(live: &mut Live, issue: &mut Issue) {
-    let attend_haute = live.viewers.values().any(|v| !v.basse && v.needs_idr.load(Ordering::Relaxed));
-    let attend_basse = live.viewers.values().any(|v| v.basse && v.needs_idr.load(Ordering::Relaxed));
+    let attend = |basse: bool| {
+        live.viewers.values().any(|v| {
+            !v.cache && (v.passage == Some(basse) || (v.basse == basse && v.needs_idr.load(Ordering::Relaxed)))
+        })
+    };
+    let (attend_haute, attend_basse) = (attend(false), attend(true));
     issue.ask_haute = (issue.ask_haute || attend_haute) && demander_idr(&mut live.last_idr_ask);
     issue.ask_basse = (issue.ask_basse || attend_basse)
         && live.basse.kbps.is_some()
@@ -1589,20 +1750,180 @@ mod tests {
     }
 
     #[test]
-    fn un_stream_par_compte_et_deux_par_salon() {
+    fn un_stream_par_compte_et_quatre_par_salon() {
         let s = Streams::new();
         let a = s.start(1, 10, "k1".into(), meta(), true).unwrap();
         // Idempotent : le même compte retrouve SON stream.
         assert_eq!(s.start(1, 10, "k1bis".into(), meta(), true).unwrap(), a);
-        let _b = s.start(2, 10, "k2".into(), meta(), false).unwrap();
-        // Troisième diffusion du salon : refusée.
-        assert!(s.start(3, 10, "k3".into(), meta(), true).is_err());
+        for autre in 2..=4 {
+            s.start(autre, 10, format!("k{autre}"), meta(), false).unwrap();
+        }
+        // Cinquième diffusion du salon : refusée.
+        assert!(s.start(5, 10, "k5".into(), meta(), true).is_err());
         // Mais un autre salon a son propre quota.
-        assert!(s.start(3, 11, "k3".into(), meta(), true).is_ok());
+        assert!(s.start(5, 11, "k5".into(), meta(), true).is_ok());
         // L'arrêt libère la place.
         assert_eq!(s.stop_by_user(1), Some(a));
-        assert!(s.start(4, 10, "k4".into(), meta(), true).is_ok());
+        assert!(s.start(6, 10, "k6".into(), meta(), true).is_ok());
         assert_eq!(s.stream_of(1), None);
+    }
+
+    /// En petit, la basse ; agrandi, la haute — sauf pour qui est en basse
+    /// parce que sa connexion ne suit pas : lui attend son essai.
+    #[test]
+    fn la_taille_affichee_choisit_la_qualite() {
+        assert_eq!(placer_par_taille(true, false, false, true), Some(true));
+        assert_eq!(placer_par_taille(true, false, false, false), None, "la basse ne peut pas l'accueillir");
+        assert_eq!(placer_par_taille(true, true, true, true), None, "il y est");
+        assert_eq!(placer_par_taille(false, true, true, true), Some(false));
+        assert_eq!(placer_par_taille(false, true, true, false), Some(false), "le retour ne dépend de rien");
+        assert_eq!(placer_par_taille(false, true, false, true), None, "une connexion lente, pas une petite image");
+        assert_eq!(placer_par_taille(false, false, false, true), None);
+    }
+
+    /// Une trame de `taille` octets, comme un streamer l'envoie : son flux.
+    async fn envoyer(conn: &quinn::Connection, stream_id: u32, seq: u64, idr: bool, basse: bool, taille: usize) {
+        let h = MediaHeader {
+            idr,
+            basse,
+            stream_id,
+            seq,
+            pts_us: seq * 33_333,
+            group_id: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let mut octets = vec![0u8; ki_protocol::MEDIA_HEADER_LEN + taille];
+        ki_protocol::write_media_header(&mut octets, &h);
+        let mut flux = conn.open_uni().await.unwrap();
+        flux.write_all(&octets).await.unwrap();
+        flux.finish().unwrap();
+    }
+
+    /// La prochaine trame chez un spectateur.
+    async fn recevoir(conn: &quinn::Connection) -> MediaHeader {
+        let mut flux = conn.accept_uni().await.unwrap();
+        let octets = flux.read_to_end(4 * 1024 * 1024).await.unwrap_or_default();
+        ki_protocol::parse_media_header(&octets).expect("une trame")
+    }
+
+    /// Quatre streams regardés par la même personne, sur une vraie connexion :
+    /// chacun lui arrive en entier, la mémoire du relais reste loin de sa
+    /// borne et se rend. Puis l'un passe en petit — la basse prend la suite de
+    /// la haute, à sa trame clé —, et un autre se cache : plus rien n'en part.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn quatre_streams_se_regardent_a_la_fois() {
+        use crate::essai::{jusqu_a, patienter, serveur, Membre};
+        use ki_protocol::{ClientMsg, ServerMsg};
+        const TRAMES: u64 = 30;
+        const TAILLE: usize = 60 * 1024;
+
+        let s = serveur("quatre-streams");
+        let mut spectateur = Membre::entrer(s.addr, "spectateur").await;
+        spectateur.dire(&ClientMsg::JoinVoice { channel: 101, password: None }).await;
+        let mut streamers = Vec::new();
+        for i in 0..5 {
+            let mut m = Membre::entrer(s.addr, &format!("streamer{i}")).await;
+            m.dire(&ClientMsg::JoinVoice { channel: 101, password: None }).await;
+            m.dire(&ClientMsg::StreamStart { meta: meta(), stream_key: "ab".repeat(32), couches: true }).await;
+            let id = m
+                .attendre(|msg| match msg {
+                    ServerMsg::StreamGranted { stream_id } => Some(Some(stream_id)),
+                    ServerMsg::Error { .. } => Some(None),
+                    _ => None,
+                })
+                .await;
+            match id {
+                Some(id) => streamers.push((m, id)),
+                None => assert_eq!(i, 4, "seul le cinquième est refusé"),
+            }
+        }
+        assert_eq!(streamers.len(), 4);
+        for (_, id) in &streamers {
+            spectateur.dire(&ClientMsg::Watch { stream_id: *id, couches: true }).await;
+            spectateur
+                .attendre(|m| match m {
+                    ServerMsg::WatchAccepted { stream_id, .. } => (stream_id == *id).then_some(()),
+                    ServerMsg::WatchDenied { reason, .. } => panic!("{reason}"),
+                    _ => None,
+                })
+                .await;
+        }
+
+        // Une seconde à 30 i/s et 15 Mbit/s, sur les quatre à la fois.
+        let mut pic = 0;
+        let mut recues: HashMap<u32, u64> = HashMap::new();
+        for seq in 0..TRAMES {
+            for (m, id) in &streamers {
+                envoyer(&m.conn, *id, seq, seq == 0, false, TAILLE).await;
+            }
+            for _ in &streamers {
+                let h = patienter("une trame", recevoir(&spectateur.conn)).await;
+                *recues.entry(h.stream_id).or_default() += 1;
+            }
+            pic = pic.max(s.state.streams.mem.load(Ordering::Relaxed));
+        }
+        for (_, id) in &streamers {
+            assert_eq!(recues.get(id), Some(&TRAMES), "stream {id}");
+        }
+        assert!(pic < MEM_MAX / 2, "{pic} octets en transit");
+        jusqu_a("la mémoire rendue", || s.state.streams.mem.load(Ordering::Relaxed) == 0).await;
+
+        // Le premier en petit : le streamer est prié de produire la basse.
+        let (m, id) = &mut streamers[0];
+        spectateur.dire(&ClientMsg::RegardAffichage { stream_id: *id, petit: true, cache: false }).await;
+        m.attendre(|msg| matches!(msg, ServerMsg::StreamBudget { basse: Some(BASSE_PETITE), .. }).then_some(())).await;
+        m.attendre(|msg| matches!(msg, ServerMsg::KeyframeNeeded { basse: true, .. }).then_some(())).await;
+        // La haute continue jusqu'à la trame clé de la basse.
+        envoyer(&m.conn, *id, TRAMES, false, false, 100).await;
+        let h = patienter("la haute encore", recevoir(&spectateur.conn)).await;
+        assert!(!h.basse && h.seq == TRAMES);
+        envoyer(&m.conn, *id, 0, true, true, 100).await;
+        let h = patienter("la basse", recevoir(&spectateur.conn)).await;
+        assert!(h.basse && h.idr);
+        // Plus personne en haute : elle s'arrête.
+        m.attendre(|msg| matches!(msg, ServerMsg::StreamBudget { kbps: 0, .. }).then_some(())).await;
+
+        // Agrandi : la haute repart, et reprend la main à sa trame clé.
+        spectateur.dire(&ClientMsg::RegardAffichage { stream_id: *id, petit: false, cache: false }).await;
+        m.attendre(|msg| matches!(msg, ServerMsg::StreamBudget { kbps: 1.., .. }).then_some(())).await;
+        m.attendre(|msg| matches!(msg, ServerMsg::KeyframeNeeded { basse: false, .. }).then_some(())).await;
+        envoyer(&m.conn, *id, TRAMES + 1, true, false, 100).await;
+        let h = patienter("la haute revenue", recevoir(&spectateur.conn)).await;
+        assert!(!h.basse && h.idr);
+
+        // Le deuxième caché : la haute s'arrête, rien n'arrive ; revenu, une
+        // trame clé est demandée.
+        let (m, id) = &mut streamers[1];
+        spectateur.dire(&ClientMsg::RegardAffichage { stream_id: *id, petit: false, cache: true }).await;
+        m.attendre(|msg| matches!(msg, ServerMsg::StreamBudget { kbps: 0, .. }).then_some(())).await;
+        envoyer(&m.conn, *id, TRAMES, true, false, 100).await;
+        let rien = tokio::time::timeout(Duration::from_millis(300), recevoir(&spectateur.conn)).await;
+        assert!(rien.is_err(), "une trame est partie vers une image que personne ne voit");
+        spectateur.dire(&ClientMsg::RegardAffichage { stream_id: *id, petit: false, cache: false }).await;
+        m.attendre(|msg| matches!(msg, ServerMsg::KeyframeNeeded { basse: false, .. }).then_some(())).await;
+    }
+
+    /// La vignette : du streamer seulement, pas trop souvent, pour son salon,
+    /// et elle s'oublie avec la diffusion.
+    #[test]
+    fn la_vignette_reste_dans_le_salon_et_s_oublie_a_la_fin() {
+        let s = Streams::new();
+        let id = s.start(1, 10, "k1".into(), meta(), true).unwrap();
+        assert_eq!(s.vignette(id, Some(10), 0), None, "pas encore d'image");
+        assert!(!s.poser_vignette(2, "x".into()), "il ne diffuse pas");
+        assert!(s.poser_vignette(1, "un".into()));
+        assert!(!s.poser_vignette(1, "deux".into()), "trop tôt");
+        assert_eq!(s.vignette(id, Some(10), 0), Some(("un".into(), 1)));
+        assert_eq!(s.vignette(id, Some(10), 1), None, "il l'a déjà");
+        assert_eq!(s.vignette(id, Some(11), 0), None, "un autre salon");
+        assert_eq!(s.vignette(id, None, 0), None, "pas en vocal");
+        s.inner.lock().unwrap().by_id.get_mut(&id).unwrap().vignette.as_mut().unwrap().recue =
+            Instant::now() - VIGNETTE_PAS;
+        assert!(s.poser_vignette(1, "deux".into()));
+        assert_eq!(s.vignette(id, Some(10), 1), Some(("deux".into(), 2)));
+        s.stop_by_user(1);
+        assert_eq!(s.vignette(id, Some(10), 0), None);
     }
 
     /// Une trame de qualité basse d'un streamer qui ne l'a pas annoncée est

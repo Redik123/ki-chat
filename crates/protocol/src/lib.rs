@@ -389,6 +389,36 @@ pub enum ClientMsg {
     },
     /// Cesser de regarder.
     Unwatch { stream_id: u32 },
+    /// Comment s'affiche un stream que l'on regarde déjà (depuis 0.2.9). À
+    /// n'envoyer qu'à un serveur qui a dit `streams_multiples` dans son
+    /// [`ServerMsg::Welcome`] : un serveur antérieur le prendrait pour un
+    /// message invalide.
+    RegardAffichage {
+        stream_id: u32,
+        /// Une petite image parmi d'autres : la qualité basse lui suffit.
+        #[serde(default)]
+        petit: bool,
+        /// Personne ne la voit (fenêtre réduite, ou derrière un jeu) : les
+        /// images ne partent plus, le son continue.
+        #[serde(default)]
+        cache: bool,
+    },
+    /// Le streamer donne une petite image de ce qu'il diffuse, pour ceux du
+    /// salon vocal qui ne le regardent pas ([`check_vignette_stream`]). Même
+    /// condition que `RegardAffichage`.
+    StreamVignette {
+        /// Un JPEG, en base64.
+        image: String,
+    },
+    /// Demander la vignette d'un stream de son salon vocal. Sans réponse s'il
+    /// n'y en a pas de plus neuve que `depuis`. Même condition que
+    /// `RegardAffichage`.
+    VignetteDemander {
+        stream_id: u32,
+        /// La version qu'on a déjà ; 0 : aucune.
+        #[serde(default)]
+        depuis: u64,
+    },
     /// Expulse un utilisateur du serveur (admin uniquement). Il peut se
     /// reconnecter aussitôt : pour l'en empêcher, voir `AdminBan`.
     Kick {
@@ -964,6 +994,12 @@ pub enum ServerMsg {
         /// des messages invalides.
         #[serde(default)]
         prives: bool,
+        /// Ce serveur sait qu'on regarde plusieurs streams à la fois et tient
+        /// leurs vignettes : il comprend `ClientMsg::RegardAffichage`,
+        /// `StreamVignette` et `VignetteDemander` (depuis 0.2.9) ; un serveur
+        /// antérieur les prendrait pour des messages invalides.
+        #[serde(default)]
+        streams_multiples: bool,
         /// Le serveur RustDesk du groupe, si ce serveur ki-chat en a un : de
         /// quoi demander de l'aide et dépanner (`ClientMsg::DemanderAide`).
         /// Seuls les membres le reçoivent ; un serveur antérieur, ou sans
@@ -1268,6 +1304,9 @@ pub enum ServerMsg {
     /// public possible, lui compris —, à chaque changement, et à qui y
     /// entre pendant la diffusion. Un client d'avant l'ignore.
     StreamViewers { stream_id: u32, viewers: Vec<UserId> },
+    /// La vignette d'un stream, à qui l'a demandée et partage le salon vocal
+    /// du streamer. `version` monte à chaque nouvelle image.
+    StreamVignette { stream_id: u32, image: String, version: u64 },
     /// Liste complète des membres. Envoyée à la connexion, et chaque fois
     /// qu'un changement touche potentiellement tout le monde (rôles remaniés,
     /// salon supprimé).
@@ -5470,6 +5509,105 @@ pub fn nonce_for_media(domain: u8, stream_id: u32, seq: u64) -> [u8; 24] {
 /// serveur y borne ce qu'on lui annonce, et le dit au streamer — une version
 /// d'avant, réglée plus haut, s'y plie dès la première seconde.
 pub const STREAM_KBPS_MAX: u32 = 20_000;
+
+/// Les streams qu'un salon vocal porte, et qu'on peut donc y regarder en
+/// même temps.
+pub const STREAMS_PAR_SALON: usize = 4;
+
+/// La vignette d'un stream : ce que vise le streamer, et ce qu'on accepte de
+/// lui au plus — en pixels, puis en octets de JPEG.
+pub const VIGNETTE_STREAM_BOITE: (u32, u32) = (320, 180);
+pub const VIGNETTE_STREAM_COTE_MAX: u16 = 640;
+pub const VIGNETTE_STREAM_OCTETS_MAX: usize = 48 * 1024;
+/// Une vignette toutes les tant de secondes.
+pub const VIGNETTE_STREAM_PAS_S: u64 = 10;
+
+/// Vérifie la vignette d'un stream **sans la décoder**, et rend son JPEG :
+/// un petit fichier, de petites dimensions, et rien d'autre que ce qui porte
+/// des pixels. Le serveur comme le client y passent : ni l'un ni l'autre n'a
+/// à croire l'autre sur parole (voir [`check_thumbnail`]).
+pub fn check_vignette_stream(image: &str) -> Result<Vec<u8>, &'static str> {
+    use base64::Engine as _;
+    if image.len() > VIGNETTE_STREAM_OCTETS_MAX.div_ceil(3) * 4 {
+        return Err("vignette trop lourde");
+    }
+    let jpeg = base64::engine::general_purpose::STANDARD.decode(image).map_err(|_| "vignette illisible")?;
+    if !jpeg.starts_with(&[0xff, 0xd8]) || !jpeg.ends_with(&[0xff, 0xd9]) {
+        return Err("ce n'est pas un JPEG");
+    }
+    // Les segments, jusqu'aux pixels : marqueur (2), longueur (2), données.
+    let mut pos = 2;
+    let mut mesuree = false;
+    loop {
+        let Some(&[0xff, marqueur, haut, bas]) = jpeg.get(pos..pos + 4) else {
+            return Err("JPEG tronqué");
+        };
+        let fin = pos + 2 + usize::from(u16::from_be_bytes([haut, bas]));
+        match marqueur {
+            // Les dimensions (séquentiel ou progressif) — une seule fois.
+            0xc0..=0xc2 if !mesuree => {
+                let Some(&[_, h1, h0, l1, l0]) = jpeg.get(pos + 4..pos + 9) else {
+                    return Err("JPEG tronqué");
+                };
+                let cotes = [u16::from_be_bytes([l1, l0]), u16::from_be_bytes([h1, h0])];
+                if cotes.iter().any(|c| !(1..=VIGNETTE_STREAM_COTE_MAX).contains(c)) {
+                    return Err("vignette trop grande");
+                }
+                mesuree = true;
+            }
+            // Les tables, l'en-tête JFIF.
+            0xc4 | 0xdb | 0xdd | 0xe0 => {}
+            // Le début des pixels.
+            0xda if mesuree => return Ok(jpeg),
+            _ => return Err("JPEG inattendu"),
+        }
+        pos = fin;
+    }
+}
+
+#[cfg(test)]
+mod vignettes_de_stream {
+    use super::*;
+    use base64::Engine as _;
+
+    /// Un JPEG réduit à sa structure : en-tête, dimensions, un peu de pixels.
+    fn jpeg(largeur: u16, hauteur: u16, avant: &[u8]) -> Vec<u8> {
+        let mut j = vec![0xff, 0xd8];
+        j.extend_from_slice(avant);
+        j.extend_from_slice(&[0xff, 0xc0, 0, 8, 8]);
+        j.extend_from_slice(&hauteur.to_be_bytes());
+        j.extend_from_slice(&largeur.to_be_bytes());
+        j.push(1);
+        j.extend_from_slice(&[0xff, 0xda, 0, 2, 1, 2, 3, 0xff, 0xd9]);
+        j
+    }
+
+    #[test]
+    fn une_vignette_se_verifie_sans_la_decoder() {
+        let coder = |j: &[u8]| base64::engine::general_purpose::STANDARD.encode(j);
+        let bon = jpeg(320, 180, &[]);
+        assert_eq!(check_vignette_stream(&coder(&bon)), Ok(bon));
+        // Un tout petit fichier qui réclamerait des gigaoctets.
+        assert!(check_vignette_stream(&coder(&jpeg(30_000, 30_000, &[]))).is_err());
+        assert!(check_vignette_stream(&coder(&jpeg(320, 0, &[]))).is_err());
+        // Des octets qui ne sont pas des pixels : commentaire, EXIF.
+        assert!(check_vignette_stream(&coder(&jpeg(320, 180, &[0xff, 0xfe, 0, 4, 1, 2]))).is_err());
+        assert!(check_vignette_stream(&coder(&jpeg(320, 180, &[0xff, 0xe1, 0, 4, 1, 2]))).is_err());
+        assert!(check_vignette_stream(&"A".repeat(VIGNETTE_STREAM_OCTETS_MAX * 2)).is_err());
+        for rate in ["", "pas du base64 !", "/9g=", "/9j/2Q=="] {
+            assert!(check_vignette_stream(rate).is_err(), "{rate}");
+        }
+    }
+
+    /// Un client d'avant ne dit rien de tout ça ; un serveur d'avant non plus.
+    #[test]
+    fn les_champs_neufs_ont_un_defaut() {
+        let m: ClientMsg = serde_json::from_str(r#"{"type":"regard_affichage","stream_id":3}"#).unwrap();
+        assert!(matches!(m, ClientMsg::RegardAffichage { stream_id: 3, petit: false, cache: false }));
+        let m: ClientMsg = serde_json::from_str(r#"{"type":"vignette_demander","stream_id":3}"#).unwrap();
+        assert!(matches!(m, ClientMsg::VignetteDemander { stream_id: 3, depuis: 0 }));
+    }
+}
 
 /// Ce qu'un stream diffuse, annoncé au salon et mis à jour au vol.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

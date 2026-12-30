@@ -380,6 +380,7 @@ async fn main() -> anyhow::Result<()> {
                 | ServerMsg::StreamMetaChanged { .. }
                 | ServerMsg::StreamBudget { .. }
                 | ServerMsg::StreamViewers { .. }
+                | ServerMsg::StreamVignette { .. }
                 | ServerMsg::AdminFichiers { .. }
                 | ServerMsg::MessageEdited { .. } => {}
                 // Les portes web : le terminal dit ce qui se passe, il n'a

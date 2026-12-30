@@ -605,6 +605,8 @@ async fn handle_connection(
         modules: true,
         // Et les messages privés entre membres.
         prives: true,
+        // Et comment il affiche chaque stream, et leurs vignettes.
+        streams_multiples: true,
         // Et le serveur RustDesk du groupe, s'il en a un.
         depannage: state.aide.config(),
         // Sa version du protocole : un client en retard le dira.
@@ -800,6 +802,7 @@ fn classe_de(msg: &ClientMsg) -> Classe {
         | ClientMsg::ClaudeHistorique { .. }
         | ClientMsg::ClaudeMembres
         | ClientMsg::PriveHistorique { .. }
+        | ClientMsg::VignetteDemander { .. }
         | ClientMsg::PorteOuvrir { .. } => Classe::Couteux,
         ClientMsg::Tactique { .. } => Classe::Dessin,
         ClientMsg::GameStatus { .. }
@@ -807,6 +810,8 @@ fn classe_de(msg: &ClientMsg) -> Classe {
         | ClientMsg::StreamStart { .. }
         | ClientMsg::StreamMetaUpdate { .. }
         | ClientMsg::Watch { .. }
+        | ClientMsg::RegardAffichage { .. }
+        | ClientMsg::StreamVignette { .. }
         | ClientMsg::SetAvatar { .. }
         | ClientMsg::Musique { .. }
         | ClientMsg::Cartes { .. }
@@ -1646,6 +1651,23 @@ fn handle_msg(
         }
         ClientMsg::Unwatch { stream_id } => {
             state.streams.unwatch(stream_id, user_id);
+        }
+        ClientMsg::RegardAffichage { stream_id, petit, cache } => {
+            state.streams.affichage(stream_id, user_id, petit, cache);
+        }
+        // Une vignette refusée ne se dit pas : la suivante arrive dans dix
+        // secondes, et personne n'a rien demandé.
+        ClientMsg::StreamVignette { image } => match ki_protocol::check_vignette_stream(&image) {
+            Ok(_) => {
+                state.streams.poser_vignette(user_id, image);
+            }
+            Err(e) => tracing::debug!("vignette de {username} refusée : {e}"),
+        },
+        ClientMsg::VignetteDemander { stream_id, depuis } => {
+            let salon = state.users.lock().unwrap().get(&user_id).and_then(|u| u.voice);
+            if let Some((image, version)) = state.streams.vignette(stream_id, salon, depuis) {
+                let _ = tx.send(ServerMsg::StreamVignette { stream_id, image, version });
+            }
         }
         ClientMsg::Chat { text, reply_to, salon } => {
             if !require(state, user_id, tx, ki_protocol::perm::SEND_MESSAGE) {

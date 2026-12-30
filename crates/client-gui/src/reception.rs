@@ -100,6 +100,7 @@ impl KiApp {
             | ServerMsg::KeyframeNeeded { .. }
             | ServerMsg::StreamMetaChanged { .. }
             | ServerMsg::StreamViewers { .. }
+            | ServerMsg::StreamVignette { .. }
             | ServerMsg::StreamBudget { .. } => self.recu_streams(msg),
             ServerMsg::LiaisonRiot { .. }
             | ServerMsg::MesComptes { .. }
@@ -826,7 +827,7 @@ impl KiApp {
                     }
                 }
             }
-            ServerMsg::StreamMetaChanged { .. } => {}
+            ServerMsg::StreamMetaChanged { .. } | ServerMsg::StreamVignette { .. } => {}
             ServerMsg::StreamViewers { stream_id, viewers } => {
                 self.diffusion.spectateurs.insert(stream_id, viewers);
             }

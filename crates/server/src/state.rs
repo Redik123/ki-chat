@@ -2237,6 +2237,7 @@ mod tests {
             claude: true,
             modules: true,
             prives: true,
+            streams_multiples: true,
             depannage: Some(ki_protocol::ConfigDepannage { hote: "h".repeat(253), cle: "=".repeat(100) }),
             protocole: ki_protocol::PROTOCOLE,
         };

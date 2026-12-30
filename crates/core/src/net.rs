@@ -378,20 +378,64 @@ impl VoiceLink {
     }
 }
 
+/// Où vont les trames et le son d'un stream regardé.
+struct FluxRecu {
+    video: std_mpsc::SyncSender<Vec<u8>>,
+    son: std_mpsc::SyncSender<bytes::Bytes>,
+}
+
+/// L'aiguillage des streams reçus, d'après le numéro que porte chaque
+/// en-tête : un par stream regardé sur PC. Le téléphone, qui n'en regarde
+/// qu'un, pose ses files sans numéro ([`NetHandle::set_video_feed`]) : elles
+/// prennent ce qui n'a pas la sienne.
+#[derive(Default)]
+struct Aiguillage {
+    par_stream: Mutex<std::collections::HashMap<u32, FluxRecu>>,
+    video: Mutex<Option<std_mpsc::SyncSender<Vec<u8>>>>,
+    son: Mutex<Option<std_mpsc::SyncSender<bytes::Bytes>>>,
+}
+
+impl Aiguillage {
+    /// Une trame reçue. File pleine : le décodeur a trois secondes de retard,
+    /// il sautera à la prochaine trame clé.
+    fn trame(&self, octets: Vec<u8>) {
+        if let Some(h) = ki_protocol::parse_media_header(&octets) {
+            if let Some(flux) = self.par_stream.lock().unwrap().get(&h.stream_id) {
+                let _ = flux.video.try_send(octets);
+                return;
+            }
+        }
+        if let Some(tx) = self.video.lock().unwrap().as_ref() {
+            let _ = tx.try_send(octets);
+        }
+    }
+
+    /// Un paquet de son du jeu. File pleine : le lecteur a trois secondes de
+    /// retard, ce paquet ne servirait plus.
+    fn son(&self, paquet: bytes::Bytes) {
+        if let Some(h) = ki_protocol::parse_audio_header(&paquet) {
+            if let Some(flux) = self.par_stream.lock().unwrap().get(&h.stream_id) {
+                let _ = flux.son.try_send(paquet);
+                return;
+            }
+        }
+        if let Some(tx) = self.son.lock().unwrap().as_ref() {
+            let _ = tx.try_send(paquet);
+        }
+    }
+}
+
 pub struct NetHandle {
     cmd_tx: tokio_mpsc::UnboundedSender<Cmd>,
     pub events: std_mpsc::Receiver<Event>,
     /// Le lien audio, **prêté** par l'application. La connexion s'en sert,
     /// elle ne le possède pas : sa fin ne l'emporte pas.
     link: VoiceLink,
-    /// Où aiguiller les trames vidéo entrantes (un flux QUIC par trame) :
-    /// posé quand on regarde un stream, vidé sinon — le motif de la voix.
-    /// Contrairement au lien audio, rien ici ne survit à la connexion : une
-    /// coupure met fin au stream côté serveur de toute façon.
-    video_feed: Arc<Mutex<Option<std_mpsc::SyncSender<Vec<u8>>>>>,
-    /// Où aiguiller les datagrammes de son du jeu entrants — le lecteur du
-    /// spectateur en est l'autre bout. Même vie que l'aiguillage vidéo.
-    game_audio_feed: Arc<Mutex<Option<std_mpsc::SyncSender<bytes::Bytes>>>>,
+    /// Où aiguiller les trames vidéo (un flux QUIC par trame) et le son du jeu
+    /// entrants : posé quand on regarde un stream, vidé sinon — le motif de la
+    /// voix. Contrairement au lien audio, rien ici ne survit à la connexion :
+    /// une coupure met fin au stream côté serveur de toute façon.
+    aiguillage: Arc<Aiguillage>,
     /// Poignée du runtime réseau, pour lancer la tâche d'émission vidéo
     /// depuis le fil de l'interface.
     rt: Arc<Mutex<Option<tokio::runtime::Handle>>>,
@@ -456,12 +500,28 @@ impl NetHandle {
     /// Pose (ou retire) l'aiguillage des trames vidéo entrantes : le fil
     /// décodeur du spectateur en est l'autre bout.
     pub fn set_video_feed(&self, tx: Option<std_mpsc::SyncSender<Vec<u8>>>) {
-        *self.video_feed.lock().unwrap() = tx;
+        *self.aiguillage.video.lock().unwrap() = tx;
     }
 
     /// Pose (ou retire) l'aiguillage du son du jeu entrant.
     pub fn set_game_audio_feed(&self, tx: Option<std_mpsc::SyncSender<bytes::Bytes>>) {
-        *self.game_audio_feed.lock().unwrap() = tx;
+        *self.aiguillage.son.lock().unwrap() = tx;
+    }
+
+    /// Pose l'aiguillage d'un stream parmi d'autres : ses trames et son son à
+    /// lui, quels que soient les autres streams regardés.
+    pub fn brancher_flux(
+        &self,
+        stream_id: u32,
+        video: std_mpsc::SyncSender<Vec<u8>>,
+        son: std_mpsc::SyncSender<bytes::Bytes>,
+    ) {
+        self.aiguillage.par_stream.lock().unwrap().insert(stream_id, FluxRecu { video, son });
+    }
+
+    /// Retire l'aiguillage d'un stream.
+    pub fn debrancher_flux(&self, stream_id: u32) {
+        self.aiguillage.par_stream.lock().unwrap().remove(&stream_id);
     }
 
     /// Prépare l'émission du son du jeu : rend le rappel à donner à la
@@ -585,15 +645,12 @@ pub fn connect(
 ) -> NetHandle {
     let (cmd_tx, cmd_rx) = tokio_mpsc::unbounded_channel();
     let (event_tx, event_rx) = std_mpsc::channel();
-    let video_feed: Arc<Mutex<Option<std_mpsc::SyncSender<Vec<u8>>>>> = Arc::new(Mutex::new(None));
-    let game_audio_feed: Arc<Mutex<Option<std_mpsc::SyncSender<bytes::Bytes>>>> =
-        Arc::new(Mutex::new(None));
+    let aiguillage = Arc::new(Aiguillage::default());
     let rt_slot: Arc<Mutex<Option<tokio::runtime::Handle>>> = Arc::new(Mutex::new(None));
 
     let worker = std::thread::spawn({
         let link = link.clone();
-        let (video_feed, audio_feed, rt_slot) =
-            (video_feed.clone(), game_audio_feed.clone(), rt_slot.clone());
+        let (aiguillage, rt_slot) = (aiguillage.clone(), rt_slot.clone());
         move || {
             let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
                 Ok(rt) => rt,
@@ -605,7 +662,7 @@ pub fn connect(
             };
             *rt_slot.lock().unwrap() = Some(rt.handle().clone());
             rt.block_on(run(
-                url, creds, prefs, cmd_rx, event_tx, link, video_feed, audio_feed, reveil,
+                url, creds, prefs, cmd_rx, event_tx, link, aiguillage, reveil,
             ));
             // Sans attendre une résolution DNS abandonnée en route : la
             // fermeture ordinaire du moteur attendrait qu'elle finisse, et
@@ -618,8 +675,7 @@ pub fn connect(
         cmd_tx,
         events: event_rx,
         link,
-        video_feed,
-        game_audio_feed,
+        aiguillage,
         rt: rt_slot,
         worker: Some(worker),
     }
@@ -633,8 +689,7 @@ async fn run(
     mut cmd_rx: tokio_mpsc::UnboundedReceiver<Cmd>,
     event_tx: std_mpsc::Sender<Event>,
     link: VoiceLink,
-    video_feed: Arc<Mutex<Option<std_mpsc::SyncSender<Vec<u8>>>>>,
-    audio_feed: Arc<Mutex<Option<std_mpsc::SyncSender<bytes::Bytes>>>>,
+    aiguillage: Arc<Aiguillage>,
     reveil: Reveil,
 ) {
     use std::sync::atomic::Ordering;
@@ -708,16 +763,11 @@ async fn run(
     {
         let conn = writer.conn.clone();
         let feed = feed_slot.clone();
-        let audio_feed = audio_feed.clone();
+        let aiguillage = aiguillage.clone();
         tokio::spawn(async move {
             while let Ok(dat) = conn.read_datagram().await {
                 if ki_protocol::is_audio_datagram(&dat) {
-                    let g = audio_feed.lock().unwrap();
-                    if let Some(tx) = g.as_ref() {
-                        // File pleine : le lecteur a trois secondes de retard,
-                        // ce datagramme ne servirait plus.
-                        let _ = tx.try_send(dat);
-                    }
+                    aiguillage.son(dat);
                     continue;
                 }
                 let feed = feed.lock().unwrap();
@@ -739,10 +789,9 @@ async fn run(
     // qui remettra tout en ordre par numéro de séquence.
     {
         let conn = writer.conn.clone();
-        let feed = video_feed.clone();
         tokio::spawn(async move {
             while let Ok(mut uni) = conn.accept_uni().await {
-                let feed = feed.clone();
+                let aiguillage = aiguillage.clone();
                 tokio::spawn(async move {
                     let lu = tokio::time::timeout(
                         std::time::Duration::from_secs(2),
@@ -752,12 +801,7 @@ async fn run(
                     )
                     .await;
                     let Ok(Ok(bytes)) = lu else { return };
-                    let guard = feed.lock().unwrap();
-                    if let Some(tx) = guard.as_ref() {
-                        // File pleine : le décodeur a trois secondes de
-                        // retard ; il sautera à la prochaine trame clé.
-                        let _ = tx.try_send(bytes);
-                    }
+                    aiguillage.trame(bytes);
                 });
             }
         });
@@ -926,6 +970,52 @@ fn motif_de_conge(code: u64, motif: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Chaque stream a ses files ; ce qui n'a pas la sienne va à celles sans
+    /// numéro (le téléphone), et rien ne passe d'un stream à l'autre.
+    #[test]
+    fn chaque_stream_a_son_aiguillage() {
+        let trame = |stream_id| {
+            let mut b = vec![0u8; ki_protocol::MEDIA_HEADER_LEN];
+            let h = ki_protocol::MediaHeader {
+                idr: true,
+                basse: false,
+                stream_id,
+                seq: 0,
+                pts_us: 0,
+                group_id: 0,
+                width: 2,
+                height: 2,
+            };
+            ki_protocol::write_media_header(&mut b, &h);
+            b
+        };
+        let son = |stream_id| {
+            let mut b = vec![0u8; ki_protocol::AUDIO_HEADER_LEN];
+            ki_protocol::write_audio_header(&mut b, &ki_protocol::AudioHeader { stream_id, seq: 0, pts_us: 0 });
+            bytes::Bytes::from(b)
+        };
+        let a = Aiguillage::default();
+        let mut sorties = Vec::new();
+        for id in [3, 7] {
+            let (video, v) = std_mpsc::sync_channel(4);
+            let (son, s) = std_mpsc::sync_channel(4);
+            a.par_stream.lock().unwrap().insert(id, FluxRecu { video, son });
+            sorties.push((v, s));
+        }
+        // Un stream que personne n'attend : perdu, sans bruit.
+        a.trame(trame(9));
+        a.son(son(9));
+        let (video, reste) = std_mpsc::sync_channel(4);
+        *a.video.lock().unwrap() = Some(video);
+        for id in [3, 7, 7, 9] {
+            a.trame(trame(id));
+            a.son(son(id));
+        }
+        assert_eq!((sorties[0].0.try_iter().count(), sorties[0].1.try_iter().count()), (1, 1));
+        assert_eq!((sorties[1].0.try_iter().count(), sorties[1].1.try_iter().count()), (2, 2));
+        assert_eq!(reste.try_iter().count(), 1);
+    }
 
     /// Valeur calculée avec chacha20poly1305 0.10 : un client à jour et un
     /// client d'avant la montée doivent se comprendre, sans quoi plus de voix.
