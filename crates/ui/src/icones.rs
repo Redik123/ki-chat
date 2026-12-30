@@ -77,12 +77,14 @@ pub enum Icon {
     Menu,
     /// Une manette : les jeux du groupe.
     Manette,
+    /// Une feuille de calendrier : les soirées prévues.
+    Calendrier,
 }
 
 impl Icon {
     /// Toutes, dans l'ordre de l'énumération : le choix d'une icône pour une
     /// touche du Loupedeck.
-    pub const TOUTES: [Icon; 49] = [
+    pub const TOUTES: [Icon; 50] = [
         Icon::Star, Icon::Mic, Icon::MicOff, Icon::Headphones, Icon::Gear, Icon::Sliders, Icon::Crown,
         Icon::Paperclip, Icon::Copy, Icon::Plus, Icon::Refresh, Icon::Play, Icon::Target, Icon::Logout,
         Icon::Hash, Icon::User, Icon::Close, Icon::ArrowUp, Icon::ArrowDown, Icon::Ban, Icon::Key,
@@ -90,7 +92,7 @@ impl Icon {
         Icon::Trash, Icon::Server, Icon::Loupe, Icon::HeadphonesOff, Icon::Screen, Icon::Palette, Icon::Pause,
         Icon::Download, Icon::ChevronLeft, Icon::ChevronRight, Icon::Repeat, Icon::Film, Icon::Telephone,
         Icon::Sourire, Icon::Cartes, Icon::Repondre, Icon::Points, Icon::Suivante, Icon::Membres,
-        Icon::Menu, Icon::Manette,
+        Icon::Menu, Icon::Manette, Icon::Calendrier,
     ];
 }
 
@@ -279,6 +281,13 @@ impl Pen<'_> {
                 self.seg((8.7, 9.1), (8.7, 12.9));
                 self.disc((14.6, 12.3), 1.15);
                 self.disc((17.0, 9.8), 1.15);
+            }
+            Icon::Calendrier => {
+                self.rrect(3.5, 5.0, 20.5, 20.5, 2.5, false);
+                self.seg((3.5, 10.0), (20.5, 10.0));
+                self.seg((8.0, 2.8), (8.0, 6.8));
+                self.seg((16.0, 2.8), (16.0, 6.8));
+                self.disc((12.0, 15.2), 1.9);
             }
             Icon::Palette => {
                 // Un ovale échancré en bas à droite, et quatre couleurs.

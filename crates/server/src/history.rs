@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-use ki_protocol::{ChannelId, ChannelInfo, ChatRecord, MsgRef, Reaction, UserId};
+use ki_protocol::{ChannelId, ChannelInfo, ChatRecord, MsgRef, Reaction, SoireeDuSalon, SoireePrevue, UserId};
 use serde::{Deserialize, Serialize};
 
 /// Nombre max de messages gardés en mémoire par salon.
@@ -38,6 +38,10 @@ struct Etat {
     /// Le texte modifié par l'auteur, s'il l'a été : la dernière
     /// modification gagne. Le message brut du journal garde l'original.
     texte: Option<String>,
+    /// La soirée que ce message propose, à jour : les réponses, sa fin, son
+    /// résumé. Le message brut du journal garde celle du premier jour.
+    /// Partagée : l'état d'un salon se copie à chaque page remontée.
+    soiree: Option<Arc<SoireePrevue>>,
 }
 
 type Etats = HashMap<MsgRef, Etat>;
@@ -54,6 +58,7 @@ enum Ligne {
     Reaction { react: EvReaction },
     Suppression { del: MsgRef },
     Edition { edit: EvEdition },
+    Soiree { soiree: EvSoiree },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -68,6 +73,20 @@ struct EvReaction {
 struct EvEdition {
     message: MsgRef,
     text: String,
+}
+
+/// L'état entier d'une soirée, à chaque changement : le dernier gagne.
+#[derive(Serialize, Deserialize)]
+struct EvSoiree {
+    message: MsgRef,
+    etat: Box<SoireePrevue>,
+}
+
+/// La soirée d'un message entre dans l'état du salon, d'où elle se lit.
+fn retenir_la_soiree(etats: &mut Etats, rec: &ChatRecord) {
+    if let Some(soiree) = &rec.soiree {
+        etats.entry(MsgRef { user_id: rec.user_id, ts: rec.ts }).or_default().soiree = Some(Arc::new((**soiree).clone()));
+    }
 }
 
 /// Applique un événement à l'état d'un message. Rend vrai si quelque chose
@@ -262,6 +281,7 @@ fn scan(path: &std::path::Path, mem_cap: usize) -> (VecDeque<ChatRecord>, Index,
         offset += read as u64;
         match serde_json::from_slice::<Ligne>(trim_eol(&buf)) {
             Ok(Ligne::Message(rec)) => {
+                retenir_la_soiree(&mut etats, &rec);
                 index.push(Entry {
                     ts: rec.ts,
                     offset: debut,
@@ -277,10 +297,17 @@ fn scan(path: &std::path::Path, mem_cap: usize) -> (VecDeque<ChatRecord>, Index,
                 appliquer_reaction(&mut etats, &react);
             }
             Ok(Ligne::Suppression { del }) => {
-                etats.entry(del).or_default().supprime = true;
+                let etat = etats.entry(del).or_default();
+                (etat.supprime, etat.soiree) = (true, None);
             }
             Ok(Ligne::Edition { edit }) => {
                 etats.entry(edit.message).or_default().texte = Some(edit.text);
+            }
+            Ok(Ligne::Soiree { soiree }) => {
+                let etat = etats.entry(soiree.message).or_default();
+                if !etat.supprime {
+                    etat.soiree = Some(Arc::new(*soiree.etat));
+                }
             }
             Err(_) => {}
         }
@@ -370,6 +397,9 @@ impl History {
                 if let Some(t) = &e.texte {
                     rec.text = t.clone();
                     rec.edited = true;
+                }
+                if let Some(s) = &e.soiree {
+                    rec.soiree = Some(Box::new((**s).clone()));
                 }
                 Some(rec)
             }
@@ -507,6 +537,7 @@ impl History {
             }
             etat.supprime = true;
             etat.reactions.clear();
+            etat.soiree = None;
         }
         if let Ok(line) = serde_json::to_string(&Ligne::Suppression { del: message }) {
             if let Some(writes) = &self.writes {
@@ -546,7 +577,46 @@ impl History {
         true
     }
 
+    /// La soirée que ce message propose, telle qu'elle est maintenant.
+    pub fn soiree(&self, channel: ChannelId, message: MsgRef) -> Option<SoireePrevue> {
+        let etats = self.etats.lock().unwrap();
+        etats.get(&channel)?.get(&message)?.soiree.as_deref().cloned()
+    }
+
+    /// Les soirées de tous les salons que `choix` retient.
+    pub fn soirees(&self, choix: impl Fn(&SoireePrevue) -> bool) -> Vec<SoireeDuSalon> {
+        let etats = self.etats.lock().unwrap();
+        let toutes = etats.iter().flat_map(|(salon, e)| e.iter().map(move |(message, etat)| (salon, message, etat)));
+        toutes
+            .filter_map(|(salon, message, etat)| {
+                let soiree = etat.soiree.as_deref().filter(|s| choix(s))?;
+                Some(SoireeDuSalon { salon: *salon, message: *message, soiree: soiree.clone() })
+            })
+            .collect()
+    }
+
+    /// Remplace l'état d'une soirée. Rend faux si son message n'en porte pas,
+    /// ou n'est plus là. Une ligne de plus au journal, comme une réaction.
+    pub fn poser_soiree(&self, channel: ChannelId, message: MsgRef, soiree: &SoireePrevue) -> bool {
+        {
+            let mut etats = self.etats.lock().unwrap();
+            let connue = etats.get_mut(&channel).and_then(|e| e.get_mut(&message)).filter(|e| e.soiree.is_some());
+            let Some(connue) = connue else { return false };
+            connue.soiree = Some(Arc::new(soiree.clone()));
+        }
+        let etat = Box::new(soiree.clone());
+        if let Ok(line) = serde_json::to_string(&Ligne::Soiree { soiree: EvSoiree { message, etat } }) {
+            if let Some(writes) = &self.writes {
+                let _ = writes.send(WriteCmd::Event(channel, line));
+            }
+        }
+        true
+    }
+
     pub fn append(&self, channel: ChannelId, rec: &ChatRecord) {
+        if rec.soiree.is_some() {
+            retenir_la_soiree(self.etats.lock().unwrap().entry(channel).or_default(), rec);
+        }
         // Le cache mémoire est mis à jour tout de suite, sous le verrou : un
         // History demandé dans la foulée doit déjà voir ce message, même si
         // le disque, lui, n'a pas encore été touché.

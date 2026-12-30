@@ -30,6 +30,9 @@ mod jeux;
 mod jeux_fiche;
 mod jeux_page;
 mod jeux_ui;
+mod soiree_carte;
+mod soiree_dates;
+mod soiree_ui;
 mod lancement;
 mod parties;
 mod loupedeck;
@@ -738,6 +741,8 @@ struct KiApp {
     /// Les jeux du groupe : la page, ce qui est installé, la partie de mon
     /// salon et le jeu ouvert.
     jeux: jeux_ui::Jeux,
+    /// Les soirées prévues : le formulaire ouvert, les rappels.
+    soirees: soiree_ui::Soirees,
     /// Le statut de jeu que le serveur connaît : on ne lui envoie que les
     /// changements.
     jeu_envoye: Option<ki_protocol::JeuStatut>,
@@ -1152,6 +1157,7 @@ impl KiApp {
             veilleur_valorant: None,
             veilleur_jeux: None,
             jeux: jeux_ui::Jeux::charger(),
+            soirees: Default::default(),
             jeu_envoye: None,
             show_docteur: false,
             docteur: None,
@@ -2893,6 +2899,8 @@ impl KiApp {
         // La partie du salon aussi. Le jeu ouvert, lui, continue : il a sa
         // propre connexion.
         self.jeux.parties.oublier();
+        // Les soirées prévues : celles de ce serveur.
+        self.soirees.oublier();
         // La carte tactique : celle d'un salon de ce serveur.
         self.tactique.lock().unwrap().recevoir_etat(None);
         self.serveur_tactique = false;
@@ -3687,6 +3695,7 @@ impl KiApp {
             self.vocal.analyse_actuelle = self.vocal.analyse_voulue;
         }
         self.menu_message_ui(ctx);
+        self.soirees_ui(ctx);
         if self.admin.ouverte {
             self.admin_window(ctx);
         }

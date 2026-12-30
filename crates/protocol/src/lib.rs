@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 
 pub mod markup;
 pub mod rendu_html;
+mod soirees;
+pub use soirees::*;
 pub mod voeux;
 
 use serde::{Deserialize, Serialize};
@@ -699,6 +701,11 @@ pub enum ClientMsg {
     /// L'un ou l'autre : refuser, annuler ou terminer la session. Les deux
     /// reçoivent `AideFinie`.
     FinAide { session: u64 },
+    /// Un geste sur une soirée prévue (« On joue ce soir ? ») : la proposer,
+    /// y répondre, la changer, l'annuler. Seulement vers un serveur qui l'a
+    /// dit (`Welcome.soirees_prevues`). Un refus revient en
+    /// [`ServerMsg::SoireeRefus`].
+    SoireePrevue { action: ActionSoiree },
     /// Keepalive.
     Ping,
 }
@@ -978,6 +985,11 @@ pub enum ServerMsg {
         /// serveur RustDesk, ne pose pas le champ (depuis 0.2.3).
         #[serde(default)]
         depannage: Option<ConfigDepannage>,
+        /// Ce serveur tient les soirées prévues et comprend
+        /// `ClientMsg::SoireePrevue` ; un serveur antérieur le prendrait pour
+        /// un message invalide.
+        #[serde(default)]
+        soirees_prevues: bool,
         /// La version du protocole que parle le serveur ([`PROTOCOLE`]) ; 0
         /// pour un serveur antérieur. Plus haute que celle du client : le
         /// client est en retard, et le dit.
@@ -1018,6 +1030,9 @@ pub enum ServerMsg {
         /// La fiche d'invitation qu'il porte ([`ChatRecord::partie`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         partie: Option<CartePartie>,
+        /// La soirée qu'il propose ([`ChatRecord::soiree`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        soiree: Option<Box<SoireePrevue>>,
     },
     /// Un message vient d'être écrit dans un salon que le destinataire
     /// **peut voir mais ne lit pas** : de quoi poser une pastille, sonner
@@ -1514,6 +1529,13 @@ pub enum ServerMsg {
     /// terminée, personne parti) — chez la personne aidée, RustDesk
     /// s'arrête.
     AideFinie { session: u64, raison: String },
+    /// Une soirée vient de changer (une réponse, une heure, sa fin et son
+    /// résumé) : à tous ceux qui voient son salon.
+    SoireePrevue { soiree: Box<SoireeDuSalon> },
+    /// À qui a dit oui ou peut-être : elle commence, ou elle change.
+    SoireeRappel { salon: ChannelId, message: MsgRef, jeu: String, quand: u64, motif: MotifSoiree },
+    /// Un geste refusé sur une soirée, et pourquoi — à celui qui l'a fait.
+    SoireeRefus { message: String },
     /// Réponse au Ping.
     Pong,
 }
@@ -2660,6 +2682,11 @@ pub struct ChatRecord {
     /// la même chose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partie: Option<CartePartie>,
+    /// Ce message propose une soirée : ki-chat le montre comme une carte où
+    /// l'on répond. Posé par le serveur seul ([`ActionSoiree::Creer`]), et
+    /// rendu à jour. Un client antérieur lit le texte, qui dit la même chose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soiree: Option<Box<SoireePrevue>>,
 }
 
 /// Ce qu'une fiche d'invitation retient de sa partie. Où elle en est (qui
@@ -5875,6 +5902,7 @@ mod tests {
             reactions: vec![Reaction { emoji: "👍".into(), users: vec![1, 3] }],
             edited: false,
             partie: None,
+            soiree: None,
         };
         let ligne = serde_json::to_string(&nouveau).unwrap();
         let relu: ChatRecord = serde_json::from_str(&ligne).unwrap();
@@ -7153,6 +7181,7 @@ mod tests {
             reply_to: None,
             channel: 7,
             partie: None,
+            soiree: None,
         };
         let json = serde_json::to_string(&chat).unwrap();
         assert!(json.contains("\"channel\":7"));

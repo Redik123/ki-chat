@@ -43,6 +43,8 @@ pub const REPRENDRE: Commande =
     Commande { nom: "reprendre", argument: "", aide: "relancer la musique", insertion: "/reprendre" };
 pub const SUIVANT: Commande = Commande { nom: "suivant", argument: "", aide: "passer au morceau suivant", insertion: "/suivant" };
 pub const CARTES: Commande = Commande { nom: "cartes", argument: "", aide: "ouvrir la table de cartes", insertion: "/cartes" };
+pub const SOIREE: Commande =
+    Commande { nom: "soiree", argument: "à quoi", aide: "proposer une soirée de jeu", insertion: "/soiree " };
 pub const CHERCHER: Commande =
     Commande { nom: "chercher", argument: "mots", aide: "chercher dans les messages", insertion: "/chercher " };
 pub const MOI: Commande = Commande { nom: "moi", argument: "ce que tu fais", aide: "le dire en italique", insertion: "/moi " };
@@ -62,6 +64,7 @@ pub enum Ordre<'a> {
     Reprendre,
     Suivant,
     Cartes,
+    Soiree(&'a str),
     Chercher(&'a str),
     Moi(&'a str),
     Muet,
@@ -85,6 +88,7 @@ pub fn lire_commande(texte: &str) -> Option<Ordre<'_>> {
         "reprendre" => seule(Ordre::Reprendre),
         "suivant" => seule(Ordre::Suivant),
         "cartes" => seule(Ordre::Cartes),
+        "soiree" | "soirée" => Some(Ordre::Soiree(argument)),
         "chercher" => Some(Ordre::Chercher(argument)),
         "moi" => Some(Ordre::Moi(argument)),
         "muet" => seule(Ordre::Muet),
@@ -636,6 +640,8 @@ mod tests {
         assert_eq!(lire_commande("/reprendre"), Some(Ordre::Reprendre));
         assert_eq!(lire_commande("/suivant"), Some(Ordre::Suivant));
         assert_eq!(lire_commande("/cartes"), Some(Ordre::Cartes));
+        assert_eq!(lire_commande("/soiree"), Some(Ordre::Soiree("")));
+        assert_eq!(lire_commande("/soirée Rocket League"), Some(Ordre::Soiree("Rocket League")));
         assert_eq!(lire_commande("/chercher  rendez-vous 21h "), Some(Ordre::Chercher("rendez-vous 21h")));
         assert_eq!(lire_commande("/chercher"), Some(Ordre::Chercher("")));
         assert_eq!(lire_commande("/moi part manger"), Some(Ordre::Moi("part manger")));
