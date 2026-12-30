@@ -111,7 +111,7 @@ fn en_grille(zone: Rect, ratios: &[f32]) -> Vec<Rect> {
     // À surface presque égale, côte à côte plutôt que l'un sous l'autre.
     let note = |rects: &[Rect], colonnes: usize| {
         let rangees = ratios.len().div_ceil(colonnes);
-        rects.iter().map(|r| r.area()).sum::<f32>() * (1.0 - 0.06 * (rangees - 1) as f32)
+        rects.iter().map(|r| r.area()).sum::<f32>() * (1.0 - 0.12 * (rangees - 1) as f32)
     };
     (1..=ratios.len())
         .map(|c| (avec(c), c))

@@ -224,13 +224,9 @@ impl KiApp {
             stream: m.streaming.map(|id| Stream {
                 apercu: self.apercu_du_stream(id),
                 spectateurs: self.nb_spectateurs(m),
-                regarde: self.je_regarde(id),
+                regarde: self.regard.suit(id),
             }),
         }
-    }
-
-    fn je_regarde(&self, stream_id: u32) -> bool {
-        self.regard.flux.as_ref().is_some_and(|r| r.stream_id == stream_id)
     }
 }
 
