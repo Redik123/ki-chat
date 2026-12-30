@@ -50,7 +50,7 @@ impl Identite {
     /// Quelqu'un que l'application ne connaît pas, ou plus : parti du
     /// serveur, son nom reste au fil des coups.
     pub fn inconnue() -> Self {
-        Self { nom: "quelqu'un".into(), couleur: c::TEXT_DIM, photo: None }
+        Self { nom: "quelqu'un".into(), couleur: c::TEXT_DIM(), photo: None }
     }
 }
 
@@ -268,8 +268,8 @@ impl Cartes {
         let (zone, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
         let p = ui.painter_at(zone);
         // Le tapis : le fond le plus sombre, une pointe de vert.
-        p.rect_filled(zone, rayon::XL, c::melanger(c::BG_DEEP, c::ACCENT, 0.05));
-        p.rect_stroke(zone, rayon::XL, Stroke::new(1.0, c::BORDER), StrokeKind::Inside);
+        p.rect_filled(zone, rayon::XL, c::melanger(c::BG_DEEP(), c::ACCENT(), 0.05));
+        p.rect_stroke(zone, rayon::XL, Stroke::new(1.0, c::BORDER()), StrokeKind::Inside);
         let tapis = zone;
         let zone = zone.shrink(espace::L);
         let Some(moi) = moi else {
@@ -284,8 +284,8 @@ impl Cartes {
         if let Some((message, quand)) = &self.refus {
             if quand.elapsed() < REFUS_VISIBLE {
                 let bandeau = Rect::from_center_size(pos2(zone.center().x, zone.top() + 14.0), vec2(zone.width().min(520.0), 26.0));
-                p.rect_filled(bandeau, rayon::PILULE, c::melanger(c::BG_RAISED, c::DANGER, 0.25));
-                p.text(bandeau.center(), Align2::CENTER_CENTER, message, FontId::proportional(texte::COURANT), c::TEXT);
+                p.rect_filled(bandeau, rayon::PILULE, c::melanger(c::BG_RAISED(), c::DANGER(), 0.25));
+                p.text(bandeau.center(), Align2::CENTER_CENTER, message, FontId::proportional(texte::COURANT), c::TEXT());
                 ui.ctx().request_repaint_after(Duration::from_millis(250));
             } else {
                 self.refus = None;
@@ -327,12 +327,12 @@ impl Cartes {
         let mut ui = colonne_centree(ui, colonne);
         ui.add_space((zone.height() * 0.12).max(espace::XL));
         let (r, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
-        icones::draw(ui.painter(), r, Icon::Cartes, c::TEXT_DIM);
+        icones::draw(ui.painter(), r, Icon::Cartes, c::TEXT_DIM());
         ui.add_space(espace::M);
         ui.label(Texte::TitreFenetre.riche(&ui, "Dernière carte"));
         ui.add_space(espace::S);
         if en_vocal {
-            ui.label(RichText::new("Personne n'a encore ouvert de table dans ton salon.").color(c::TEXT_DIM));
+            ui.label(RichText::new("Personne n'a encore ouvert de table dans ton salon.").color(c::TEXT_DIM()));
             ui.add_space(espace::L);
             if ui::Bouton::new("Ouvrir une table").icone(Icon::Cartes).principal().show(&mut ui).clicked() {
                 actions.push(ActionCartes::Ouvrir);
@@ -340,7 +340,7 @@ impl Cartes {
         } else {
             ui.label(
                 RichText::new("Rejoins un salon vocal : on joue entre ceux qui y sont, en se parlant.")
-                    .color(c::TEXT_DIM),
+                    .color(c::TEXT_DIM()),
             );
         }
         ui.add_space(espace::XXL);
@@ -378,10 +378,10 @@ impl Cartes {
                     let cr = Rect::from_min_size(r.min + vec2(i as f32 * case.x, 0.0), case);
                     let id = qui(j.user_id);
                     let av = Rect::from_center_size(pos2(cr.center().x, cr.top() + 26.0), Vec2::splat(44.0));
-                    ui::paint_avatar(ui.painter(), av, &id.nom, false, id.photo.as_ref(), c::BG_DEEP);
+                    ui::paint_avatar(ui.painter(), av, &id.nom, false, id.photo.as_ref(), c::BG_DEEP());
                     if j.user_id == t.hote {
                         let couronne = Rect::from_center_size(av.right_top() + vec2(-4.0, 4.0), Vec2::splat(16.0));
-                        icones::draw(ui.painter(), couronne, Icon::Crown, c::WARN);
+                        icones::draw(ui.painter(), couronne, Icon::Crown, c::WARN());
                     }
                     ui.painter().text(
                         pos2(cr.center().x, cr.top() + 54.0),
@@ -473,10 +473,10 @@ impl Cartes {
         }
         self.peindre_effets(ui, &p, zone, milieu, moi, qui);
         if let Some(carte) = self.choix_couleur {
-            self.choisir_couleur(ui, &p, milieu, carte, actions);
+            ki_ui::theme::ui_toujours_sombre(ui, |ui| self.choisir_couleur(ui, &p, milieu, carte, actions));
         }
         if let Some(carte) = self.choix_cible {
-            self.choisir_cible(ui, &p, zone, t, moi, carte, qui, actions);
+            ki_ui::theme::ui_toujours_sombre(ui, |ui| self.choisir_cible(ui, &p, zone, t, moi, carte, qui, actions));
         }
     }
 
@@ -515,30 +515,32 @@ impl Cartes {
             let r = 22.0;
             if tour && j.bot {
                 // Un bot joue dans la seconde : pas de compte à rebours.
-                p.circle_stroke(centre, r + 5.0, Stroke::new(3.0, c::translucide(c::ACCENT, 140)));
+                p.circle_stroke(centre, r + 5.0, Stroke::new(3.0, c::translucide(c::ACCENT(), 140)));
             } else if tour {
-                p.circle_stroke(centre, r + 5.0, Stroke::new(3.0, c::translucide(c::ACCENT, 50)));
+                p.circle_stroke(centre, r + 5.0, Stroke::new(3.0, c::translucide(c::ACCENT(), 50)));
                 arc(p, centre, r + 5.0, -FRAC_PI_2, -FRAC_PI_2 + TAU * fraction.clamp(0.0, 1.0), Stroke::new(3.0, teinte_du_temps(fraction)));
             }
             if t.expose == Some(j.user_id) {
                 let pouls = (temps * 6.0).sin() as f32 * 0.5 + 0.5;
-                p.circle_stroke(centre, r + 9.0, Stroke::new(2.0, c::translucide(c::DANGER, (120.0 + 120.0 * pouls) as u8)));
+                p.circle_stroke(centre, r + 9.0, Stroke::new(2.0, c::translucide(c::DANGER(), (120.0 + 120.0 * pouls) as u8)));
                 ui.ctx().request_repaint_after(POULS);
             } else if j.cartes == 1 && t.phase == PhaseCartes::EnCours {
                 // Plus qu'une carte : un halo d'or qui bat — toute la table
                 // le voit venir.
                 let pouls = (temps * 4.0).sin() as f32 * 0.5 + 0.5;
-                p.circle_filled(centre, r + 10.0 + 4.0 * pouls, c::translucide(c::WARN, (25.0 + 35.0 * pouls) as u8));
-                p.circle_stroke(centre, r + 9.0 + 2.0 * pouls, Stroke::new(2.5, c::translucide(c::WARN, (110.0 + 110.0 * pouls) as u8)));
+                p.circle_filled(centre, r + 10.0 + 4.0 * pouls, c::translucide(c::WARN(), (25.0 + 35.0 * pouls) as u8));
+                p.circle_stroke(centre, r + 9.0 + 2.0 * pouls, Stroke::new(2.5, c::translucide(c::WARN(), (110.0 + 110.0 * pouls) as u8)));
                 ui.ctx().request_repaint_after(POULS);
             }
             let av = Rect::from_center_size(centre, Vec2::splat(r * 2.0));
-            ui::paint_avatar(p, av, &id.nom, false, id.photo.as_ref(), c::BG_DEEP);
+            ui::paint_avatar(p, av, &id.nom, false, id.photo.as_ref(), c::BG_DEEP());
             if j.absent || j.bot {
-                p.circle_filled(centre, r, Color32::from_black_alpha(150));
+                // Parti, ou remplacé : sa place s'efface dans la table.
+                let voile = if ki_ui::theme::est_clair() { Color32::from_white_alpha(150) } else { Color32::from_black_alpha(150) };
+                p.circle_filled(centre, r, voile);
             }
             if j.user_id == t.hote {
-                icones::draw(p, Rect::from_center_size(av.right_top() + vec2(-3.0, 3.0), Vec2::splat(14.0)), Icon::Crown, c::WARN);
+                icones::draw(p, Rect::from_center_size(av.right_top() + vec2(-3.0, 3.0), Vec2::splat(14.0)), Icon::Crown, c::WARN());
             }
             let nom = if j.absent { format!("{} · absent", abreger(&id.nom, 9)) } else { abreger(&id.nom, 14) };
             p.text(
@@ -546,7 +548,7 @@ impl Cartes {
                 Align2::CENTER_TOP,
                 nom,
                 FontId::proportional(texte::COURANT),
-                if tour { c::TEXT } else { id.couleur.gamma_multiply(0.85) },
+                if tour { c::TEXT() } else { id.couleur.gamma_multiply(0.85) },
             );
             // Son jeu, de dos, en éventail, et le compte.
             let mini = vec2(15.0, 22.0);
@@ -566,17 +568,17 @@ impl Cartes {
                 Align2::LEFT_CENTER,
                 j.cartes.to_string(),
                 FontId::proportional(texte::CORPS),
-                c::TEXT,
+                c::TEXT(),
             );
             let derniere = j.annonce && (1..=2).contains(&j.cartes) && t.phase == PhaseCartes::EnCours;
             if derniere && j.bot {
-                pastille(p, pos2(centre.x, case.top() + 110.0), "BOT · DERNIÈRE !", c::WARN);
+                pastille(p, pos2(centre.x, case.top() + 110.0), "BOT · DERNIÈRE !", c::WARN());
             } else if derniere {
-                pastille(p, pos2(centre.x, case.top() + 110.0), "DERNIÈRE !", c::WARN);
+                pastille(p, pos2(centre.x, case.top() + 110.0), "DERNIÈRE !", c::WARN());
             } else if j.bot {
-                pastille(p, pos2(centre.x, case.top() + 110.0), "BOT", c::ACCENT);
+                pastille(p, pos2(centre.x, case.top() + 110.0), "BOT", c::ACCENT());
             } else if j.victoires > 0 {
-                pastille(p, pos2(centre.x, case.top() + 110.0), &format!("{} gagnée{}", j.victoires, if j.victoires > 1 { "s" } else { "" }), c::TEXT_FAINT);
+                pastille(p, pos2(centre.x, case.top() + 110.0), &format!("{} gagnée{}", j.victoires, if j.victoires > 1 { "s" } else { "" }), c::TEXT_FAINT());
             }
             // Le contre se joue sur sa place, au clic.
             if assis && t.expose == Some(j.user_id) {
@@ -621,7 +623,7 @@ impl Cartes {
         let mut y = rect.top() + 12.0;
         for (en_jeu, mot) in [(t.regles.sept, "7 : ÉCHANGE"), (t.regles.zero, "0 : ÇA TOURNE")] {
             if en_jeu {
-                pastille(p, pos2(rect.left() + 52.0, y), mot, c::ACCENT);
+                pastille(p, pos2(rect.left() + 52.0, y), mot, c::ACCENT());
                 y += 20.0;
             }
         }
@@ -643,7 +645,7 @@ impl Cartes {
         let survol = peut_piocher && clic.hovered();
         if peut_piocher {
             let halo = if survol { 110 } else { 55 };
-            p.rect_filled(pioche.expand(4.0), coin(pioche), c::translucide(c::ACCENT, halo));
+            p.rect_filled(pioche.expand(4.0), coin(pioche), c::translucide(c::ACCENT(), halo));
         }
         for k in (1..3).rev() {
             if t.pioche as usize > k {
@@ -653,14 +655,14 @@ impl Cartes {
         if t.pioche > 0 {
             peindre_dos(p, pioche.translate(vec2(0.0, if survol { -4.0 } else { 0.0 })));
         } else {
-            p.rect_stroke(pioche, coin(pioche), Stroke::new(1.5, c::BORDER_STRONG), StrokeKind::Inside);
+            p.rect_stroke(pioche, coin(pioche), Stroke::new(1.5, c::BORDER_STRONG()), StrokeKind::Inside);
         }
         p.text(
             pos2(pioche.center().x, pioche.bottom() + 8.0),
             Align2::CENTER_TOP,
             format!("pioche · {}", t.pioche),
             FontId::proportional(texte::PETIT),
-            c::TEXT_FAINT,
+            c::TEXT_FAINT(),
         );
         if peut_piocher && clic.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             actions.push(ActionCartes::Piocher);
@@ -681,14 +683,14 @@ impl Cartes {
                 Align2::CENTER_TOP,
                 legende,
                 FontId::proportional(texte::PETIT),
-                if dessus.sauvage() { teinte(couleur) } else { c::TEXT_FAINT },
+                if dessus.sauvage() { teinte(couleur) } else { c::TEXT_FAINT() },
             );
         }
         if t.cumul > 0 {
             let pos = defausse.right_top() + vec2(4.0, -4.0);
             let badge = Rect::from_center_size(pos, vec2(46.0, 28.0));
-            p.rect_filled(badge, rayon::PILULE, c::DANGER);
-            p.text(badge.center(), Align2::CENTER_CENTER, format!("+{}", t.cumul), FontId::proportional(texte::GRAND), c::BG_DEEP);
+            p.rect_filled(badge, rayon::PILULE, c::DANGER());
+            p.text(badge.center(), Align2::CENTER_CENTER, format!("+{}", t.cumul), FontId::proportional(texte::GRAND), c::BG_DEEP());
         }
 
         // Ce qu'on attend, et de qui.
@@ -697,7 +699,7 @@ impl Cartes {
         let (phrase, teinte_phrase) = if t.expose == Some(moi) && !ma_place_au_bot {
             // Je suis tombé à une carte sans le dire : on peut me contrer,
             // c'est plus pressé que le reste.
-            ("Tu es à une carte : dis « Dernière carte ! », vite !".to_string(), c::WARN)
+            ("Tu es à une carte : dis « Dernière carte ! », vite !".to_string(), c::WARN())
         } else if a_moi {
             let quoi = if t.piochee.is_some() {
                 "Tu as pioché une carte qui va : pose-la, ou passe".to_string()
@@ -706,17 +708,17 @@ impl Cartes {
             } else {
                 "À toi de jouer".to_string()
             };
-            (format!("{quoi} · {secondes} s"), c::ACCENT)
+            (format!("{quoi} · {secondes} s"), c::ACCENT())
         } else if let Some(tour) = t.tour {
             if tour == moi && ma_place_au_bot {
-                ("Ton bot joue ta main…".to_string(), c::WARN)
+                ("Ton bot joue ta main…".to_string(), c::WARN())
             } else if t.joueur(tour).is_some_and(|j| j.bot) {
-                (format!("Au tour du bot de {}…", qui(tour).nom), c::TEXT_DIM)
+                (format!("Au tour du bot de {}…", qui(tour).nom), c::TEXT_DIM())
             } else {
-                (format!("Au tour de {} · {secondes} s", qui(tour).nom), c::TEXT_DIM)
+                (format!("Au tour de {} · {secondes} s", qui(tour).nom), c::TEXT_DIM())
             }
         } else {
-            (String::new(), c::TEXT_DIM)
+            (String::new(), c::TEXT_DIM())
         };
         let ligne = pos2(rect.center().x, pioche.bottom() + 30.0);
         p.text(ligne, Align2::CENTER_TOP, phrase, FontId::proportional(texte::TITRE), teinte_phrase);
@@ -739,7 +741,7 @@ impl Cartes {
         colonne_defilante(ui, colonne, "fin", |ui| {
             ui.add_space((rect.height() * 0.08).max(espace::M));
             let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
-            icones::draw(ui.painter(), r, Icon::Crown, c::WARN);
+            icones::draw(ui.painter(), r, Icon::Crown, c::WARN());
             if let Some(g) = t.gagnant {
                 let titre = if t.gagnant_bot {
                     format!("Le bot de {} gagne la manche !", qui(g).nom)
@@ -815,7 +817,7 @@ impl Cartes {
         if a_moi {
             let f = (self.reste_ms() as f32 / (TOUR_CARTES_S * 1000) as f32).clamp(0.0, 1.0);
             let filet = Rect::from_min_size(pos2(main.left(), main.top() - 3.0), vec2(main.width(), 3.0));
-            p.rect_filled(filet, 2.0, c::translucide(c::TEXT_FAINT, 40));
+            p.rect_filled(filet, 2.0, c::translucide(c::TEXT_FAINT(), 40));
             p.rect_filled(Rect::from_min_size(filet.min, vec2(filet.width() * f, 3.0)), 2.0, teinte_du_temps(f));
         }
 
@@ -968,11 +970,11 @@ impl Cartes {
             if n == 1 && t.phase == PhaseCartes::EnCours {
                 // Ma dernière carte brille.
                 let pouls = (ui.input(|i| i.time) * 4.0).sin() as f32 * 0.5 + 0.5;
-                p.rect_filled(r.expand(6.0 + 4.0 * pouls), coin(r), c::translucide(c::WARN, (50.0 + 60.0 * pouls) as u8));
+                p.rect_filled(r.expand(6.0 + 4.0 * pouls), coin(r), c::translucide(c::WARN(), (50.0 + 60.0 * pouls) as u8));
                 ui.ctx().request_repaint_after(POULS);
             }
             if jouables[i] {
-                p.rect_filled(r.expand(3.0), coin(r), c::translucide(c::ACCENT, (60.0 + 80.0 * leve) as u8));
+                p.rect_filled(r.expand(3.0), coin(r), c::translucide(c::ACCENT(), (60.0 + 80.0 * leve) as u8));
             }
             let voile = if !active {
                 0.35
@@ -1011,14 +1013,14 @@ impl Cartes {
 
     /// Le joker posé attend sa couleur : quatre pastilles par-dessus la table.
     fn choisir_couleur(&mut self, ui: &mut egui::Ui, p: &Painter, rect: Rect, carte: Carte, actions: &mut Vec<ActionCartes>) {
-        p.rect_filled(rect, rayon::XL, Color32::from_black_alpha(170));
+        voile_de_table(p, rect, 170);
         let centre = rect.center();
         p.text(
             centre - vec2(0.0, 62.0),
             Align2::CENTER_CENTER,
             format!("{} : quelle couleur ?", carte.nom()),
             FontId::proportional(texte::GRAND),
-            c::TEXT,
+            c::TEXT(),
         );
         let rayon_pastille = 30.0;
         for (k, couleur) in CouleurCarte::TOUTES.into_iter().enumerate() {
@@ -1028,7 +1030,7 @@ impl Cartes {
             let r = if clic.hovered() { rayon_pastille + 4.0 } else { rayon_pastille };
             p.circle_filled(pos, r, teinte(couleur));
             p.circle_stroke(pos, r, Stroke::new(2.0, Color32::from_white_alpha(if clic.hovered() { 230 } else { 120 })));
-            p.text(pos + vec2(0.0, r + 12.0), Align2::CENTER_CENTER, couleur.nom(), FontId::proportional(texte::COURANT), c::TEXT_DIM);
+            p.text(pos + vec2(0.0, r + 12.0), Align2::CENTER_CENTER, couleur.nom(), FontId::proportional(texte::COURANT), c::TEXT_DIM());
             if clic.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 actions.push(ActionCartes::Jouer { carte, couleur: Some(couleur), cible: None });
                 self.choix_couleur = None;
@@ -1055,7 +1057,7 @@ impl Cartes {
         qui: &dyn Fn(UserId) -> Identite,
         actions: &mut Vec<ActionCartes>,
     ) {
-        p.rect_filled(rect, rayon::XL, Color32::from_black_alpha(190));
+        voile_de_table(p, rect, 190);
         // Le voile prend les clics : rien de ce qu'il couvre ne se joue.
         let _ = ui.interact(rect, ui.scope_id().with("voile_cible"), Sense::click());
         let autres: Vec<&JoueurCartes> = t.joueurs.iter().filter(|j| j.user_id != moi).collect();
@@ -1068,7 +1070,7 @@ impl Cartes {
             Align2::CENTER_CENTER,
             format!("{} : avec qui échanges-tu ta main ?", carte.nom()),
             FontId::proportional(texte::GRAND),
-            c::TEXT,
+            c::TEXT(),
         );
         for (l, ligne) in autres.chunks(par_ligne).enumerate() {
             let x0 = rect.center().x - case.x * ligne.len() as f32 / 2.0;
@@ -1076,20 +1078,20 @@ impl Cartes {
                 let zone = Rect::from_min_size(pos2(x0 + k as f32 * case.x, haut + l as f32 * case.y), case).shrink(3.0);
                 let clic = ui.interact(zone, ui.scope_id().with(("cible", j.user_id)), Sense::click());
                 if clic.hovered() {
-                    p.rect_filled(zone, rayon::L, c::translucide(c::ACCENT, 45));
+                    p.rect_filled(zone, rayon::L, c::translucide(c::ACCENT(), 45));
                 }
                 let id = qui(j.user_id);
                 let centre = pos2(zone.center().x, zone.top() + 30.0);
                 let r = if clic.hovered() { 26.0 } else { 24.0 };
-                ui::paint_avatar(p, Rect::from_center_size(centre, Vec2::splat(r * 2.0)), &id.nom, false, id.photo.as_ref(), c::BG_DEEP);
-                p.text(pos2(centre.x, zone.top() + 62.0), Align2::CENTER_TOP, abreger(&id.nom, 11), FontId::proportional(texte::COURANT), id.couleur);
+                ui::paint_avatar(p, Rect::from_center_size(centre, Vec2::splat(r * 2.0)), &id.nom, false, id.photo.as_ref(), c::BG_DEEP());
+                p.text(pos2(centre.x, zone.top() + 62.0), Align2::CENTER_TOP, abreger(&id.nom, 11), FontId::proportional(texte::COURANT), c::lisible_sur(id.couleur, c::BG_RAISED()));
                 let n = u32::from(j.cartes);
                 p.text(
                     pos2(centre.x, zone.top() + 80.0),
                     Align2::CENTER_TOP,
                     format!("{n} carte{}", pluriel(n)),
                     FontId::proportional(texte::PETIT),
-                    if n <= 2 { c::WARN } else { c::TEXT_DIM },
+                    if n <= 2 { c::WARN() } else { c::TEXT_DIM() },
                 );
                 if clic.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     actions.push(ActionCartes::Jouer { carte, couleur: None, cible: Some(j.user_id) });
@@ -1106,7 +1108,7 @@ impl Cartes {
 
     /// Le fil des coups, du plus ancien au plus récent.
     fn fil(&self, ui: &mut egui::Ui, p: &Painter, rect: Rect, t: &TableCartes, qui: &dyn Fn(UserId) -> Identite) {
-        p.rect_filled(rect, rayon::L, c::translucide(c::BG_BASE, 160));
+        p.rect_filled(rect, rayon::L, c::translucide(c::BG_BASE(), 160));
         let mut sous = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.shrink(espace::M))
@@ -1125,7 +1127,7 @@ impl Cartes {
             sous.label(
                 RichText::new(raconter(e, &nom))
                     .size(texte::COURANT)
-                    .color(if recent { c::TEXT } else { c::TEXT_DIM }),
+                    .color(if recent { c::TEXT() } else { c::TEXT_DIM() }),
             );
         }
     }
@@ -1401,7 +1403,7 @@ impl Cartes {
                 }
                 Effet::Annonce { qui: q } => {
                     let sous_titre = if *q == moi { "toi !".to_string() } else { qui(*q).nom };
-                    banniere(&p.with_clip_rect(milieu), milieu, x, "DERNIÈRE CARTE !", &sous_titre, c::WARN);
+                    banniere(&p.with_clip_rect(milieu), milieu, x, "DERNIÈRE CARTE !", &sous_titre, c::WARN());
                 }
                 Effet::Contre { cible, n } => {
                     let sous_titre = if *cible == moi {
@@ -1409,7 +1411,7 @@ impl Cartes {
                     } else {
                         format!("{} pioche {n}", qui(*cible).nom)
                     };
-                    banniere(&p.with_clip_rect(milieu), milieu, x * 1.4, "CONTRÉ !", &sous_titre, c::DANGER);
+                    banniere(&p.with_clip_rect(milieu), milieu, x * 1.4, "CONTRÉ !", &sous_titre, c::DANGER());
                     // « +2 » qui monte de la place de la cible.
                     if let Some(r) = self.lieu(Lieu::Siege(*cible), moi) {
                         let alpha = (1.0 - x).clamp(0.0, 1.0);
@@ -1418,14 +1420,14 @@ impl Cartes {
                             Align2::CENTER_CENTER,
                             format!("+{n}"),
                             FontId::proportional(26.0),
-                            c::DANGER.gamma_multiply(alpha),
+                            c::DANGER().gamma_multiply(alpha),
                         );
                     }
                 }
                 Effet::Echange { par, avec } => {
                     let nom = |id: UserId| if id == moi { "toi".to_string() } else { qui(id).nom };
                     let sous_titre = format!("{} et {}", nom(*par), nom(*avec));
-                    banniere(&p.with_clip_rect(milieu), milieu, x, "ÉCHANGE !", &sous_titre, c::ACCENT);
+                    banniere(&p.with_clip_rect(milieu), milieu, x, "ÉCHANGE !", &sous_titre, c::ACCENT());
                 }
                 Effet::Tourne { par } => {
                     let sous_titre = if *par == moi { "ton 0".to_string() } else { format!("le 0 de {}", qui(*par).nom) };
@@ -1510,7 +1512,7 @@ fn banniere(p: &Painter, zone: Rect, x: f32, titre: &str, sous_titre: &str, tein
     }
     let taille = vec2(380.0, 78.0) * echelle;
     let r = Rect::from_center_size(centre, taille);
-    p.rect_filled(r, rayon::PILULE * 2, c::BG_DEEP.gamma_multiply(0.92 * alpha));
+    p.rect_filled(r, rayon::PILULE * 2, c::BG_DEEP().gamma_multiply(0.92 * alpha));
     p.rect_stroke(r, rayon::PILULE * 2, Stroke::new(3.0, teinte.gamma_multiply(alpha)), StrokeKind::Inside);
     texte_gras(p, centre - vec2(0.0, 10.0 * echelle), titre, 30.0 * echelle, teinte.gamma_multiply(alpha));
     p.text(
@@ -1518,7 +1520,7 @@ fn banniere(p: &Painter, zone: Rect, x: f32, titre: &str, sous_titre: &str, tein
         Align2::CENTER_CENTER,
         sous_titre,
         FontId::proportional(taille_finie(texte::CORPS * echelle)),
-        c::TEXT.gamma_multiply(alpha),
+        c::TEXT().gamma_multiply(alpha),
     );
 }
 
@@ -1830,11 +1832,11 @@ fn pastille(p: &Painter, centre: Pos2, mot: &str, teinte: Color32) {
 /// Vert tant qu'il y a le temps, orange puis rouge à la fin.
 fn teinte_du_temps(fraction: f32) -> Color32 {
     if fraction > 1.0 / 3.0 {
-        c::ACCENT
+        c::ACCENT()
     } else if fraction > 1.0 / 6.0 {
-        c::WARN
+        c::WARN()
     } else {
-        c::DANGER
+        c::DANGER()
     }
 }
 
@@ -1853,7 +1855,7 @@ fn arc(p: &Painter, centre: Pos2, r: f32, de: f32, a: f32, stroke: Stroke) {
 
 /// Le sens du jeu : deux arcs d'ellipse autour des tas, chacun sa flèche.
 fn sens_du_jeu(p: &Painter, centre: Pos2, rx: f32, ry: f32, horaire: bool, rotation: f32) {
-    let stroke = Stroke::new(2.0, c::translucide(c::TEXT_FAINT, 110));
+    let stroke = Stroke::new(2.0, c::translucide(c::TEXT_FAINT(), 110));
     for debut in [-PI * 0.80 + rotation, PI * 0.20 + rotation] {
         let n = 24;
         let points: Vec<Pos2> = (0..=n)
@@ -1924,18 +1926,29 @@ pub fn peindre_carte(p: &Painter, rect: Rect, carte: Carte, voile: f32) {
     }
 }
 
-/// Le dos d'une carte, aux couleurs de ki-chat.
+/// Le voile noir d'une question posée par-dessus la table. Ce qu'on y écrit
+/// est toujours en clair : sur une table claire, il se fait plus épais.
+fn voile_de_table(p: &Painter, rect: Rect, alpha: u8) {
+    let clair = ki_ui::egui::Theme::Light == p.ctx().theme();
+    p.rect_filled(rect, rayon::XL, Color32::from_black_alpha(if clair { 225 } else { alpha }));
+}
+
+/// Le dos d'une carte, aux couleurs de ki-chat : le même dans tous les thèmes.
 pub fn peindre_dos(p: &Painter, rect: Rect) {
+    ki_ui::theme::toujours_sombre(|| dos_sombre(p, rect));
+}
+
+fn dos_sombre(p: &Painter, rect: Rect) {
     let r = coin(rect);
     p.rect_filled(rect.translate(vec2(0.0, rect.height() * 0.025)), r, Color32::from_black_alpha(80));
     p.rect_filled(rect, r, Color32::from_rgb(0x15, 0x1a, 0x21));
     p.rect_stroke(rect, r, Stroke::new((rect.width() * 0.03).max(1.0), Color32::from_white_alpha(170)), StrokeKind::Inside);
     let dedans = rect.shrink(rect.width() * 0.13);
     let rd = CornerRadius::same((rect.width() * 0.07).round().clamp(1.0, 30.0) as u8);
-    p.rect_filled(dedans, rd, c::melanger(c::BG_DEEP, c::ACCENT, 0.14));
-    p.rect_stroke(dedans, rd, Stroke::new(1.0, c::translucide(c::ACCENT, 150)), StrokeKind::Inside);
+    p.rect_filled(dedans, rd, c::melanger(c::BG_DEEP(), c::ACCENT(), 0.14));
+    p.rect_stroke(dedans, rd, Stroke::new(1.0, c::translucide(c::ACCENT(), 150)), StrokeKind::Inside);
     if rect.height() >= 40.0 {
-        texte_epais(p, rect.center(), "KI", rect.height() * 0.24, c::ACCENT);
+        texte_epais(p, rect.center(), "KI", rect.height() * 0.24, c::ACCENT());
     }
 }
 

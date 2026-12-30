@@ -209,7 +209,7 @@ pub(crate) fn attente_des_fiches(ui: &mut Ui, cx: &Contexte<'_>, demandes: &mut 
     } else {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(RichText::new("demande au serveur…").color(TEXT_DIM));
+            ui.label(RichText::new("demande au serveur…").color(TEXT_DIM()));
         });
     }
 }
@@ -431,7 +431,7 @@ impl<'a> Annuaire<'a> {
             .iter()
             .find(|f| f.user_id == id)
             .map(|f| theme::member_color(None, &f.username))
-            .unwrap_or(TEXT_DIM)
+            .unwrap_or(TEXT_DIM())
     }
 
     /// « Nono, Wam » — plusieurs membres d'une virgule.
@@ -491,11 +491,11 @@ fn opt_pct(v: Option<f32>) -> String {
 /// « +18 » vert, « -12 » rouge, « ±0 » gris.
 fn signe(v: i32) -> (String, Color32) {
     if v > 0 {
-        (format!("+{v}"), SPEAK)
+        (format!("+{v}"), SPEAK())
     } else if v < 0 {
-        (v.to_string(), DANGER)
+        (v.to_string(), DANGER())
     } else {
-        ("±0".to_string(), TEXT_DIM)
+        ("±0".to_string(), TEXT_DIM())
     }
 }
 
@@ -543,7 +543,7 @@ fn bilan_texte(b: &Bilan) -> String {
 /// sont tous plus vieux que la fenêtre, aucun n'y était.
 fn rr_texte(rr: i32, points: &[PointRR], depuis: u64) -> (String, Color32) {
     if rr == 0 && !points.iter().any(|p| p.date >= depuis) {
-        (TIRET.to_string(), TEXT_FAINT)
+        (TIRET.to_string(), TEXT_FAINT())
     } else {
         signe(rr)
     }
@@ -552,9 +552,9 @@ fn rr_texte(rr: i32, points: &[PointRR], depuis: u64) -> (String, Color32) {
 /// La couleur d'un score : victoire, défaite, nul.
 fn teinte_de_score(gagne: Option<bool>) -> Color32 {
     match gagne {
-        Some(true) => SPEAK,
-        Some(false) => DANGER,
-        None => TEXT_DIM,
+        Some(true) => SPEAK(),
+        Some(false) => DANGER(),
+        None => TEXT_DIM(),
     }
 }
 
@@ -646,10 +646,10 @@ fn etat_en_direct(j: &JeuStatut) -> (String, Option<(String, Color32)>) {
 /// L'étiquette d'une partie en direct, et sa couleur.
 fn badge_d_etat(j: &JeuStatut) -> (&'static str, Color32) {
     match rang_d_etat(j) {
-        0 => ("EN PARTIE", SPEAK),
-        1 => ("SÉLECTION", ACCENT),
-        2 => ("EN FILE", ACCENT),
-        _ => ("AU MENU", TEXT_FAINT),
+        0 => ("EN PARTIE", SPEAK()),
+        1 => ("SÉLECTION", ACCENT()),
+        2 => ("EN FILE", ACCENT()),
+        _ => ("AU MENU", TEXT_FAINT()),
     }
 }
 
@@ -702,13 +702,13 @@ fn lignes_en_direct(
                 }
                 None if !carte.is_empty() => {
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(LARGEUR_PASTILLE_MIN + 24.0, 24.0), Sense::hover());
-                    ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::S), theme::alpha(TEXT, 10));
+                    ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::S), theme::alpha(TEXT(), 10));
                     ui.painter().text(
                         Pos2::new(rect.left() + 8.0, rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         carte,
                         FontId::proportional(texte::COURANT),
-                        TEXT,
+                        TEXT(),
                     );
                 }
                 None => {
@@ -720,7 +720,7 @@ fn lignes_en_direct(
             for (n, &i) in ligne.iter().enumerate() {
                 let (m, statut) = (&joueurs[i].0, &joueurs[i].1);
                 if n > 0 {
-                    ui.label(RichText::new("·").color(TEXT_FAINT));
+                    ui.label(RichText::new("·").color(TEXT_FAINT()));
                 }
                 let mut pseudo = RichText::new(&m.username).color(noms.couleur(m.user_id)).size(texte::COURANT);
                 if my_id == Some(m.user_id) {
@@ -947,7 +947,7 @@ fn records(ui: &mut Ui, lignes: &[Ligne], periode: Periode, rangs: &rangs::Rangs
         grille.tuile(t, |_| {});
 
         let t = match grimpeur {
-            Some(l) => Tuile::new("Le grimpeur", format!("+{} RR", l.b(periode).rr), SPEAK)
+            Some(l) => Tuile::new("Le grimpeur", format!("+{} RR", l.b(periode).rr), SPEAK())
                 .sous(&l.f.username)
                 .info(format!("la somme des RR gagnés et perdus sur {}", periode.titre())),
             None => Tuile::vide("Le grimpeur", "aucun RR gagné"),
@@ -955,7 +955,7 @@ fn records(ui: &mut Ui, lignes: &[Ligne], periode: Periode, rangs: &rangs::Rangs
         grille.tuile(t, |_| {});
 
         let t = match kd {
-            Some((l, v)) => Tuile::new("Meilleur K/D", dec(v, 2), ACCENT)
+            Some((l, v)) => Tuile::new("Meilleur K/D", dec(v, 2), ACCENT())
                 .sous(&l.f.username)
                 .info(format!("kills / morts, {fenetre}")),
             None => Tuile::vide("Meilleur K/D", "pas assez de parties"),
@@ -963,7 +963,7 @@ fn records(ui: &mut Ui, lignes: &[Ligne], periode: Periode, rangs: &rangs::Rangs
         grille.tuile(t, |_| {});
 
         let t = match acs {
-            Some((l, v)) => Tuile::new("Meilleur ACS", opt_entier(Some(v)), ACCENT)
+            Some((l, v)) => Tuile::new("Meilleur ACS", opt_entier(Some(v)), ACCENT())
                 .sous(&l.f.username)
                 .info(format!("score moyen par manche, {fenetre}")),
             None => Tuile::vide("Meilleur ACS", "pas assez de parties"),
@@ -971,7 +971,7 @@ fn records(ui: &mut Ui, lignes: &[Ligne], periode: Periode, rangs: &rangs::Rangs
         grille.tuile(t, |_| {});
 
         let t = match assidu {
-            Some(l) => Tuile::new("Le plus assidu", pluriel(u32::from(l.b(periode).matchs), "classé"), TEXT)
+            Some(l) => Tuile::new("Le plus assidu", pluriel(u32::from(l.b(periode).matchs), "classé"), TEXT())
                 .sous(&l.f.username)
                 .info(format!("le plus de classés sur {}", periode.titre())),
             None => Tuile::vide("Le plus assidu", "aucun classé"),
@@ -983,11 +983,11 @@ fn records(ui: &mut Ui, lignes: &[Ligne], periode: Periode, rangs: &rangs::Rangs
                 let bl = l.b(periode);
                 // « 6 clutchs · 1v3 » déborde la valeur : le plus gros X
                 // descend sous la ligne, avec le pseudo.
-                Tuile::new("Le clutcheur", pluriel(u32::from(bl.clutchs), "clutch"), theme::WARN)
+                Tuile::new("Le clutcheur", pluriel(u32::from(bl.clutchs), "clutch"), theme::WARN())
                     .sous(format!("meilleur 1v{} · {}", bl.meilleur_clutch, l.f.username))
                     .info(format!("situations 1 contre X gagnées, et le plus gros X, sur {}", periode.titre()))
             }
-            (None, Some(l)) => Tuile::new("Meilleure série", format!("{} V d'affilée", l.bilan.serie), SPEAK)
+            (None, Some(l)) => Tuile::new("Meilleure série", format!("{} V d'affilée", l.bilan.serie), SPEAK())
                 .sous(&l.f.username)
                 .info("les victoires classées d'affilée en cours, nuls sautés"),
             (None, None) => Tuile::vide("Le clutcheur", "pas assez de parties"),
@@ -1249,13 +1249,13 @@ fn identite(ui: &mut Ui, fiche: &FicheValorant, catalogue: &Catalogue) {
             }
         }
         None => {
-            ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::M), theme::alpha(TEXT, 10));
+            ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::M), theme::alpha(TEXT(), 10));
         }
     }
     let (fort, doux) = if image.is_some() {
         (Color32::WHITE, Color32::from_white_alpha(200))
     } else {
-        (TEXT, TEXT_DIM)
+        (TEXT(), TEXT_DIM())
     };
     let mut lignes = vec![ui.fonts_mut(|f| f.layout_no_wrap(fiche.riot_id.clone(), FontId::proportional(texte::GRAND), fort))];
     lignes.push(ui.fonts_mut(|f| f.layout_no_wrap(detail, FontId::proportional(texte::PETIT), doux)));
@@ -2100,8 +2100,8 @@ mod tests {
 
         let (texte, score) = etat_en_direct(&a);
         assert_eq!(texte, "compétitive · party 2/5");
-        assert_eq!(score, Some(("7-5".to_string(), SPEAK)));
-        assert_eq!(etat_en_direct(&adversaire).1.map(|(_, c)| c), Some(DANGER));
+        assert_eq!(score, Some(("7-5".to_string(), SPEAK())));
+        assert_eq!(etat_en_direct(&adversaire).1.map(|(_, c)| c), Some(DANGER()));
         assert_eq!(etat_en_direct(&file).0, "en file compétitive");
         assert_eq!(etat_en_direct(&menu).0, "au menu");
         assert_eq!(etat_en_direct(&choix).0, "non classée · sélection des agents · party 2/5");

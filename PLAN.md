@@ -223,8 +223,7 @@ Le travail existe sur des branches locales, ni versées ni poussées :
 
 - **Les pages « Audio » et « Voix et effets » refaites**, avec un
   assistant de premier réglage.
-- **Apparence** : typographie, thème clair et thème à fort contraste,
-  couleur d'accent, densité, « Réduire les animations ».
+- **Apparence** : typographie, thème à fort contraste, densité.
 - **Le demi-écran, la fin** : voir à 480 points les fenêtres
   d'administration, des cartes, de la carte tactique et de Claude ; les
   jetons `PAGE_ETROITE` et `PAGE_REFERENCE` (`ui-base`) ne servent nulle
@@ -232,8 +231,6 @@ Le travail existe sur des branches locales, ni versées ni poussées :
 - **Le moteur vocal à la demande sur PC** (le micro n'est ouvert qu'en
   vocal) : fait sur la branche locale `claude/sweet-napier-a5e10f`
   (`7920b00`). Remettre la branche à jour sur `main`, recompiler et réessayer.
-- **La détection vocale coupe le premier mot** : pas de pré-roll
-  (`voice/src/parole.rs`).
 - **Ce qui attend encore sur le fil de l'interface** : le démarrage de la
   chaîne GPU des clips (`ClipGpu::demarrer`), la liste des périphériques
   au clic (`reglages_audio.rs`), `photos::load` et `photos::store`, le

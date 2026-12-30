@@ -23,7 +23,7 @@ impl<'a> Tuile<'a> {
 
     /// Une tuile sans candidat : le tiret, et pourquoi.
     pub(super) fn vide(titre: &'a str, pourquoi: &str) -> Self {
-        Self::new(titre, TIRET, TEXT_FAINT).sous(pourquoi)
+        Self::new(titre, TIRET, TEXT_FAINT()).sous(pourquoi)
     }
 
     pub(super) fn sous(mut self, sous: impl Into<String>) -> Self {
@@ -48,7 +48,7 @@ impl<'a> Tuile<'a> {
 pub(super) fn tuile(ui: &mut Ui, largeur: f32, hauteur: f32, t: Tuile, bas: impl FnOnce(&mut Ui)) -> Response {
     let interieur = largeur - 2.0 * MARGE_TUILE;
     let reponse = egui::Frame::new()
-        .fill(theme::BG_RAISED)
+        .fill(theme::BG_RAISED())
         .corner_radius(egui::CornerRadius::same(rayon::XL))
         .inner_margin(egui::Margin::same(MARGE_TUILE as i8))
         .show(ui, |ui| {
@@ -160,7 +160,7 @@ pub(super) fn agent_cellule(ui: &mut Ui, agent: &str, catalogue: &Catalogue) -> 
         if let Some(portrait) = catalogue.agent(agent).filter(|_| !agent.is_empty()) {
             ui.add(egui::Image::new(portrait).fit_to_exact_size(Vec2::splat(PORTRAIT)));
         }
-        cellule(ui, agent, TEXT_DIM);
+        cellule(ui, agent, TEXT_DIM());
     })
     .response
 }
@@ -169,7 +169,7 @@ pub(super) fn agent_cellule(ui: &mut Ui, agent: &str, catalogue: &Catalogue) -> 
 /// que le texte se lise — le nom seul tant que l'image n'est pas là.
 pub(super) fn carte_cellule(ui: &mut Ui, carte: &str, catalogue: &Catalogue) -> Response {
     let Some(bandeau) = catalogue.bandeau(carte).filter(|_| !carte.is_empty()) else {
-        return cellule(ui, carte, TEXT);
+        return cellule(ui, carte, TEXT());
     };
     pastille_carte(ui, carte, bandeau, HAUTEUR_PASTILLE, 11.5)
 }
@@ -194,8 +194,8 @@ pub(super) fn pastille_carte(ui: &mut Ui, texte: &str, bandeau: &egui::TextureHa
 /// L'or pour le MVP et la distinction, le texte pour les autres.
 pub(super) fn teinte_de_medaille(m: Medaille) -> Color32 {
     match m {
-        Medaille::Mvp | Medaille::Distinction => theme::WARN,
-        _ => TEXT_DIM,
+        Medaille::Mvp | Medaille::Distinction => theme::WARN(),
+        _ => TEXT_DIM(),
     }
 }
 

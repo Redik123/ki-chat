@@ -797,7 +797,7 @@ impl Visionneuse {
                     let ui = &mut haut_ui;
                     ui.spacing_mut().item_spacing.x = espace::S;
                     let icone = if est_video { Icon::Film } else { Icon::Copy };
-                    ui::glyph(ui, icone, 16.0, TEXT_DIM);
+                    ui::glyph(ui, icone, 16.0, TEXT_DIM());
                     ui.label(Texte::Corps.gras(ui, cible.nom()));
                     if self.liste.len() > 1 {
                         ui.label(
@@ -934,7 +934,7 @@ impl Visionneuse {
                 egui::Align2::CENTER_CENTER,
                 "cette image ne vient pas de notre serveur",
                 egui::FontId::proportional(texte::CORPS),
-                TEXT_DIM,
+                TEXT_DIM(),
             );
             return contenu;
         };
@@ -947,7 +947,7 @@ impl Visionneuse {
                     contenu.center(),
                     12.0,
                     ui.input(|i| i.time),
-                    TEXT_FAINT,
+                    TEXT_FAINT(),
                 );
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
                 return contenu;
@@ -958,7 +958,7 @@ impl Visionneuse {
                     egui::Align2::CENTER_CENTER,
                     "image illisible",
                     egui::FontId::proportional(texte::CORPS),
-                    TEXT_DIM,
+                    TEXT_DIM(),
                 );
                 return contenu;
             }
@@ -998,7 +998,7 @@ impl Visionneuse {
                 egui::Align2::RIGHT_BOTTOM,
                 format!("{:.0} %", self.zoom * ajuste * 100.0),
                 egui::FontId::proportional(texte::PETIT),
-                TEXT_FAINT,
+                TEXT_FAINT(),
             );
         }
         dest.intersect(contenu)
@@ -1025,7 +1025,7 @@ impl Visionneuse {
                 egui::Align2::CENTER_CENTER,
                 format!("lecture impossible : {e}"),
                 egui::FontId::proportional(texte::CORPS),
-                DANGER,
+                DANGER(),
             );
         } else if let Some(t) = &v.telechargement {
             let centre = contenu.center();
@@ -1034,17 +1034,17 @@ impl Visionneuse {
                 centre - Vec2::new(0.0, 22.0),
                 12.0,
                 temps,
-                TEXT_FAINT,
+                TEXT_FAINT(),
             );
             let barre = Rect::from_center_size(centre + Vec2::new(0.0, 8.0), Vec2::new(240.0, 6.0));
-            painter.rect_filled(barre, CornerRadius::same(rayon::S), theme::BG_ACTIVE);
+            painter.rect_filled(barre, CornerRadius::same(rayon::S), theme::BG_ACTIVE());
             let texte = match t.avancement() {
                 Some(p) => {
                     let plein = Rect::from_min_size(
                         barre.min,
                         Vec2::new(barre.width() * p, barre.height()),
                     );
-                    painter.rect_filled(plein, CornerRadius::same(rayon::S), ACCENT);
+                    painter.rect_filled(plein, CornerRadius::same(rayon::S), ACCENT());
                     format!("téléchargement… {:.0} %", p * 100.0)
                 }
                 None => {
@@ -1057,11 +1057,11 @@ impl Visionneuse {
                 egui::Align2::CENTER_CENTER,
                 texte,
                 egui::FontId::proportional(texte::COURANT),
-                TEXT_DIM,
+                TEXT_DIM(),
             );
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         } else if v.texture.is_none() {
-            ui::spinner(&painter, contenu.center(), 12.0, temps, TEXT_FAINT);
+            ui::spinner(&painter, contenu.center(), 12.0, temps, TEXT_FAINT());
             ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
         dest
@@ -1083,7 +1083,7 @@ impl Visionneuse {
         } else {
             "Lire (espace)"
         };
-        let basculer = ui::Bouton::icone_seule(icone).cote(34.0).couleur(TEXT).bulle(bulle).show(ui).clicked() || espace;
+        let basculer = ui::Bouton::icone_seule(icone).cote(34.0).couleur(TEXT()).bulle(bulle).show(ui).clicked() || espace;
         if basculer && prete {
             if let Some(l) = &v.lecture {
                 l.jouer(!en_lecture);
@@ -1100,22 +1100,22 @@ impl Visionneuse {
             ui.allocate_exact_size(Vec2::new(largeur, 24.0), Sense::click_and_drag());
         let piste = Rect::from_center_size(barre.center(), Vec2::new(barre.width(), 6.0));
         ui.painter()
-            .rect_filled(piste, CornerRadius::same(rayon::S), theme::BG_ACTIVE);
+            .rect_filled(piste, CornerRadius::same(rayon::S), theme::BG_ACTIVE());
         if duree > 0 {
             let p = (affichee as f32 / duree as f32).clamp(0.0, 1.0);
             let plein =
                 Rect::from_min_size(piste.min, Vec2::new(piste.width() * p, piste.height()));
             ui.painter()
-                .rect_filled(plein, CornerRadius::same(rayon::S), ACCENT);
+                .rect_filled(plein, CornerRadius::same(rayon::S), ACCENT());
             let poignee = egui::pos2(piste.left() + piste.width() * p, piste.center().y);
             let rayon = if reponse.hovered() || reponse.dragged() {
                 7.0
             } else {
                 5.0
             };
-            ui.painter().circle_filled(poignee, rayon, TEXT);
+            ui.painter().circle_filled(poignee, rayon, TEXT());
             ui.painter()
-                .circle_stroke(poignee, rayon, Stroke::new(1.0_f32, theme::BG_DEEP));
+                .circle_stroke(poignee, rayon, Stroke::new(1.0_f32, theme::BG_DEEP()));
         }
         let vise = |pos: egui::Pos2| -> u64 {
             let p = ((pos.x - piste.left()) / piste.width()).clamp(0.0, 1.0);
@@ -1167,7 +1167,7 @@ impl Visionneuse {
             self.volume = pct / 100.0;
             self.muet = false;
         }
-        let teinte = if v.boucle { Some(ACCENT) } else { None };
+        let teinte = if v.boucle { Some(ACCENT()) } else { None };
         if ui::Bouton::icone_seule(Icon::Repeat).cote(34.0).couleur_si(teinte).bulle("Lire en boucle").show(ui).clicked() {
             v.boucle = !v.boucle;
             if let Some(l) = &v.lecture {

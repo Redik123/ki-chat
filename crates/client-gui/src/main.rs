@@ -44,6 +44,9 @@ mod rustdesk;
 // L'aide à distance : la mécanique, puis ses fenêtres.
 mod aide;
 mod aide_ui;
+mod apparence;
+mod decor;
+mod fetes;
 mod loupedeck_config;
 mod loupedeck_page;
 mod loupedeck_ui;
@@ -91,6 +94,7 @@ mod valo_catalogue;
 mod valo;
 mod veille;
 mod visionneuse;
+mod voeux_carte;
 mod zone;
 mod valo_donnees;
 mod session;
@@ -748,14 +752,14 @@ struct KiApp {
     show_perf: bool,
     /// Coût de l'interface, mesuré en continu (P1).
     perf: perf::Perf,
-    /// Couleur de pseudo par auteur, reconstruite à chaque `Members`.
+    /// De quoi colorer le pseudo de chaque auteur, reconstruite à chaque `Members`.
     ///
     /// Le fil la cherchait par un `find` **linéaire** dans la liste des
     /// membres, pour chaque message et à chaque image : cinq cents messages
     /// et trente membres, c'était quinze mille comparaisons par image, trois
     /// cent mille par seconde, pour un résultat qui ne change qu'à la
     /// réception d'un roster.
-    author_colors: HashMap<UserId, egui::Color32>,
+    author_colors: HashMap<UserId, membres::TeinteDAuteur>,
     input_devices: Vec<String>,
     output_devices: Vec<String>,
     upload_status: std::sync::Arc<std::sync::Mutex<Option<String>>>,
@@ -775,6 +779,8 @@ struct KiApp {
     admin: admin_ui::Admin,
     /// L'onglet ouvert de la fenêtre de réglages, mémorisé.
     reglages_onglet: Onglet,
+    /// Le thème, ses décors, « Réduire les animations ».
+    apparence: apparence::Apparence,
     /// Salon vocal verrouillé dont on attend le mot de passe.
     voice_prompt: Option<VoicePrompt>,
     /// Les mots de passe des salons vocaux qu'on a posés ou tapés, le temps
@@ -1167,6 +1173,7 @@ impl KiApp {
             premiere_image: false,
             instantane_voix: None,
             reglages_onglet: Onglet::depuis(&get("reglages_onglet", "audio")),
+            apparence: apparence::Apparence::load(get),
             reponse_a: None,
             edition: None,
             menu_message: None,
@@ -1482,7 +1489,7 @@ impl KiApp {
             let cx = instantane.contexte();
             let (valo, boutique) = (&mut self.valo, &mut self.boutique);
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(theme::BG_BASE).inner_margin(marge::egale(espace::XL)))
+                .frame(egui::Frame::NONE.fill(theme::BG_BASE()).inner_margin(marge::egale(espace::XL)))
                 .show(ui, |ui| valo.centre(ui, &cx, instantane.fiche.as_ref(), boutique))
                 .inner
         };
@@ -1769,7 +1776,7 @@ impl KiApp {
                         "La croix ne quitte pas ki-chat : il continue à côté de l'horloge, \
                          et tu reçois toujours les messages, les sons, les pokes et le vocal.",
                     )
-                    .color(TEXT),
+                    .color(TEXT()),
                 );
                 ui::hint(
                     ui,
@@ -1957,7 +1964,7 @@ impl KiApp {
 
     /// Ma couleur de membre : celle de mes traits sur la carte.
     fn ma_couleur(&self) -> egui::Color32 {
-        self.session.members.iter().find(|m| Some(m.user_id) == self.session.my_id).map_or(ACCENT, couleur_de_membre)
+        self.session.members.iter().find(|m| Some(m.user_id) == self.session.my_id).map_or(ACCENT(), couleur_de_membre)
     }
 
     /// La carte tactique, côté logique — qui tourne aussi fenêtre réduite :
@@ -2092,7 +2099,9 @@ impl KiApp {
             let cible = self.previews.pinned_url(&url).unwrap_or(url);
             self.visionneuse.lancer_telechargement(self.http_agent(), cible, ctx);
         }
-        for demande in self.visionneuse.ui(ctx, &mut self.previews) {
+        // Un écran noir par-dessus la fenêtre, quel que soit le thème.
+        let demandes = ki_ui::theme::contexte_toujours_sombre(ctx, || self.visionneuse.ui(ctx, &mut self.previews));
+        for demande in demandes {
             match demande {
                 visionneuse::Demande::Navigateur(url) => {
                     let url = self.previews.pinned_url(&url).unwrap_or(url);
@@ -2751,6 +2760,9 @@ impl KiApp {
     /// emparer dans l'intervalle, en mode exclusif, pour ne plus le rendre.
     fn disconnect(&mut self, error: Option<String>) {
         self.fermer_session(error);
+        // Le thème du serveur s'en va avec lui. Une simple coupure le garde :
+        // l'appli changerait de couleur à chaque hoquet du réseau.
+        self.session.theme_impose = None;
         self.link.arreter();
     }
 
@@ -4078,6 +4090,8 @@ fn safe_server_info(mut server: ServerInfo) -> ServerInfo {
     // Un lien qu'on montre, qu'on copie et qu'on met en QR code : ce qui ne
     // se lit pas comme une adresse web est tenu pour absent.
     server.adresse_web = ki_protocol::normaliser_adresse_web(&server.adresse_web).unwrap_or_default();
+    // Un thème qu'on ne connaît pas ne remplace pas celui du joueur.
+    server.theme_impose = server.theme_impose.filter(|t| ki_protocol::THEMES_IMPOSABLES.contains(&t.as_str()));
     server
 }
 
@@ -4268,6 +4282,10 @@ impl KiApp {
             }
         }
         self.window_focused = focused;
+
+        // Avant que rien ne se dessine : le thème choisi, ou celui que le
+        // serveur met pour tout le monde.
+        self.apparence.appliquer(ctx, focused, self.session.theme_impose.as_deref());
 
         // Diagnostic partagé : si l'option est cochée, le journal technique
         // part vers le serveur à son rythme (une minute, et que du neuf).
@@ -4531,6 +4549,7 @@ impl KiApp {
         // Les images VALORANT arrivées depuis l'image d'avant deviennent des
         // textures ; rien ne se télécharge ici.
         self.catalogue.preparer(ctx);
+        self.apparence.animer(ctx);
         let voice = self.instantane_voix.take().unwrap_or_else(|| self.voice_snapshot());
 
         if self.session.welcomed {
@@ -4652,6 +4671,7 @@ impl KiApp {
             fenetre.montrer(ctx);
         }
 
+        self.apparence.decor.au_dessus(ctx);
         self.perf.fin_image();
     }
 
@@ -4692,6 +4712,7 @@ impl KiApp {
         // carnet de serveurs vit dans le même fichier.
         storage.set_string("window", String::new());
         self.reglages.save(storage);
+        self.apparence.save(storage);
         self.registre.save(storage);
         storage.set_string("visionneuse_volume", format!("{}", self.visionneuse.volume));
         self.audio.save(storage);

@@ -273,12 +273,12 @@ pub fn peindre_image(ui: &Ui, rect: Rect, id: &str, nom: &str, image: Option<&eg
     }
     let teinte = c::d_insigne(id);
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    p.rect_filled(rect, coins, c::melanger(c::BG_DEEP, teinte, 0.17));
+    p.rect_filled(rect, coins, c::melanger(c::BG_DEEP(), teinte, 0.17));
     let rond = rect.height() * 0.72;
     ui::glow(&p, rect.center(), rond, c::translucide(teinte, 46));
     p.circle_stroke(rect.center(), rect.height() * 0.33, Stroke::new(1.0_f32, c::translucide(teinte, 70)));
     let police = police::moyenne(ui.ctx(), rect.height() * 0.26);
-    p.text(rect.center(), Align2::CENTER_CENTER, initiales(nom), police, c::melanger(teinte, Color32::WHITE, 0.25));
+    p.text(rect.center(), Align2::CENTER_CENTER, initiales(nom), police, ki_ui::theme::appuyer(teinte, 0.25));
 }
 
 /// La part d'une image qui remplit un cadre sans la déformer.
@@ -388,9 +388,9 @@ impl PageJeux {
     fn avis(&mut self, ui: &mut Ui, vue: &Vue, actions: &mut Vec<Action>) {
         let relancer = a_relancer(vue.arrete_dans, &vue.parties);
         if let Some(phrase) = &vue.arrete {
-            ui::encart(ui, c::WARN, |ui| {
+            ui::encart(ui, c::WARN(), |ui| {
                 Flex::ligne().ecart(espace::M).show(ui, "jeu_arrete", |f| {
-                    f.ui(|ui| ui::glyph(ui, Icon::Warning, 16.0, c::WARN));
+                    f.ui(|ui| ui::glyph(ui, Icon::Warning, 16.0, c::WARN()));
                     f.grandit(|ui| {
                         ui.add(egui::Label::new(Texte::Corps.riche(ui, format!("{phrase}."))).wrap());
                     });
@@ -439,7 +439,7 @@ impl PageJeux {
         // souris.
         let phrase = if self.confirmer == Some(Confirmer::FermerLaPartie(partie.id)) { FERMER_ARRETE.into() } else { phrase };
         let vive = a_rejoindre(partie);
-        let couleur = if vive { c::ACCENT } else { c::TEXT_DIM };
+        let couleur = if vive { c::ACCENT() } else { c::TEXT_DIM() };
         // « Mettre à jour et rejoindre » et « Fermer la partie » côte à côte ne
         // laisseraient rien au titre.
         let charge = partie.fermable && matches!(partie.acces, Acces::AInstaller | Acces::AMettreAJour);
@@ -478,7 +478,7 @@ impl PageJeux {
         }
         if matches!(partie.acces, Acces::HoteArrive | Acces::Verification) {
             let (rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-            ui::spinner(ui.painter(), rect.center(), 8.0, ui.input(|i| i.time), c::TEXT_DIM);
+            ui::spinner(ui.painter(), rect.center(), 8.0, ui.input(|i| i.time), c::TEXT_DIM());
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         }
         if partie.acces == (Acces::Mienne { relancer: true }) {
@@ -636,7 +636,7 @@ impl PageJeux {
         ui.add_space(espace::M);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = espace::S;
-            ui::glyph(ui, Icon::Membres, 14.0, c::TEXT_FAINT);
+            ui::glyph(ui, Icon::Membres, 14.0, c::TEXT_FAINT());
             ui.label(Texte::Libelle.riche(ui, joueurs(jeu.joueurs)));
         });
         ui.add_space(espace::L);
@@ -666,7 +666,7 @@ impl PageJeux {
                 let combien = part.map_or(String::new(), |p| format!(" · {} %", (p * 100.0).floor()));
                 ui.label(Texte::Corps.riche(ui, format!("{quoi}{combien}")));
                 ui.add_space(espace::XS);
-                ui::meter(ui, part.unwrap_or(0.0), vec2(largeur, 8.0), c::ACCENT);
+                ui::meter(ui, part.unwrap_or(0.0), vec2(largeur, 8.0), c::ACCENT());
                 ui.add_space(espace::M);
                 if ui::Bouton::new("Annuler").show(ui).clicked() {
                     actions.push(Action::Annuler(jeu.id.clone()));
@@ -685,7 +685,7 @@ impl PageJeux {
         if case.ouvert {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = espace::S;
-                ui::glyph(ui, Icon::Play, 14.0, c::ACCENT);
+                ui::glyph(ui, Icon::Play, 14.0, c::ACCENT());
                 ui.label(Texte::Corps.riche_ton(ui, Ton::Accent, "Le jeu est ouvert"));
             });
             return;
@@ -888,7 +888,7 @@ fn inviter(ui: &mut Ui, vue: &Vue, partie: &Partie, actions: &mut Vec<Action>) {
     ui.spacing_mut().interact_size.y = 32.0;
     ui.horizontal_wrapped(|ui| {
         if faite(premier) {
-            ui::glyph(ui, Icon::Check, 14.0, c::ACCENT);
+            ui::glyph(ui, Icon::Check, 14.0, c::ACCENT());
             ui.label(Texte::Libelle.riche(ui, format!("Invitation envoyée dans #{nom}")));
         } else if ui::Bouton::new(&format!("Inviter dans #{nom}"))
             .icone(Icon::Send)
@@ -923,7 +923,7 @@ pub fn visages(ui: &mut Ui, personnes: &[Personne]) {
         for personne in personnes {
             let (rect, r) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
             if ui.is_rect_visible(rect) {
-                ui::paint_avatar(ui.painter(), rect, &personne.nom, false, personne.photo.as_ref(), c::BG_BASE);
+                ui::paint_avatar(ui.painter(), rect, &personne.nom, false, personne.photo.as_ref(), c::BG_BASE());
             }
             r.on_hover_text(&personne.nom);
         }
@@ -942,44 +942,44 @@ fn vignette(ui: &mut Ui, rect: Rect, case: &Case, ici: bool, actions: &mut Vec<A
     let vive = r.hovered() || r.has_focus();
     let p = ui.painter().clone();
     let coins = CornerRadius::same(rayon::XL);
-    p.rect_filled(rect, coins, if vive { c::BG_HOVER } else { c::BG_RAISED });
+    p.rect_filled(rect, coins, if vive { c::BG_HOVER() } else { c::BG_RAISED() });
     let image = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - VIGNETTE_TEXTE));
     peindre_image(ui, image, &jeu.id, &jeu.nom, case.vignette.as_ref(), CornerRadius { sw: 0, se: 0, ..coins });
     // Ce qui n'est pas là se voit de loin, sans disparaître.
     if case.installee.is_none() && !case.occupee() {
-        p.rect_filled(image, CornerRadius { sw: 0, se: 0, ..coins }, c::translucide(c::BG_DEEP, if vive { 40 } else { 96 }));
+        p.rect_filled(image, CornerRadius { sw: 0, se: 0, ..coins }, c::translucide(c::BG_DEEP(), if vive { 40 } else { 96 }));
     }
     if ici {
-        ui::peindre_etiquette(&p, image.left_top() + vec2(espace::M, espace::M + 7.0), "DANS TON SALON", c::ACCENT);
+        ui::peindre_etiquette(&p, image.left_top() + vec2(espace::M, espace::M + 7.0), "DANS TON SALON", c::ACCENT());
     }
-    let bord = if r.has_focus() { c::ACCENT } else if vive { c::BORDER } else { c::BORDER_SOFT };
+    let bord = if r.has_focus() { c::ACCENT() } else if vive { c::BORDER() } else { c::BORDER_SOFT() };
     p.rect_stroke(rect, coins, Stroke::new(1.0_f32, bord), egui::StrokeKind::Inside);
 
     let (gauche, largeur) = (rect.left() + espace::L, rect.width() - 2.0 * espace::L);
-    let nom = borne(ui, &jeu.nom, police::moyenne(ui.ctx(), texte::TITRE), c::TEXT, largeur, 1);
-    p.galley(pos2(gauche, image.bottom() + espace::L), nom, c::TEXT);
-    let phrase = borne(ui, &jeu.phrase, FontId::proportional(texte::COURANT), c::TEXT_DIM, largeur, 2);
-    p.galley(pos2(gauche, image.bottom() + 34.0), phrase, c::TEXT_DIM);
+    let nom = borne(ui, &jeu.nom, police::moyenne(ui.ctx(), texte::TITRE), c::TEXT(), largeur, 1);
+    p.galley(pos2(gauche, image.bottom() + espace::L), nom, c::TEXT());
+    let phrase = borne(ui, &jeu.phrase, FontId::proportional(texte::COURANT), c::TEXT_DIM(), largeur, 2);
+    p.galley(pos2(gauche, image.bottom() + 34.0), phrase, c::TEXT_DIM());
 
     let bas = rect.bottom() - espace::L - 7.0;
-    mention(&p, pos2(gauche, bas), Icon::Membres, &joueurs(jeu.joueurs), c::TEXT_FAINT);
+    mention(&p, pos2(gauche, bas), Icon::Membres, &joueurs(jeu.joueurs), c::TEXT_FAINT());
     let (icone, mot, couleur) = match &case.etat {
-        _ if case.ouvert => (Icon::Play, "Ouvert".to_string(), c::ACCENT),
-        Etat::EnAttente => (Icon::Download, "En attente".into(), c::TEXT_DIM),
+        _ if case.ouvert => (Icon::Play, "Ouvert".to_string(), c::ACCENT()),
+        Etat::EnAttente => (Icon::Download, "En attente".into(), c::TEXT_DIM()),
         Etat::EnCours { quoi, part } => {
-            (Icon::Download, part.map_or(quoi.to_string(), |p| format!("{} %", (p * 100.0).floor())), c::ACCENT)
+            (Icon::Download, part.map_or(quoi.to_string(), |p| format!("{} %", (p * 100.0).floor())), c::ACCENT())
         }
-        Etat::AInstaller => (Icon::Download, poids(jeu.taille), c::TEXT_DIM),
-        Etat::MiseAJour => (Icon::Refresh, "Mise à jour".into(), c::INFO),
-        Etat::Installe => (Icon::Check, "Installé".into(), c::TEXT_DIM),
+        Etat::AInstaller => (Icon::Download, poids(jeu.taille), c::TEXT_DIM()),
+        Etat::MiseAJour => (Icon::Refresh, "Mise à jour".into(), c::INFO()),
+        Etat::Installe => (Icon::Check, "Installé".into(), c::TEXT_DIM()),
     };
     let mot_large = borne(ui, &mot, FontId::proportional(texte::PETIT), couleur, largeur, 1).size().x;
     mention(&p, pos2(gauche + largeur - mot_large - 13.0 - espace::XS, bas), icone, &mot, couleur);
     if let Etat::EnCours { part, .. } = &case.etat {
         let barre = Rect::from_min_max(pos2(image.left(), image.bottom() - 4.0), image.max);
-        p.rect_filled(barre, 0, c::BG_DEEP);
+        p.rect_filled(barre, 0, ki_ui::theme::creux());
         let fait = barre.width() * part.unwrap_or(0.0).clamp(0.0, 1.0);
-        p.rect_filled(Rect::from_min_size(barre.min, vec2(fait, barre.height())), 0, c::ACCENT);
+        p.rect_filled(Rect::from_min_size(barre.min, vec2(fait, barre.height())), 0, c::ACCENT());
     }
     if vive {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -993,10 +993,10 @@ fn rien(ui: &mut Ui, vide: &Vide, actions: &mut Vec<Action>) {
     ui.vertical_centered(|ui| {
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(64.0), Sense::hover());
         if *vide == Vide::Attente {
-            ui::spinner(ui.painter(), rect.center(), 16.0, ui.input(|i| i.time), c::TEXT_DIM);
+            ui::spinner(ui.painter(), rect.center(), 16.0, ui.input(|i| i.time), c::TEXT_DIM());
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         } else {
-            icones::draw(ui.painter(), rect.shrink(6.0), Icon::Manette, c::TEXT_FAINT);
+            icones::draw(ui.painter(), rect.shrink(6.0), Icon::Manette, c::TEXT_FAINT());
         }
         ui.add_space(espace::M);
         let (titre, phrase) = match vide {

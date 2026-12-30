@@ -82,9 +82,9 @@ pub(crate) fn ligne_de_salon(
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let bg = if selected {
-            theme::alpha(ACCENT, 26)
+            theme::alpha(ACCENT(), 26)
         } else if response.hovered() {
-            theme::BG_HOVER
+            theme::BG_HOVER()
         } else {
             Color32::TRANSPARENT
         };
@@ -96,20 +96,20 @@ pub(crate) fn ligne_de_salon(
                 egui::pos2(rect.left() + 2.0, rect.center().y - 8.0),
                 Vec2::new(3.0, 16.0),
             );
-            painter.rect_filled(bar, egui::CornerRadius::same(rayon::S), ACCENT);
+            painter.rect_filled(bar, egui::CornerRadius::same(rayon::S), ACCENT());
         }
         let fg = if selected {
-            ACCENT
+            ACCENT()
         } else if response.hovered() || non_lu.is_some() {
-            TEXT
+            TEXT()
         } else {
-            TEXT_DIM
+            TEXT_DIM()
         };
         let icon = egui::Rect::from_min_size(
             egui::pos2(rect.left() + 12.0, rect.center().y - 8.0),
             Vec2::splat(16.0),
         );
-        icons::draw(painter, icon, symbol, if temporaire { theme::INVITE } else { fg });
+        icons::draw(painter, icon, symbol, if temporaire { theme::INVITE() } else { fg });
         // La pastille d'abord : le nom se tronque à sa gauche, jamais
         // par-dessus.
         let mut droite = rect.right() - 10.0;
@@ -118,8 +118,8 @@ pub(crate) fn ligne_de_salon(
         // parle en pleine fidélité.
         let badge = match marque {
             Marque::Aucune => None,
-            Marque::Temporaire => Some(("temporaire", theme::INVITE)),
-            Marque::Hd => Some(("HD", ACCENT)),
+            Marque::Temporaire => Some(("temporaire", theme::INVITE())),
+            Marque::Hd => Some(("HD", ACCENT())),
         };
         if let Some((etiquette, couleur)) = badge {
             let galley = ui.fonts_mut(|f| {
@@ -146,19 +146,19 @@ pub(crate) fn ligne_de_salon(
         if let Some(n) = non_lu {
             let texte = if n.nb > 99 { "99+".to_string() } else { n.nb.to_string() };
             let galley = ui.fonts_mut(|f| {
-                f.layout_no_wrap(texte, egui::FontId::proportional(texte::MINUSCULE), theme::BG_DEEP)
+                f.layout_no_wrap(texte, egui::FontId::proportional(texte::MINUSCULE), theme::BG_DEEP())
             });
             let taille = Vec2::new(galley.size().x + 10.0, 16.0);
             let pastille = egui::Rect::from_min_size(
                 egui::pos2(droite - taille.x, rect.center().y - taille.y / 2.0),
                 taille,
             );
-            let fond = if n.mention { ACCENT } else { TEXT_DIM };
+            let fond = if n.mention { ACCENT() } else { TEXT_DIM() };
             painter.rect_filled(pastille, egui::CornerRadius::same(rayon::L), fond);
             painter.galley(
                 egui::pos2(pastille.center().x - galley.size().x / 2.0, pastille.center().y - galley.size().y / 2.0),
                 galley,
-                theme::BG_DEEP,
+                theme::BG_DEEP(),
             );
             droite = pastille.left() - 6.0;
         }
@@ -184,7 +184,7 @@ impl KiApp {
             .resizable(true)
             .default_size(SIDEBAR_WIDTH)
             .size_range(SIDEBAR_LARGEURS)
-            .frame(egui::Frame::NONE.fill(theme::BG_SIDE))
+            .frame(egui::Frame::NONE.fill(theme::BG_SIDE()))
             .show(ui, |ui| self.colonne_des_salons(ui, voice));
     }
 
@@ -200,10 +200,12 @@ impl KiApp {
         egui::Panel::top("brand")
             .frame(
                 egui::Frame::NONE
-                    .fill(theme::BG_SIDE)
+                    .fill(theme::BG_SIDE())
                     .inner_margin(marge::symetrique(espace::L, espace::L)),
             )
             .show(ui, |ui| {
+                let bandeau = ui.max_rect().expand(espace::L);
+                self.apparence.decor.fronton(ui.painter(), bandeau);
                 // Le logo et le nom du serveur priment : avec
                 // plusieurs serveurs enregistrés, c'est ce qui situe.
                 let mut deconnecter = false;
@@ -218,7 +220,7 @@ impl KiApp {
                                 self.url.trim(),
                                 Some(icon),
                             ),
-                            None => icons::logo(ui.painter(), rect, ACCENT, theme::BG_SIDE),
+                            None => icons::logo(ui.painter(), rect, ACCENT(), theme::BG_SIDE()),
                         }
                     });
                     // Le nom et l'adresse prennent la place qui reste
@@ -259,14 +261,14 @@ impl KiApp {
             .exact_size(self.hauteur_saisie + 2.0 * PIED_MARGE)
             .frame(
                 egui::Frame::NONE
-                    .fill(theme::BG_SIDE)
+                    .fill(theme::BG_SIDE())
                     .inner_margin(marge::symetrique(espace::L, 0.0)),
             )
             .show(ui, |ui| {
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let me = self.username.clone();
                     let mine = self.session.my_id.and_then(|id| self.avatars.get(&id));
-                    let clicked = ui::Avatar::new(&me, 30.0).parle(self.vocal.transmitting).photo(mine.map(|(_, t)| t)).fond(theme::BG_SIDE).show(ui)
+                    let clicked = ui::Avatar::new(&me, 30.0).parle(self.vocal.transmitting).photo(mine.map(|(_, t)| t)).fond(theme::BG_SIDE()).show(ui)
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked();
                     // Le pseudo et l'état, serrés l'un sur l'autre à
@@ -277,11 +279,11 @@ impl KiApp {
                     // d'egui les écartait : le pseudo dépassait
                     // au-dessus de l'avatar, seul en haut.
                     let (dot, text) = if self.vocal.muted {
-                        (DANGER, "micro coupé")
+                        (DANGER(), "micro coupé")
                     } else if self.vocal.transmitting {
-                        (SPEAK, "en émission")
+                        (SPEAK(), "en émission")
                     } else {
-                        (theme::BORDER, "connecté")
+                        (theme::TEXT_FAINT(), "connecté")
                     };
                     let largeur = (ui.available_width() - 44.0).max(60.0);
                     let (bloc, reponse) =
@@ -332,10 +334,13 @@ impl KiApp {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::NONE
-                    .fill(theme::BG_SIDE)
+                    .fill(theme::BG_SIDE())
                     .inner_margin(marge::symetrique(espace::M, espace::XS)),
             )
             .show(ui, |ui| {
+                let colonne = ui.max_rect().expand2(Vec2::new(espace::M, espace::XS));
+                self.apparence.decor.fond(ui.painter(), colonne);
+                self.apparence.ligne_de_fete(ui);
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
                     .show(ui, |ui| {

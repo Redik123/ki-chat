@@ -506,7 +506,7 @@ fn carte_porte(
     };
     ui::card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui::glyph(ui, Icon::Key, 16.0, WARN);
+            ui::glyph(ui, Icon::Key, 16.0, WARN());
             ui.label(Texte::TitreSection.riche(ui, format!("porte « {} »", porte.slug)));
             ui.label(
                 Texte::Libelle.riche(ui, format!("· #{}", contexte.nom_salon(porte.salon))),
@@ -565,7 +565,7 @@ fn carte_porte(
         let invites = porte.invites.clone();
         for invite in &invites {
             ui.horizontal(|ui| {
-                ui.label(Texte::Corps.gras(ui, &invite.nom).color(theme::INVITE));
+                ui.label(Texte::Corps.gras(ui, &invite.nom).color(theme::INVITE()));
                 pastille_invite(ui);
                 if invite.depuis != 0 {
                     ui.label(
@@ -701,7 +701,7 @@ fn boutons_invite(
 /// La bannière d'une demande : texte, et deux boutons. `Some(true)` =
 /// accepté, `Some(false)` = refusé, `None` = rien cette image.
 fn banniere_demande(ui: &mut egui::Ui, texte: &str, survol: &str) -> Option<bool> {
-    let color = ACCENT;
+    let color = ACCENT();
     let mut reponse = None;
     ui::encart(ui, color, |ui| {
         // Le texte prend la place que lui laissent les boutons, et se
@@ -732,7 +732,7 @@ fn banniere_demande(ui: &mut egui::Ui, texte: &str, survol: &str) -> Option<bool
 
 /// La pastille « INVITÉ », à la couleur des invités, à côté d'un nom.
 pub fn pastille_invite(ui: &mut egui::Ui) -> egui::Response {
-    ui::etiquette(ui, "INVITÉ", theme::INVITE)
+    ui::etiquette(ui, "INVITÉ", theme::INVITE())
         .on_hover_text("vient du web par une porte, sans compte — il ne voit que ce salon")
 }
 

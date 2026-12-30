@@ -28,10 +28,14 @@ const NOMS: [&str; 6] = ["", "drion", "Kevin", "Lina", "Tom", "Sacha"];
 static CAPTURE: std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>> = std::sync::Mutex::new(None);
 
 fn main() -> eframe::Result {
+    let mut fenetre = egui::ViewportBuilder::default()
+        .with_inner_size(if petit() { [700.0, 600.0] } else { [1000.0, 720.0] })
+        .with_title("Banc des cartes");
+    if std::env::var_os("BANC_CAPTURE").is_some() {
+        fenetre = ki_ui::banc::hors_ecran(fenetre);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size(if petit() { [700.0, 600.0] } else { [1000.0, 720.0] })
-            .with_title("Banc des cartes"),
+        viewport: fenetre,
         // Chaque lancement à sa taille : rien de retenu du précédent.
         persist_window: false,
         ..Default::default()
@@ -41,6 +45,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             ki_ui::style::installer(&cc.egui_ctx);
+            ki_ui::banc::poser_le_theme(&cc.egui_ctx);
             let capture = std::env::var_os("BANC_CAPTURE").map(std::path::PathBuf::from);
             let mut banc = Banc {
                 scene: 0,
@@ -321,7 +326,7 @@ impl eframe::App for Banc {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        ui.painter().rect_filled(ctx.content_rect(), 0.0, ki_ui::jetons::couleur::BG_BASE);
+        ui.painter().rect_filled(ctx.content_rect(), 0.0, ki_ui::jetons::couleur::BG_BASE());
         let qui = |id: UserId| cartes::Identite {
             nom: NOMS.get(id as usize).copied().unwrap_or("quelqu'un").to_string(),
             couleur: ki_ui::jetons::couleur::pour_pseudo(NOMS.get(id as usize).copied().unwrap_or("?")),

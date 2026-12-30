@@ -57,6 +57,11 @@ impl ServerMeta {
         self.update(|info| info.fil_valorant = channel)
     }
 
+    /// Le thème mis à tout le monde, déjà vérifié par l'appelant, ou rien.
+    pub fn set_theme_impose(&self, theme: Option<String>) -> anyhow::Result<()> {
+        self.update(|info| info.theme_impose = theme)
+    }
+
     /// L'adresse web publique, déjà normalisée par l'appelant
     /// (`ki_protocol::normaliser_adresse_web`) ; vide : retour à
     /// l'automatique.
@@ -154,6 +159,25 @@ mod tests {
         assert_eq!(base_de("", Some(" https://autre.example/ ")).as_deref(), Some("https://autre.example"));
         assert_eq!(base_de("", Some("autre.example")), None, "sans schéma, la variable ne vaut rien");
         assert_eq!(base_de("", None), None);
+    }
+
+    /// Un `server.json` d'avant les thèmes se relit ; le thème posé survit au
+    /// redémarrage, et le retirer ne touche à rien d'autre.
+    #[test]
+    fn le_theme_impose_survit_puis_se_retire() {
+        let dir = scratch("theme-impose");
+        let ancien = r#"{"name":"BAWS","musique_membres_ajoutent":true}"#;
+        std::fs::write(PathBuf::from(&dir).join("server.json"), ancien).unwrap();
+        let meta = ServerMeta::open(&dir).unwrap();
+        let avant = meta.get();
+        assert_eq!((avant.name.as_str(), avant.theme_impose.as_deref()), ("BAWS", None));
+
+        meta.set_theme_impose(Some("noel".into())).unwrap();
+        let meta = ServerMeta::open(&dir).unwrap();
+        assert_eq!(meta.get().theme_impose.as_deref(), Some("noel"));
+
+        meta.set_theme_impose(None).unwrap();
+        assert_eq!(ServerMeta::open(&dir).unwrap().get(), avant);
     }
 
     #[test]

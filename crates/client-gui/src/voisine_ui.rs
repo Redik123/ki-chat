@@ -145,10 +145,10 @@ fn jauge_db(ui: &mut egui::Ui, niveau_db: f32, seuil_db: Option<f32>, reference_
         );
     };
     if let Some(s) = seuil_db {
-        repere(s, WARN, 2.0);
+        repere(s, WARN(), 2.0);
     }
     if let Some(r) = reference_db {
-        repere(r, ACCENT, 4.0);
+        repere(r, ACCENT(), 4.0);
     }
 }
 
@@ -227,29 +227,29 @@ impl KiApp {
         let cle = cle_micro(self.audio.pref_input.as_deref());
         let ancre = self.audio.proximite_ancres.get(&cle).copied();
         let (etat_couleur, etat_texte) = match (engine_up, stats.prox_etat, stats.prox_reference_db) {
-            (false, _, _) => (TEXT_FAINT, "vocal inactif".to_owned()),
-            (true, 0, _) => (WARN, "parle : ki-chat apprend le niveau de ta voix…".to_owned()),
-            (true, 1, Some(r)) => (TEXT_DIM, format!("apprentissage — ta voix vers {r:.0} dBFS")),
+            (false, _, _) => (TEXT_FAINT(), "vocal inactif".to_owned()),
+            (true, 0, _) => (WARN(), "parle : ki-chat apprend le niveau de ta voix…".to_owned()),
+            (true, 1, Some(r)) => (TEXT_DIM(), format!("apprentissage — ta voix vers {r:.0} dBFS")),
             (true, _, Some(r)) => (
-                SPEAK,
+                SPEAK(),
                 format!(
                     "ta voix : {r:.0} dBFS{}",
                     stats.prox_seuil_db.map(|s| format!(" · s'ouvre au-dessus de {s:.0} dBFS")).unwrap_or_default()
                 ),
             ),
-            (true, _, None) => (TEXT_DIM, "en attente du micro".to_owned()),
+            (true, _, None) => (TEXT_DIM(), "en attente du micro".to_owned()),
         };
         ui.label(RichText::new(etat_texte).color(etat_couleur).size(texte::COURANT));
         ui.add_space(espace::XXS);
         ui.horizontal(|ui| {
             let (couleur, mot) = if !engine_up || stats.prox_niveau_db <= JAUGE_MIN_DB + 5.0 {
-                (theme::BG_ACTIVE, "")
+                (theme::BG_ACTIVE(), "")
             } else if stats.prox_reference_db.is_none() {
-                (TEXT_DIM, "")
+                (TEXT_DIM(), "")
             } else if stats.prox_proche {
-                (SPEAK, "toi")
+                (SPEAK(), "toi")
             } else {
-                (WARN, "à côté")
+                (WARN(), "à côté")
             };
             jauge_db(ui, stats.prox_niveau_db, stats.prox_seuil_db, stats.prox_reference_db, couleur);
             if !mot.is_empty() {
@@ -274,7 +274,7 @@ impl KiApp {
                 let progression = (debut.elapsed().as_secs_f32() / DUREE.as_secs_f32()).min(1.0);
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
                 ui.horizontal(|ui| {
-                    ui::meter(ui, progression, Vec2::new(150.0, 8.0), ACCENT);
+                    ui::meter(ui, progression, Vec2::new(150.0, 8.0), ACCENT());
                     ui.label(
                         Texte::Libelle.riche(ui, match quoi {
                             Quoi::Moi => "parle comme en partie…",
