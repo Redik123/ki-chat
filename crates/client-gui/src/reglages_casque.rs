@@ -293,13 +293,13 @@ impl KiApp {
         }
         if self.audio.micro_jeux {
             let (couleur, texte) = if boucle {
-                (DANGER, "coupé : le micro de ki-chat est le câble lui-même")
+                (DANGER(), "coupé : le micro de ki-chat est le câble lui-même")
             } else if !engine_up {
-                (TEXT_FAINT, "actif dès que tu es connecté à un serveur")
+                (TEXT_FAINT(), "actif dès que tu es connecté à un serveur")
             } else if voice.stats.micro_jeux_actif {
-                (SPEAK, "ta voix part dans le câble")
+                (SPEAK(), "ta voix part dans le câble")
             } else {
-                (WARN, "ouverture du câble…")
+                (WARN(), "ouverture du câble…")
             };
             ui.add_space(espace::S);
             ui.horizontal(|ui| ui::status_dot(ui, couleur, texte, 10.0));
@@ -317,7 +317,7 @@ impl KiApp {
             let largeur = (ui.available_width() - 10.0).clamp(160.0, 340.0);
             egui::ComboBox::from_id_salt("micro_jeux_cable")
                 .width(largeur)
-                .selected_text(RichText::new(actuel).color(TEXT))
+                .selected_text(RichText::new(actuel).color(TEXT()))
                 .show_ui(ui, |ui| {
                     if ui
                         .selectable_label(self.audio.micro_jeux_sortie.is_none(), format!("Automatique ({auto})"))
@@ -466,7 +466,7 @@ impl KiApp {
                 let progression = (cal.debut.elapsed().as_secs_f32() / CALIBRAGE.as_secs_f32()).min(1.0);
                 let crete = cal.crete;
                 ui.horizontal(|ui| {
-                    ui::meter(ui, progression, Vec2::new(150.0, 8.0), ACCENT);
+                    ui::meter(ui, progression, Vec2::new(150.0, 8.0), ACCENT());
                     let texte = if crete < 0.001 {
                         "parle fort…".to_string()
                     } else {

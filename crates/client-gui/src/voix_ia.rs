@@ -151,7 +151,7 @@ impl KiApp {
                 Travail::EnCours { module, quoi, fait, total } if module == MODULE => {
                     ui.label(Texte::Aide.riche(ui, quoi.as_str()));
                     if total > 0 {
-                        ui::meter(ui, fait as f32 / total as f32, egui::vec2(220.0, 8.0), ACCENT);
+                        ui::meter(ui, fait as f32 / total as f32, egui::vec2(220.0, 8.0), ACCENT());
                     }
                     ctx.request_repaint_after(std::time::Duration::from_millis(200));
                     return;

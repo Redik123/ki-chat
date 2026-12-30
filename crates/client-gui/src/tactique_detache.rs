@@ -58,7 +58,7 @@ impl Fenetre {
     /// `place` : celle qu'avait la fenêtre la dernière fois ; rendue si elle
     /// touche encore un écran, sa taille seule sinon.
     pub fn new(tactique: Arc<Mutex<Tactique>>, catalogue: Catalogue, place: Option<Place>) -> Self {
-        let etat = Etat { catalogue, moi: 0, couleur: theme::ACCENT, fermer: false, place: PlaceTenue::new(place), barre_sombre: false };
+        let etat = Etat { catalogue, moi: 0, couleur: theme::ACCENT(), fermer: false, place: PlaceTenue::new(place), barre_sombre: false };
         Self { tactique, etat: Arc::new(Mutex::new(etat)), icone: Arc::new(theme::app_icon()) }
     }
 
@@ -116,7 +116,7 @@ impl Etat {
         let plans = self.catalogue.plans();
         let minimap = t.choisi(plans).and_then(|p| self.catalogue.minimap(p));
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(theme::BG_BASE).inner_margin(marge::egale(espace::L)))
+            .frame(egui::Frame::NONE.fill(theme::BG_BASE()).inner_margin(marge::egale(espace::L)))
             .show(ui, |ui| t.contenu(ui, plans, minimap, self.moi, self.couleur));
         // L'application envoie les gestes au serveur, et c'est elle qui
         // rattache : réduite, elle ne tourne que si on la réveille.

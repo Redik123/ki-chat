@@ -337,7 +337,7 @@ pub fn courbe_temps(
             return None;
         }
         let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, CornerRadius::same(rayon::M), BG_DEEP);
+        painter.rect_filled(rect, CornerRadius::same(rayon::M), BG_DEEP());
         // La zone de la courbe : la marge, et sous elle la ligne des dates.
         let interieur = rect.shrink2(MARGE);
         let zone = Rect::from_min_max(
@@ -360,7 +360,7 @@ pub fn courbe_temps(
                         Align2::LEFT_CENTER,
                         nom_de_rang(palier),
                         FontId::proportional(LEGENDE),
-                        TEXT_FAINT,
+                        TEXT_FAINT(),
                     );
                 }
             }
@@ -374,7 +374,7 @@ pub fn courbe_temps(
             let x = zone.left() + x;
             painter.line_segment(
                 [Pos2::new(x, zone.top()), Pos2::new(x, zone.bottom())],
-                Stroke::new(1.0_f32, BORDER_SOFT),
+                Stroke::new(1.0_f32, BORDER_SOFT()),
             );
             // Aux deux bouts, l'étiquette se range vers l'intérieur.
             let ancre = if k == 0 && graduations.len() > 1 {
@@ -389,7 +389,7 @@ pub fn courbe_temps(
                 ancre,
                 etiquette_de_date(*date, *dans_la_journee),
                 FontId::proportional(LEGENDE),
-                TEXT_FAINT,
+                TEXT_FAINT(),
             );
         }
 
@@ -398,7 +398,7 @@ pub fn courbe_temps(
             let x = zone.left() + proj.x_de_date(*date);
             painter.extend(Shape::dashed_line(
                 &[Pos2::new(x, zone.top()), Pos2::new(x, zone.bottom())],
-                Stroke::new(1.0_f32, BORDER_STRONG),
+                Stroke::new(1.0_f32, BORDER_STRONG()),
                 3.0,
                 3.0,
             ));
@@ -408,7 +408,7 @@ pub fn courbe_temps(
                     Align2::LEFT_TOP,
                     etiquette,
                     FontId::proportional(LEGENDE),
-                    TEXT_FAINT,
+                    TEXT_FAINT(),
                 );
             }
         }
@@ -418,7 +418,7 @@ pub fn courbe_temps(
             let y = y_de(pic, lo, hi, zone);
             painter.extend(Shape::dashed_line(
                 &[Pos2::new(zone.left(), y), Pos2::new(zone.right(), y)],
-                Stroke::new(1.0_f32, BORDER_STRONG),
+                Stroke::new(1.0_f32, BORDER_STRONG()),
                 4.0,
                 3.0,
             ));
@@ -427,15 +427,15 @@ pub fn courbe_temps(
                 Align2::RIGHT_BOTTOM,
                 "pic",
                 FontId::proportional(LEGENDE),
-                TEXT_FAINT,
+                TEXT_FAINT(),
             );
         }
 
         // Les segments, teintés par le point d'arrivée, puis les points.
         let teinte = |p: &PointCourbe| match p.monte {
-            Some(true) => SPEAK,
-            Some(false) => DANGER,
-            None => TEXT_DIM,
+            Some(true) => SPEAK(),
+            Some(false) => DANGER(),
+            None => TEXT_DIM(),
         };
         for k in 1..proj.ordre.len() {
             let arrivee = &points[proj.ordre[k]];
@@ -445,7 +445,7 @@ pub fn courbe_temps(
             let p = &points[proj.ordre[k]];
             painter.circle_filled(pos(k), RAYON_POINT, teinte(p));
             if p.marque {
-                painter.circle_stroke(pos(k), RAYON_POINT + 1.5, Stroke::new(1.5_f32, WARN));
+                painter.circle_stroke(pos(k), RAYON_POINT + 1.5, Stroke::new(1.5_f32, WARN()));
             }
         }
 
@@ -453,7 +453,7 @@ pub fn courbe_temps(
         let survole = reponse.hover_pos().and_then(|souris| {
             let i = proj.plus_proche(souris.x - zone.left())?;
             let k = proj.ordre.iter().position(|&j| j == i)?;
-            painter.circle_stroke(pos(k), RAYON_HALO, Stroke::new(1.5_f32, TEXT));
+            painter.circle_stroke(pos(k), RAYON_HALO, Stroke::new(1.5_f32, TEXT()));
             let texte = info(i);
             if !texte.is_empty() {
                 reponse.clone().on_hover_text(texte);
@@ -565,7 +565,7 @@ pub fn debits(
         return reponse;
     }
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, CornerRadius::same(rayon::M), BG_DEEP);
+    painter.rect_filled(rect, CornerRadius::same(rayon::M), BG_DEEP());
     let n = releves.len();
     if n < 2 {
         return reponse;
@@ -579,7 +579,7 @@ pub fn debits(
     for y in [zone.top(), zone.center().y] {
         painter.line_segment(
             [Pos2::new(zone.left(), y), Pos2::new(zone.right(), y)],
-            Stroke::new(1.0_f32, BORDER_SOFT),
+            Stroke::new(1.0_f32, BORDER_SOFT()),
         );
     }
 
@@ -601,7 +601,7 @@ pub fn debits(
     serie(|r| r.0, teintes.0);
 
     let legende = |pos: Pos2, ancre: Align2, texte: String| {
-        painter.text(pos, ancre, texte, FontId::proportional(LEGENDE), TEXT_FAINT);
+        painter.text(pos, ancre, texte, FontId::proportional(LEGENDE), TEXT_FAINT());
     };
     legende(zone.left_top() + Vec2::new(2.0, 1.0), Align2::LEFT_TOP, lisible(haut));
     legende(
@@ -616,7 +616,7 @@ pub fn debits(
         return reponse;
     };
     let x = x_de(i);
-    painter.line_segment([Pos2::new(x, zone.top()), Pos2::new(x, zone.bottom())], Stroke::new(1.0_f32, BORDER_STRONG));
+    painter.line_segment([Pos2::new(x, zone.top()), Pos2::new(x, zone.bottom())], Stroke::new(1.0_f32, BORDER_STRONG()));
     let (entrant, sortant) = releves[i];
     painter.circle_filled(Pos2::new(x, y_de(sortant)), 3.0, teintes.1);
     painter.circle_filled(Pos2::new(x, y_de(entrant)), 3.0, teintes.0);
@@ -653,9 +653,9 @@ pub(crate) fn case_sous(x: f32, largeur: f32, ecart: f32, n: usize) -> Option<us
 /// La couleur d'un résultat : 1 gagné, -1 perdu, 0 nul.
 fn teinte_de_resultat(r: i8) -> Color32 {
     match r {
-        1.. => SPEAK,
-        ..=-1 => DANGER,
-        0 => BORDER_STRONG,
+        1.. => SPEAK(),
+        ..=-1 => DANGER(),
+        0 => BORDER_STRONG(),
     }
 }
 
@@ -701,7 +701,7 @@ pub fn bande_forme(ui: &mut Ui, resultats: &[i8], case: Vec2, info: Option<&dyn 
             let i = indice(colonne);
             let x = rect.left() + colonne as f32 * (case.x + ECART_CASES);
             let r = Rect::from_min_size(Pos2::new(x, rect.top()), case);
-            painter.rect_stroke(r.expand(1.0), CornerRadius::same(rayon::S), Stroke::new(1.0_f32, TEXT), egui::StrokeKind::Outside);
+            painter.rect_stroke(r.expand(1.0), CornerRadius::same(rayon::S), Stroke::new(1.0_f32, TEXT()), egui::StrokeKind::Outside);
             let texte = info(i);
             if !texte.is_empty() {
                 reponse.clone().on_hover_text(texte);
@@ -749,14 +749,14 @@ pub fn barre_vd(ui: &mut Ui, v: u32, d: u32, nuls: u32, largeur: f32) -> Respons
     }
     let painter = ui.painter();
     let arrondi = CornerRadius::same(rayon::S);
-    painter.rect_filled(rect, arrondi, BG_DEEP);
+    painter.rect_filled(rect, arrondi, BG_DEEP());
     let total = v as u64 + d as u64 + nuls as u64;
     if total == 0 {
         return reponse;
     }
     let part = |n: u32| rect.width() * n as f32 / total as f32;
     let mut x = rect.left();
-    for (n, couleur) in [(v, SPEAK), (d, DANGER), (nuls, BORDER_STRONG)] {
+    for (n, couleur) in [(v, SPEAK()), (d, DANGER()), (nuls, BORDER_STRONG())] {
         let w = part(n);
         if w > 0.0 {
             let morceau = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(w, hauteur));
@@ -766,7 +766,7 @@ pub fn barre_vd(ui: &mut Ui, v: u32, d: u32, nuls: u32, largeur: f32) -> Respons
     }
     // Les bouts arrondis par-dessus les morceaux carrés : une découpe
     // en creux de la couleur du rail, comme le vumètre.
-    painter.rect_stroke(rect, arrondi, Stroke::new(1.0_f32, BG_DEEP), egui::StrokeKind::Inside);
+    painter.rect_stroke(rect, arrondi, Stroke::new(1.0_f32, BG_DEEP()), egui::StrokeKind::Inside);
     reponse
 }
 
@@ -789,7 +789,7 @@ pub fn jauge(ui: &mut Ui, part: f32, repere: Option<f32>, largeur: f32, couleur:
         let x = rect.left() + rect.width() * r.clamp(0.0, 1.0);
         ui.painter().line_segment(
             [Pos2::new(x, rect.top() - 2.0), Pos2::new(x, rect.bottom() + 2.0)],
-            Stroke::new(1.5_f32, WARN),
+            Stroke::new(1.5_f32, WARN()),
         );
     }
     reponse
@@ -808,10 +808,10 @@ const HAUTEUR_HEURES: f32 = 12.0;
 /// jamais nul ; zéro reste le fond.
 pub(crate) fn teinte_de_case(valeur: u16, max: u16) -> Color32 {
     if valeur == 0 {
-        return BG_BASE;
+        return BG_BASE();
     }
     let part = valeur as f32 / max.max(1) as f32;
-    theme::mix(theme::mix(BG_ACTIVE, SPEAK, 0.25), SPEAK, part.clamp(0.0, 1.0))
+    theme::mix(theme::mix(BG_ACTIVE(), SPEAK(), 0.25), SPEAK(), part.clamp(0.0, 1.0))
 }
 
 /// Ce qu'une heatmap de la semaine montre en plus de ses cases.
@@ -847,7 +847,7 @@ pub fn heatmap_semaine(ui: &mut Ui, cases: &[u16], plus: EnPlus<'_>, info: impl 
         return;
     }
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, CornerRadius::same(rayon::M), BG_DEEP);
+    painter.rect_filled(rect, CornerRadius::same(rayon::M), BG_DEEP());
     let origine = Pos2::new(rect.left() + MARGE.x + LARGEUR_JOURS, rect.top() + MARGE.y + HAUTEUR_HEURES);
     let valeur = |jour: usize, heure: usize| cases.get(jour * 24 + heure).copied().unwrap_or(0);
     let max = cases.iter().copied().max().unwrap_or(0);
@@ -861,7 +861,7 @@ pub fn heatmap_semaine(ui: &mut Ui, cases: &[u16], plus: EnPlus<'_>, info: impl 
             Align2::RIGHT_CENTER,
             *nom,
             FontId::proportional(LEGENDE),
-            TEXT_FAINT,
+            TEXT_FAINT(),
         );
         for heure in 0..24 {
             let x = origine.x + heure as f32 * (w + pas);
@@ -870,7 +870,7 @@ pub fn heatmap_semaine(ui: &mut Ui, cases: &[u16], plus: EnPlus<'_>, info: impl 
             let c = contour(jour, heure);
             if c > 0 {
                 let part = c as f32 / max_contour.max(1) as f32;
-                let trait_ = Stroke::new(1.0_f32, theme::alpha(theme::INFO, (50.0 + 170.0 * part) as u8));
+                let trait_ = Stroke::new(1.0_f32, theme::alpha(theme::INFO(), (50.0 + 170.0 * part) as u8));
                 painter.rect_stroke(case.shrink(0.5), CornerRadius::same(rayon::S), trait_, egui::StrokeKind::Inside);
             }
         }
@@ -880,7 +880,7 @@ pub fn heatmap_semaine(ui: &mut Ui, cases: &[u16], plus: EnPlus<'_>, info: impl 
             Pos2::new(origine.x + heure as f32 * (w + pas), origine.y + jour as f32 * (h + pas)),
             Vec2::new(w, h),
         );
-        painter.rect_stroke(case, CornerRadius::same(rayon::S), Stroke::new(1.5_f32, WARN), egui::StrokeKind::Outside);
+        painter.rect_stroke(case, CornerRadius::same(rayon::S), Stroke::new(1.5_f32, WARN()), egui::StrokeKind::Outside);
     }
     for heure in (0..24).step_by(6) {
         let x = origine.x + heure as f32 * (w + pas);
@@ -889,7 +889,7 @@ pub fn heatmap_semaine(ui: &mut Ui, cases: &[u16], plus: EnPlus<'_>, info: impl 
             Align2::LEFT_BOTTOM,
             format!("{heure}h"),
             FontId::proportional(LEGENDE),
-            TEXT_FAINT,
+            TEXT_FAINT(),
         );
     }
 
@@ -903,7 +903,7 @@ pub fn heatmap_semaine(ui: &mut Ui, cases: &[u16], plus: EnPlus<'_>, info: impl 
                 Pos2::new(origine.x + heure as f32 * (w + pas), origine.y + jour as f32 * (h + pas)),
                 Vec2::new(w, h),
             );
-            painter.rect_stroke(case, CornerRadius::same(rayon::S), Stroke::new(1.0_f32, TEXT), egui::StrokeKind::Outside);
+            painter.rect_stroke(case, CornerRadius::same(rayon::S), Stroke::new(1.0_f32, TEXT()), egui::StrokeKind::Outside);
             let texte = info(jour, heure);
             if !texte.is_empty() {
                 reponse.on_hover_text(texte);
@@ -953,9 +953,9 @@ pub fn cases_manches(ui: &mut Ui, deroule: &str) {
     }
     let painter = ui.painter();
     let teinte = |c: char| match c.to_ascii_uppercase() {
-        'V' => SPEAK,
-        'D' => DANGER,
-        _ => BORDER_STRONG,
+        'V' => SPEAK(),
+        'D' => DANGER(),
+        _ => BORDER_STRONG(),
     };
     // Gagnée en haut, perdue en bas : comme la forme, lisible sans couleur.
     let issue = |c: char| match c.to_ascii_uppercase() {
@@ -969,7 +969,7 @@ pub fn cases_manches(ui: &mut Ui, deroule: &str) {
     }
     if let Some(i) = reponse.hover_pos().and_then(|souris| manche_sous(souris.x - rect.left(), n)) {
         let case = Rect::from_min_size(Pos2::new(rect.left() + x_de_manche(i), rect.top()), CASE_MANCHE);
-        painter.rect_stroke(case.expand(1.0), CornerRadius::same(rayon::S), Stroke::new(1.0_f32, TEXT), egui::StrokeKind::Outside);
+        painter.rect_stroke(case.expand(1.0), CornerRadius::same(rayon::S), Stroke::new(1.0_f32, TEXT()), egui::StrokeKind::Outside);
         let issue = match manches[i].to_ascii_uppercase() {
             'V' => "gagnée",
             'D' => "perdue",
@@ -996,7 +996,7 @@ pub fn couleur_de_rang(tier: u8) -> Color32 {
         21..=23 => Color32::from_rgb(0x4f, 0xc8, 0x6a),
         24..=26 => Color32::from_rgb(0xe0, 0x4a, 0x5a),
         27.. => Color32::from_rgb(0xff, 0xf2, 0x9a),
-        _ => TEXT_FAINT,
+        _ => TEXT_FAINT(),
     }
 }
 
@@ -1031,7 +1031,7 @@ pub fn anneau(ui: &mut Ui, id: egui::Id, part: f32, diametre: f32, couleur: Colo
     let epaisseur = (diametre * 0.12).clamp(4.0, 12.0);
     let rayon_ = diametre / 2.0 - epaisseur / 2.0;
     let centre = rect.center();
-    painter.circle_stroke(centre, rayon_, Stroke::new(epaisseur, BG_ACTIVE));
+    painter.circle_stroke(centre, rayon_, Stroke::new(epaisseur, BG_ACTIVE()));
     if part > 0.0 {
         painter.add(Shape::line(arc(centre, rayon_, part), Stroke::new(epaisseur, couleur)));
     }
@@ -1040,7 +1040,7 @@ pub fn anneau(ui: &mut Ui, id: egui::Id, part: f32, diametre: f32, couleur: Colo
         Align2::CENTER_CENTER,
         texte_,
         ki_ui::jetons::police::moyenne(ui.ctx(), (diametre * 0.24).clamp(texte::PETIT, texte::KPI)),
-        TEXT,
+        TEXT(),
     );
     reponse
 }
@@ -1089,13 +1089,13 @@ pub fn barres_verticales(ui: &mut Ui, id: egui::Id, barres: &[BarreV], hauteur: 
         .max(f32::EPSILON);
     let zone = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.bottom() - HAUTEUR_DATES));
     let painter = ui.painter().with_clip_rect(rect);
-    painter.line_segment([zone.left_bottom(), Pos2::new(zone.left() + n * (large + ECART_BARRES_V), zone.bottom())], Stroke::new(1.0_f32, BORDER_SOFT));
+    painter.line_segment([zone.left_bottom(), Pos2::new(zone.left() + n * (large + ECART_BARRES_V), zone.bottom())], Stroke::new(1.0_f32, BORDER_SOFT()));
     let survol = reponse.hover_pos().and_then(|souris| case_sous(souris.x - rect.left(), large, ECART_BARRES_V, barres.len()));
     // Des étiquettes trop larges pour leur barre : une sur `pas`, et
     // toujours la dernière — la plus récente.
     let plus_large = barres
         .iter()
-        .map(|b| painter.layout_no_wrap(b.etiquette.clone(), FontId::proportional(LEGENDE), TEXT_FAINT).size().x)
+        .map(|b| painter.layout_no_wrap(b.etiquette.clone(), FontId::proportional(LEGENDE), TEXT_FAINT()).size().x)
         .fold(0.0, f32::max);
     let pas = ((plus_large + 4.0) / (large + ECART_BARRES_V)).ceil().max(1.0) as usize;
     let dernier = barres.len() - 1;
@@ -1113,7 +1113,7 @@ pub fn barres_verticales(ui: &mut Ui, id: egui::Id, barres: &[BarreV], hauteur: 
                 Align2::CENTER_TOP,
                 &barre.etiquette,
                 FontId::proportional(LEGENDE),
-                if survol == Some(i) { TEXT_DIM } else { TEXT_FAINT },
+                if survol == Some(i) { TEXT_DIM() } else { TEXT_FAINT() },
             );
         }
     }
@@ -1153,11 +1153,11 @@ pub fn barres_empilees(ui: &mut Ui, barres: &[BarreEmpilee], hauteur: f32) -> Op
     let haut = barres.iter().map(BarreEmpilee::total).fold(0.0, f32::max).max(f32::EPSILON);
     let zone = Rect::from_min_max(rect.min, Pos2::new(rect.right(), rect.bottom() - HAUTEUR_DATES));
     let painter = ui.painter().with_clip_rect(rect);
-    painter.line_segment([zone.left_bottom(), Pos2::new(zone.left() + n * (large + ECART_BARRES_V), zone.bottom())], Stroke::new(1.0_f32, BORDER_SOFT));
+    painter.line_segment([zone.left_bottom(), Pos2::new(zone.left() + n * (large + ECART_BARRES_V), zone.bottom())], Stroke::new(1.0_f32, BORDER_SOFT()));
     let survol = reponse.hover_pos().and_then(|souris| case_sous(souris.x - rect.left(), large, ECART_BARRES_V, barres.len()));
     let plus_large = barres
         .iter()
-        .map(|b| painter.layout_no_wrap(b.etiquette.clone(), FontId::proportional(LEGENDE), TEXT_FAINT).size().x)
+        .map(|b| painter.layout_no_wrap(b.etiquette.clone(), FontId::proportional(LEGENDE), TEXT_FAINT()).size().x)
         .fold(0.0, f32::max);
     let pas = ((plus_large + 4.0) / (large + ECART_BARRES_V)).ceil().max(1.0) as usize;
     let dernier = barres.len() - 1;
@@ -1181,7 +1181,7 @@ pub fn barres_empilees(ui: &mut Ui, barres: &[BarreEmpilee], hauteur: f32) -> Op
                 Align2::CENTER_TOP,
                 &barre.etiquette,
                 FontId::proportional(LEGENDE),
-                if survol == Some(i) { TEXT_DIM } else { TEXT_FAINT },
+                if survol == Some(i) { TEXT_DIM() } else { TEXT_FAINT() },
             );
         }
     }
@@ -1250,7 +1250,7 @@ pub fn courbes(
             return None;
         }
         let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, CornerRadius::same(rayon::M), BG_DEEP);
+        painter.rect_filled(rect, CornerRadius::same(rayon::M), BG_DEEP());
         let interieur = rect.shrink2(MARGE);
 
         // La légende : une pastille et un nom par série.
@@ -1262,7 +1262,7 @@ pub fn courbes(
                 Align2::LEFT_CENTER,
                 s.nom,
                 FontId::proportional(texte::PETIT),
-                TEXT_DIM,
+                TEXT_DIM(),
             );
             x = nom.right() + 14.0;
         }
@@ -1274,8 +1274,8 @@ pub fn courbes(
         // Les valeurs rondes, à gauche, et leur trait.
         for v in graduations_y(lo, hi, 4) {
             let y = y_de(v, lo, hi, zone);
-            painter.line_segment([Pos2::new(zone.left(), y), Pos2::new(zone.right(), y)], Stroke::new(1.0_f32, BORDER_SOFT));
-            painter.text(Pos2::new(zone.left() - 6.0, y), Align2::RIGHT_CENTER, axe(v), FontId::proportional(LEGENDE), TEXT_FAINT);
+            painter.line_segment([Pos2::new(zone.left(), y), Pos2::new(zone.right(), y)], Stroke::new(1.0_f32, BORDER_SOFT()));
+            painter.text(Pos2::new(zone.left() - 6.0, y), Align2::RIGHT_CENTER, axe(v), FontId::proportional(LEGENDE), TEXT_FAINT());
         }
         // Les dates dessous.
         let graduations = proj.graduations(decalage_local_ms(), ECART_GRADUATIONS);
@@ -1293,7 +1293,7 @@ pub fn courbes(
                 ancre,
                 etiquette_de_date(*date, *dans_la_journee),
                 FontId::proportional(LEGENDE),
-                TEXT_FAINT,
+                TEXT_FAINT(),
             );
         }
 
@@ -1318,7 +1318,7 @@ pub fn courbes(
             }
         }
         let (_, k, i) = plus_proche?;
-        painter.circle_stroke(pos(&series[k].points[i]), RAYON_HALO, Stroke::new(1.5_f32, TEXT));
+        painter.circle_stroke(pos(&series[k].points[i]), RAYON_HALO, Stroke::new(1.5_f32, TEXT()));
         let texte_ = info(k, i);
         if !texte_.is_empty() {
             reponse.on_hover_text(texte_);
@@ -1510,15 +1510,15 @@ mod tests {
 
     #[test]
     fn les_teintes_ne_divisent_pas_par_zero() {
-        assert_eq!(teinte_de_case(0, 0), BG_BASE);
-        assert_eq!(teinte_de_case(0, 10), BG_BASE);
+        assert_eq!(teinte_de_case(0, 0), BG_BASE());
+        assert_eq!(teinte_de_case(0, 10), BG_BASE());
         // Un max nul avec une valeur non nulle (une heatmap incohérente)
         // donne quand même une couleur.
         let _ = teinte_de_case(3, 0);
-        assert_eq!(teinte_de_case(10, 10), SPEAK);
-        assert_eq!(teinte_de_resultat(1), SPEAK);
-        assert_eq!(teinte_de_resultat(-1), DANGER);
-        assert_eq!(teinte_de_resultat(0), BORDER_STRONG);
+        assert_eq!(teinte_de_case(10, 10), SPEAK());
+        assert_eq!(teinte_de_resultat(1), SPEAK());
+        assert_eq!(teinte_de_resultat(-1), DANGER());
+        assert_eq!(teinte_de_resultat(0), BORDER_STRONG());
     }
 
     #[test]
@@ -1526,7 +1526,7 @@ mod tests {
         assert_eq!(valeur_rr(0, 0), 0.0);
         assert_eq!(valeur_rr(16, 57), 1_657.0);
         assert_eq!(valeur_rr(27, 850), 3_550.0);
-        assert_eq!(couleur_de_rang(0), TEXT_FAINT);
+        assert_eq!(couleur_de_rang(0), TEXT_FAINT());
         assert_eq!(couleur_de_rang(3), couleur_de_rang(5));
         assert_ne!(couleur_de_rang(5), couleur_de_rang(6));
         assert_eq!(couleur_de_rang(27), couleur_de_rang(255));
@@ -1620,8 +1620,8 @@ mod tests {
         let a: Vec<PointCourbe> = (0..6).map(|i| point(1_756_000_000_000 + i * JOUR_MS, 1_500.0 + 10.0 * i as f32)).collect();
         let b: Vec<PointCourbe> = (0..4).map(|i| point(1_756_000_000_000 + (2 * i + 1) * JOUR_MS / 2, 1_480.0)).collect();
         let series = [
-            Serie { nom: "Principal", couleur: SPEAK, points: &a },
-            Serie { nom: "Smurf", couleur: WARN, points: &b },
+            Serie { nom: "Principal", couleur: SPEAK(), points: &a },
+            Serie { nom: "Smurf", couleur: WARN(), points: &b },
         ];
         let mut survol = None;
         let mut rien = Some((9, 9));
@@ -1652,9 +1652,9 @@ mod tests {
         let ctx = egui::Context::default();
         let barre = |parts: Vec<(f32, Color32)>, etiquette: &str| BarreEmpilee { parts, etiquette: etiquette.into(), info: "i".into() };
         let barres = vec![
-            barre(vec![(2.0, SPEAK), (1.0, WARN)], "1/9"),
-            barre(vec![(f32::NAN, SPEAK), (0.0, WARN)], "8/9"),
-            barre(vec![(4.0, SPEAK)], "15/9"),
+            barre(vec![(2.0, SPEAK()), (1.0, WARN())], "1/9"),
+            barre(vec![(f32::NAN, SPEAK()), (0.0, WARN())], "8/9"),
+            barre(vec![(4.0, SPEAK())], "15/9"),
         ];
         assert_eq!(barres[0].total(), 3.0);
         assert_eq!(barres[1].total(), 0.0, "une part non finie ne compte pas");

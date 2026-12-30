@@ -374,7 +374,7 @@ impl eframe::App for Banc {
         let nom = scene.nom;
         let page = &mut self.page;
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(couleur::BG_BASE).inner_margin(marge::egale(espace::XL)))
+            .frame(egui::Frame::NONE.fill(couleur::BG_BASE()).inner_margin(marge::egale(espace::XL)))
             .show(ui, |ui| match &scene.quoi {
                 Quoi::Page(vue, _) => {
                     page.show(ui, vue);

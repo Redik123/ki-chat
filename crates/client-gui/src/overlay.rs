@@ -726,7 +726,7 @@ impl Overlay {
                         egui::Align2::CENTER_CENTER,
                         texte,
                         police.clone(),
-                        crate::theme::ACCENT,
+                        crate::theme::ACCENT(),
                     );
                 }
             });
@@ -777,7 +777,7 @@ pub fn reglages_ui(ui: &mut egui::Ui, o: &mut Overlay) -> bool {
             ui.label(Texte::Libelle.riche(ui, "position"));
             egui::ComboBox::from_id_salt("overlay_coin")
                 .width(170.0)
-                .selected_text(RichText::new(o.coin.libelle()).color(TEXT))
+                .selected_text(RichText::new(o.coin.libelle()).color(TEXT()))
                 .show_ui(ui, |ui| {
                     for (c, _, l) in Coin::TOUS {
                         if ui.selectable_label(o.coin == c, l).clicked() {

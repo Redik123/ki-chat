@@ -85,7 +85,7 @@ impl KiApp {
 
         let etapes = self.etapes(voice, etat, carte, gens.len(), coupe);
         let brins: Vec<Brin> = (0..etapes.len() - 1)
-            .flat_map(|apres| [Brin::vers_la_droite(apres, ACCENT, voix), Brin::vers_la_gauche(apres, INFO, micro)])
+            .flat_map(|apres| [Brin::vers_la_droite(apres, ACCENT(), voix), Brin::vers_la_gauche(apres, INFO(), micro)])
             .collect();
         let mut choisi = self.vocal.casque_objet;
         trajet::scene(ui, &etapes, &mut choisi, &brins, |ui, objet, c, echelle| match objet {
@@ -132,7 +132,7 @@ impl KiApp {
                 1 => "1 personne avec toi".into(),
                 n => format!("{n} personnes avec toi"),
             },
-            ton: TEXT_DIM,
+            ton: TEXT_DIM(),
         }];
         if carte.presente {
             let effets = [g8::SURROUND, g8::CRYSTALIZER, g8::BASSES, g8::VOLUME_AUTO, g8::DIALOGUES]
@@ -141,14 +141,14 @@ impl KiApp {
                 .count()
                 + carte.allume(g8::EGALISEUR) as usize;
             let (etat, ton) = if carte.redemarre {
-                ("redémarre…".into(), WARN)
+                ("redémarre…".into(), WARN())
             } else if carte.direct == Some(true) {
-                ("son direct, sans effet".into(), TEXT_DIM)
+                ("son direct, sans effet".into(), TEXT_DIM())
             } else {
                 match effets {
-                    0 => ("aucun effet".into(), TEXT_DIM),
-                    1 => ("1 effet allumé".into(), TEXT_DIM),
-                    n => (format!("{n} effets allumés"), TEXT_DIM),
+                    0 => ("aucun effet".into(), TEXT_DIM()),
+                    1 => ("1 effet allumé".into(), TEXT_DIM()),
+                    n => (format!("{n} effets allumés"), TEXT_DIM()),
                 }
             };
             v.push(Etape { cle: Objet::G8, demi: 88.0, nom: NOM_G8.into(), etat, ton });
@@ -156,17 +156,17 @@ impl KiApp {
         let nom = if self.audio.casque_nom.trim().is_empty() { "Mon casque" } else { self.audio.casque_nom.trim() };
         let (etat, ton) = if !voice.engine_up {
             match etat.sortie.as_ref().filter(|_| etat.disponible) {
-                Some(s) => (format!("volume {:.0} %", s.scalaire * 100.0), TEXT_DIM),
-                None => ("vocal inactif".into(), TEXT_DIM),
+                Some(s) => (format!("volume {:.0} %", s.scalaire * 100.0), TEXT_DIM()),
+                None => ("vocal inactif".into(), TEXT_DIM()),
             }
         } else if coupe {
-            ("micro coupé".into(), WARN)
+            ("micro coupé".into(), WARN())
         } else if voice.stats.micro_sature {
-            ("ton micro sature".into(), DANGER)
+            ("ton micro sature".into(), DANGER())
         } else if voice.stats.mic_peak > 0.02 {
-            ("tu parles".into(), SPEAK)
+            ("tu parles".into(), SPEAK())
         } else {
-            ("prêt".into(), TEXT_DIM)
+            ("prêt".into(), TEXT_DIM())
         };
         v.push(Etape { cle: Objet::Casque, demi: 74.0, nom: nom.into(), etat, ton });
         v
@@ -201,30 +201,30 @@ impl KiApp {
         // Le dessus, puis la face avant.
         let dessus = [pt(-76.0, -46.0), pt(76.0, -46.0), pt(90.0, 26.0), pt(-90.0, 26.0)];
         let face = [pt(-90.0, 24.0), pt(90.0, 24.0), pt(84.0, 52.0), pt(-84.0, 52.0)];
-        p.add(Shape::convex_polygon(coins_ronds(&face, 9.0 * s), theme::BG_HOVER, Stroke::NONE));
+        p.add(Shape::convex_polygon(coins_ronds(&face, 9.0 * s), theme::BG_HOVER(), Stroke::NONE));
         p.add(Shape::convex_polygon(
             coins_ronds(&dessus, 12.0 * s),
-            theme::BG_ACTIVE,
-            Stroke::new(1.0_f32, theme::BORDER_STRONG),
+            theme::BG_ACTIVE(),
+            Stroke::new(1.0_f32, theme::BORDER_STRONG()),
         ));
         // Les deux prises : le micro, le casque.
         for x in [-44.0, -20.0] {
-            p.circle_filled(pt(x, 39.0), 5.5 * s, theme::INVITE);
-            p.circle_filled(pt(x, 39.0), 3.0 * s, theme::BG_DEEP);
+            p.circle_filled(pt(x, 39.0), 5.5 * s, theme::INVITE());
+            p.circle_filled(pt(x, 39.0), 3.0 * s, theme::BG_DEEP());
         }
         // La petite molette : l'équilibre jeu et voix, toute analogique.
-        p.circle_filled(pt(-48.0, -20.0), 14.0 * s, theme::BG_DEEP);
-        p.circle_filled(pt(-48.0, -21.5), 12.0 * s, theme::BORDER_STRONG);
-        p.line_segment([pt(-48.0, -24.0), pt(-48.0, -31.0)], Stroke::new(1.5_f32, TEXT_DIM));
+        p.circle_filled(pt(-48.0, -20.0), 14.0 * s, theme::BG_DEEP());
+        p.circle_filled(pt(-48.0, -21.5), 12.0 * s, theme::BORDER_STRONG());
+        p.line_segment([pt(-48.0, -24.0), pt(-48.0, -31.0)], Stroke::new(1.5_f32, TEXT_DIM()));
         // Les voyants : les effets, Direct Mode, la prise.
         let direct = carte.direct == Some(true);
         for (x, on, couleur) in [
-            (6.0, !direct && carte.allume(g8::SURROUND.marche), INFO),
-            (30.0, direct, ACCENT),
-            (54.0, carte.prise == Some(Prise::Enceintes), WARN),
+            (6.0, !direct && carte.allume(g8::SURROUND.marche), INFO()),
+            (30.0, direct, ACCENT()),
+            (54.0, carte.prise == Some(Prise::Enceintes), WARN()),
         ] {
             let voyant = Rect::from_center_size(pt(x, 17.0), Vec2::new(14.0, 3.0) * s);
-            p.rect_filled(voyant, CornerRadius::same(1), if on { couleur } else { theme::BG_DEEP });
+            p.rect_filled(voyant, CornerRadius::same(1), if on { couleur } else { theme::BG_DEEP() });
         }
         // La grande molette, et le volume autour.
         let debut = std::f32::consts::PI * 0.75;
@@ -232,23 +232,23 @@ impl KiApp {
         let arc = |rayon: f32, part: f32| -> Vec<Pos2> {
             (0..=40).map(|i| molette + Vec2::angled(debut + tour * part * i as f32 / 40.0) * rayon).collect()
         };
-        p.circle_filled(molette + Vec2::new(0.0, 3.0) * s, r, theme::BG_DEEP);
-        let fond = if tournee { TEXT_FAINT } else { theme::BORDER_STRONG };
+        p.circle_filled(molette + Vec2::new(0.0, 3.0) * s, r, theme::BG_DEEP());
+        let fond = if tournee { TEXT_FAINT() } else { theme::BORDER_STRONG() };
         p.circle_filled(molette, r * 0.86, fond);
         p.circle_filled(molette - Vec2::new(0.0, 1.5) * s, r * 0.76, theme::melanger(fond, Color32::WHITE, 0.08));
-        p.add(Shape::line(arc(r * 1.12, 1.0), Stroke::new(3.0 * s, theme::BG_DEEP)));
+        p.add(Shape::line(arc(r * 1.12, 1.0), Stroke::new(3.0 * s, theme::BG_DEEP())));
         if let Some(v) = volume {
             let part = v.scalaire.clamp(0.0, 1.0);
-            p.add(Shape::line(arc(r * 1.12, part.max(0.002)), Stroke::new(3.0 * s, ACCENT)));
+            p.add(Shape::line(arc(r * 1.12, part.max(0.002)), Stroke::new(3.0 * s, ACCENT())));
             let dir = Vec2::angled(debut + tour * part);
-            p.line_segment([molette + dir * r * 0.42, molette + dir * r * 0.7], Stroke::new(2.5 * s, TEXT));
+            p.line_segment([molette + dir * r * 0.42, molette + dir * r * 0.7], Stroke::new(2.5 * s, TEXT()));
             if tournee {
                 p.text(
                     molette - Vec2::new(0.0, r * 1.5),
                     Align2::CENTER_BOTTOM,
                     format!("{:.0} %", part * 100.0),
                     egui::FontId::proportional(texte::CORPS),
-                    TEXT,
+                    TEXT(),
                 );
             }
         }
@@ -624,12 +624,12 @@ fn courbe(ui: &mut egui::Ui, bandes: &[f32; 10], active: bool) -> Option<(usize,
     }
 
     let p = ui.painter();
-    p.rect_filled(cadre, CornerRadius::same(rayon::L), theme::BG_DEEP);
+    p.rect_filled(cadre, CornerRadius::same(rayon::L), theme::BG_DEEP());
     for db in [-6.0, 0.0, 6.0] {
-        let trait_ = Stroke::new(1.0_f32, if db == 0.0 { theme::BORDER_STRONG } else { theme::BORDER_SOFT });
+        let trait_ = Stroke::new(1.0_f32, if db == 0.0 { theme::BORDER_STRONG() } else { theme::BORDER_SOFT() });
         p.hline(cadre.x_range().shrink(espace::M), y(db), trait_);
     }
-    let couleur = if active { ACCENT } else { TEXT_FAINT };
+    let couleur = if active { ACCENT() } else { TEXT_FAINT() };
     let ligne = lisser(&valeurs, 12, |i, db| Pos2::new(cadre.left() + pas * (i + 0.5), y(db.clamp(-max, max))));
     let mut nappe = egui::Mesh::default();
     for q in &ligne {
@@ -645,17 +645,17 @@ fn courbe(ui: &mut egui::Ui, bandes: &[f32; 10], active: bool) -> Option<(usize,
     for (i, v) in valeurs.iter().enumerate() {
         let c = Pos2::new(x(i), y(*v));
         if vive == Some(i) {
-            p.circle_filled(c, 11.0, theme::alpha(ACCENT, 50));
+            p.circle_filled(c, 11.0, theme::alpha(ACCENT(), 50));
             let (ancre, dy) = if *v > max * 0.6 { (Align2::CENTER_TOP, 12.0) } else { (Align2::CENTER_BOTTOM, -12.0) };
-            p.text(c + Vec2::new(0.0, dy), ancre, format!("{v:+} dB"), egui::FontId::proportional(texte::COURANT), TEXT);
+            p.text(c + Vec2::new(0.0, dy), ancre, format!("{v:+} dB"), egui::FontId::proportional(texte::COURANT), TEXT());
         }
-        p.circle_filled(c, if active { 6.0 } else { 4.0 }, if active { TEXT } else { TEXT_FAINT });
+        p.circle_filled(c, if active { 6.0 } else { 4.0 }, if active { TEXT() } else { TEXT_FAINT() });
         p.text(
             Pos2::new(x(i), rect.bottom()),
             Align2::CENTER_BOTTOM,
             frequence(i),
             egui::FontId::proportional(texte::MINUSCULE),
-            if vive == Some(i) { TEXT } else { TEXT_DIM },
+            if vive == Some(i) { TEXT() } else { TEXT_DIM() },
         );
     }
     touchee
@@ -699,9 +699,9 @@ fn lisser(valeurs: &[f32], pas: usize, place: impl Fn(f32, f32) -> Pos2) -> Vec<
 fn dessiner_casque(p: &egui::Painter, rect: Rect, voix: f32, micro: f32, sature: bool, coupe: bool) {
     let (w, h) = (rect.width(), rect.height());
     let cx = rect.center().x;
-    let coque = theme::BG_ACTIVE;
-    let arete = theme::BORDER_STRONG;
-    let creux = theme::BG_DEEP;
+    let coque = theme::BG_ACTIVE();
+    let arete = theme::BORDER_STRONG();
+    let creux = theme::BG_DEEP();
     let reflet = theme::alpha(Color32::WHITE, 24);
 
     // L'arceau : un arc au-dessus des oreillettes, son coussin, son reflet.
@@ -727,7 +727,7 @@ fn dessiner_casque(p: &egui::Painter, rect: Rect, voix: f32, micro: f32, sature:
         let bout_arc = centre_arc + Vec2::new(cote * r * 0.12f32.cos(), -r * 0.12f32.sin());
         p.line_segment([bout_arc, c - Vec2::new(0.0, taille_ore.y * 0.45)], Stroke::new(w * 0.03, coque));
         if voix > 0.02 {
-            ui::glow(p, c, taille_ore.y * (0.55 + 0.45 * voix), theme::alpha(ACCENT, (30.0 + 80.0 * voix) as u8));
+            ui::glow(p, c, taille_ore.y * (0.55 + 0.45 * voix), theme::alpha(ACCENT(), (30.0 + 80.0 * voix) as u8));
         }
         let coquille = Rect::from_center_size(c, taille_ore);
         let rond = CornerRadius::same((taille_ore.x * 0.5).min(255.0) as u8);
@@ -744,7 +744,7 @@ fn dessiner_casque(p: &egui::Painter, rect: Rect, voix: f32, micro: f32, sature:
             c + Vec2::new(cote * taille_ore.x * 0.24, 0.0),
             Vec2::new(2.5, taille_ore.y * 0.5),
         );
-        p.rect_filled(lisere, CornerRadius::same(1), theme::alpha(ACCENT, (50.0 + 200.0 * voix) as u8));
+        p.rect_filled(lisere, CornerRadius::same(1), theme::alpha(ACCENT(), (50.0 + 200.0 * voix) as u8));
     }
 
     // La perche du micro, de l'oreillette gauche vers la bouche.
@@ -765,13 +765,13 @@ fn dessiner_casque(p: &egui::Painter, rect: Rect, voix: f32, micro: f32, sature:
     p.add(Shape::line(perche.clone(), Stroke::new(4.0_f32, coque)));
     p.add(Shape::line(perche, Stroke::new(1.0_f32, reflet)));
     let couleur = if coupe {
-        TEXT_FAINT
+        TEXT_FAINT()
     } else if sature {
-        DANGER
+        DANGER()
     } else if micro > 0.05 {
-        SPEAK
+        SPEAK()
     } else {
-        TEXT_DIM
+        TEXT_DIM()
     };
     if !coupe && (sature || micro > 0.05) {
         ui::glow(p, bout, w * (0.06 + 0.08 * micro), theme::alpha(couleur, 110));
@@ -780,7 +780,7 @@ fn dessiner_casque(p: &egui::Painter, rect: Rect, voix: f32, micro: f32, sature:
     p.circle_filled(bout, w * 0.022, couleur);
     if coupe {
         let d = w * 0.045;
-        p.line_segment([bout + Vec2::new(-d, -d), bout + Vec2::new(d, d)], Stroke::new(2.0_f32, DANGER));
+        p.line_segment([bout + Vec2::new(-d, -d), bout + Vec2::new(d, d)], Stroke::new(2.0_f32, DANGER()));
     }
 }
 

@@ -26,7 +26,7 @@ pub use ki_ui::jetons::couleur::{melanger as mix, pour_pseudo as color_for, tran
 /// teinte gardée ; une couleur déjà lisible ne bouge pas.
 pub fn member_color(color: Option<u32>, username: &str) -> Color32 {
     match color {
-        Some(rgb) => ki_ui::jetons::couleur::lisible_sur(Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8), BG_RAISED),
+        Some(rgb) => ki_ui::jetons::couleur::lisible_sur(Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8), BG_RAISED()),
         None => color_for(username),
     }
 }
@@ -124,7 +124,7 @@ mod copies {
                 hex(*couleur)
             );
         }
-        let palette: Vec<Color32> = NOMMEES.iter().map(|(_, c)| *c).chain(PSEUDOS).collect();
+        let palette: Vec<Color32> = NOMMEES().iter().map(|(_, c)| *c).chain(PSEUDOS()).collect();
         for ecrite in couleurs_ecrites(source) {
             let connue = palette.contains(&depuis_hex(&ecrite))
                 || propres.iter().any(|(p, _)| p.eq_ignore_ascii_case(&ecrite));
@@ -145,14 +145,14 @@ mod copies {
         for nom in noms {
             let pc = color_for(&nom);
             assert_eq!(pc, rgb(ki_core::apparence::couleur_pseudo(&nom)), "« {nom} »");
-            if let Some(i) = PSEUDOS.iter().position(|t| *t == pc) {
+            if let Some(i) = PSEUDOS().iter().position(|t| *t == pc) {
                 teintes_vues[i] = true;
             }
         }
         // Chaque teinte est sortie au moins une fois : la palette de ki-core
         // est la même, dans le même ordre.
         assert!(teintes_vues.iter().all(|v| *v), "teintes jamais tirées : {teintes_vues:?}");
-        assert_eq!(rgb(ki_core::apparence::INVITE), INVITE);
+        assert_eq!(rgb(ki_core::apparence::INVITE), INVITE());
     }
 
     #[test]
@@ -169,22 +169,22 @@ mod copies {
     #[test]
     fn la_page_des_invites_suit_la_palette() {
         let attendues = [
-            ("--fond", BG_DEEP),
-            ("--colonne", BG_SIDE),
-            ("--panneau", BG_BASE),
-            ("--releve", BG_RAISED),
-            ("--survol", BG_HOVER),
-            ("--actif", BG_ACTIVE),
-            ("--bord", BORDER),
-            ("--bord-doux", BORDER_SOFT),
-            ("--texte", TEXT),
-            ("--texte-dim", TEXT_DIM),
-            ("--texte-faible", TEXT_FAINT),
-            ("--accent", ACCENT),
-            ("--parle", SPEAK),
-            ("--danger", DANGER),
-            ("--alerte", WARN),
-            ("--invite", INVITE),
+            ("--fond", BG_DEEP()),
+            ("--colonne", BG_SIDE()),
+            ("--panneau", BG_BASE()),
+            ("--releve", BG_RAISED()),
+            ("--survol", BG_HOVER()),
+            ("--actif", BG_ACTIVE()),
+            ("--bord", BORDER()),
+            ("--bord-doux", BORDER_SOFT()),
+            ("--texte", TEXT()),
+            ("--texte-dim", TEXT_DIM()),
+            ("--texte-faible", TEXT_FAINT()),
+            ("--accent", ACCENT()),
+            ("--parle", SPEAK()),
+            ("--danger", DANGER()),
+            ("--alerte", WARN()),
+            ("--invite", INVITE()),
         ];
         let propres = [
             ("#00a352", "le survol du bouton principal : le web l'assombrit, le PC l'éclaircit"),
@@ -207,21 +207,21 @@ mod copies {
     #[test]
     fn l_appli_mobile_suit_la_palette() {
         let attendues = [
-            ("--fond", BG_DEEP),
-            ("--cote", BG_SIDE),
-            ("--base", BG_BASE),
-            ("--releve", BG_RAISED),
-            ("--survol", BG_HOVER),
-            ("--actif", BG_ACTIVE),
-            ("--bord", BORDER),
-            ("--bord-doux", BORDER_SOFT),
-            ("--texte", TEXT),
-            ("--doux", TEXT_DIM),
-            ("--pale", TEXT_FAINT),
-            ("--accent", ACCENT),
-            ("--parle", SPEAK),
-            ("--danger", DANGER),
-            ("--info", INFO),
+            ("--fond", BG_DEEP()),
+            ("--cote", BG_SIDE()),
+            ("--base", BG_BASE()),
+            ("--releve", BG_RAISED()),
+            ("--survol", BG_HOVER()),
+            ("--actif", BG_ACTIVE()),
+            ("--bord", BORDER()),
+            ("--bord-doux", BORDER_SOFT()),
+            ("--texte", TEXT()),
+            ("--doux", TEXT_DIM()),
+            ("--pale", TEXT_FAINT()),
+            ("--accent", ACCENT()),
+            ("--parle", SPEAK()),
+            ("--danger", DANGER()),
+            ("--info", INFO()),
         ];
         let propres = [
             ("#04140b", "le texte posé sur l'accent"),
@@ -236,9 +236,9 @@ mod copies {
         let debut = MOBILE.find("const teintes = [").expect("index.html : la palette des pseudos a disparu");
         let fin = debut + MOBILE[debut..].find(']').expect("index.html : palette des pseudos mal fermée");
         let teintes: Vec<Color32> = couleurs_ecrites(&MOBILE[debut..fin]).iter().map(|h| depuis_hex(h)).collect();
-        assert_eq!(teintes, PSEUDOS.to_vec(), "index.html : les teintes des pseudos ont divergé");
+        assert_eq!(teintes, PSEUDOS().to_vec(), "index.html : les teintes des pseudos ont divergé");
         // L'icône Android : sur le fond de l'accent.
         let icone: Vec<Color32> = couleurs_ecrites(ICONE_ANDROID).iter().map(|h| depuis_hex(h)).collect();
-        assert_eq!(icone, [ACCENT], "l'icône Android a changé de fond");
+        assert_eq!(icone, [ACCENT()], "l'icône Android a changé de fond");
     }
 }

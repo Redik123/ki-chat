@@ -115,14 +115,14 @@ impl KiApp {
                     );
                     let painter = ui.painter();
                     let fine = egui::Rect::from_center_size(barre.center(), Vec2::new(barre.width(), 6.0));
-                    painter.rect_filled(fine, egui::CornerRadius::same(rayon::S), theme::BG_DEEP);
+                    painter.rect_filled(fine, egui::CornerRadius::same(rayon::S), theme::BG_DEEP());
                     if duree > 0 {
                         let part = (position as f32 / duree as f32).clamp(0.0, 1.0);
                         let plein = egui::Rect::from_min_size(fine.min, Vec2::new(fine.width() * part, fine.height()));
-                        painter.rect_filled(plein, egui::CornerRadius::same(rayon::S), ACCENT);
+                        painter.rect_filled(plein, egui::CornerRadius::same(rayon::S), ACCENT());
                         if let Some(pos) = reponse.hover_pos().filter(|_| peut) {
                             let vise = ((pos.x - fine.left()) / fine.width()).clamp(0.0, 1.0);
-                            painter.circle_filled(egui::pos2(fine.left() + fine.width() * vise, fine.center().y), 4.0, TEXT);
+                            painter.circle_filled(egui::pos2(fine.left() + fine.width() * vise, fine.center().y), 4.0, TEXT());
                             reponse.clone().on_hover_text(format!("aller à {}", mmss((vise * duree as f32) as u64)));
                         }
                         if reponse.clicked() || reponse.drag_stopped() {
@@ -158,7 +158,7 @@ impl KiApp {
                 if ui.add(egui::Slider::new(&mut pct, 0.0..=200.0).show_value(false)).on_hover_text(format!("mon volume : {pct:.0} %")).changed() {
                     self.set_volume(ki_protocol::MUSIQUE_ID, pct / 100.0);
                 }
-                ui::glyph(ui, Icon::Volume, 14.0, TEXT_FAINT);
+                ui::glyph(ui, Icon::Volume, 14.0, TEXT_FAINT());
                 if ailleurs {
                     ui::hint(ui, format!("dans #{salon_nom}"));
                 }
@@ -195,7 +195,7 @@ impl KiApp {
                         ui::hint(ui, infos);
                     }
                     None => {
-                        ui.label(RichText::new("rien en cours").color(TEXT_FAINT));
+                        ui.label(RichText::new("rien en cours").color(TEXT_FAINT()));
                     }
                 }
                 ui.add_space(espace::M);

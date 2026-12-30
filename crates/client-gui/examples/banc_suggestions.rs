@@ -43,7 +43,7 @@ fn sources() -> Sources {
             membre("Marc", egui::Color32::from_rgb(120, 220, 160), false, "hors ligne"),
             membre("Anne-Marie", egui::Color32::from_rgb(250, 190, 90), true, "en ligne"),
             membre("Pandora", egui::Color32::from_rgb(200, 150, 255), true, "en vocal"),
-            membre("Un pseudo très long qui remplit", c::TEXT, true, "en ligne"),
+            membre("Un pseudo très long qui remplit", c::TEXT(), true, "en ligne"),
         ],
         commandes: vec![
             suggestions::POKE,
@@ -155,10 +155,10 @@ impl eframe::App for Banc {
         let mut curseur = None;
         let mut focus = false;
         let mut ancre = egui::Rect::NOTHING;
-        egui::Panel::bottom("saisie").frame(egui::Frame::NONE.fill(c::BG_BASE).inner_margin(marge::egale(espace::L))).show(ui, |ui| {
+        egui::Panel::bottom("saisie").frame(egui::Frame::NONE.fill(c::BG_BASE()).inner_margin(marge::egale(espace::L))).show(ui, |ui| {
             let cadre = egui::Frame::NONE
-                .fill(c::BG_RAISED)
-                .stroke(egui::Stroke::new(1.0_f32, c::BORDER))
+                .fill(c::BG_RAISED())
+                .stroke(egui::Stroke::new(1.0_f32, c::BORDER()))
                 .corner_radius(egui::CornerRadius::same(rayon::XL))
                 .inner_margin(marge::symetrique(espace::M, espace::S))
                 .show(ui, |ui| {
@@ -178,7 +178,7 @@ impl eframe::App for Banc {
                 });
             ancre = cadre.response.rect;
         });
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(c::BG_BASE)).show(ui, |_ui| {});
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(c::BG_BASE())).show(ui, |_ui| {});
         self.suggestions.actualiser(&ctx, &self.texte, curseur, focus, sources);
         self.suggestions.retenir_le_focus(&ctx, id());
         if let Some(choix) = self.suggestions.panneau(&ctx, ancre) {

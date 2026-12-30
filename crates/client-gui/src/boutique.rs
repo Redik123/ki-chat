@@ -145,7 +145,7 @@ impl Lecteur {
                             }
                         }
                         egui::Frame::new()
-                            .fill(crate::theme::BG_RAISED)
+                            .fill(crate::theme::BG_RAISED())
                             .corner_radius(egui::CornerRadius::same(rayon::L))
                             .inner_margin(marge::egale(espace::M))
                             .show(ui, |ui| {

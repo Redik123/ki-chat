@@ -22,70 +22,18 @@ pub const fn en_egui(c: Couleur) -> Color32 {
     Color32::from_rgb(c.r, c.g, c.b)
 }
 
-const fn serie<const N: usize>(base: [Couleur; N]) -> [Color32; N] {
-    let mut sortie = [Color32::TRANSPARENT; N];
-    let mut i = 0;
-    while i < N {
-        sortie[i] = en_egui(base[i]);
-        i += 1;
-    }
-    sortie
-}
-
-const fn nommees<const N: usize>(base: [(&'static str, Couleur); N]) -> [(&'static str, Color32); N] {
-    let mut sortie = [("", Color32::TRANSPARENT); N];
-    let mut i = 0;
-    while i < N {
-        sortie[i] = (base[i].0, en_egui(base[i].1));
-        i += 1;
-    }
-    sortie
-}
-
 /// La palette : un gris-bleu profond façon poste de jeu, un unique accent
 /// vert. Les rôles sont décrits dans [`ki_ui_base::couleur`].
 pub mod couleur {
-    use super::{en_egui, nommees, serie, Color32};
-    use ki_ui_base::couleur as base;
+    use super::Color32;
 
-    pub const BG_DEEP: Color32 = en_egui(base::BG_DEEP);
-    pub const BG_SIDE: Color32 = en_egui(base::BG_SIDE);
-    pub const BG_BASE: Color32 = en_egui(base::BG_BASE);
-    pub const BG_RAISED: Color32 = en_egui(base::BG_RAISED);
-    pub const BG_HOVER: Color32 = en_egui(base::BG_HOVER);
-    pub const BG_ACTIVE: Color32 = en_egui(base::BG_ACTIVE);
-    pub const BG_GHOST: Color32 = en_egui(base::BG_GHOST);
-
-    pub const BORDER: Color32 = en_egui(base::BORDER);
-    pub const BORDER_SOFT: Color32 = en_egui(base::BORDER_SOFT);
-    pub const BORDER_STRONG: Color32 = en_egui(base::BORDER_STRONG);
-
-    pub const TEXT: Color32 = en_egui(base::TEXT);
-    pub const TEXT_DIM: Color32 = en_egui(base::TEXT_DIM);
-    pub const TEXT_FAINT: Color32 = en_egui(base::TEXT_FAINT);
-
-    pub const ACCENT: Color32 = en_egui(base::ACCENT);
-    pub const SPEAK: Color32 = en_egui(base::SPEAK);
-    pub const DANGER: Color32 = en_egui(base::DANGER);
-    pub const WARN: Color32 = en_egui(base::WARN);
-    pub const INFO: Color32 = en_egui(base::INFO);
-    pub const INVITE: Color32 = en_egui(base::INVITE);
-
-    /// Les huit teintes des pseudos, dans l'ordre du hachage.
-    pub const PSEUDOS: [Color32; 8] = serie(base::PSEUDOS);
-
-    /// La palette, nommée : pour la montrer (la vitrine) et pour vérifier
-    /// que ses copies hors de Rust la suivent.
-    pub const NOMMEES: [(&str, Color32); 19] = nommees(base::NOMMEES);
-
-    /// Les couleurs d'une série — bandes d'un égaliseur, courbes d'un
-    /// graphe.
-    pub const SERIES: [Color32; 8] = serie(base::SERIES);
+    /// Les couleurs du thème en cours : `ACCENT()`, `BG_BASE()`…
+    pub use crate::theme::courantes::*;
 
     /// Couleur attribuée à un pseudo — même pseudo, même couleur, partout
-    /// (et d'une appli ki-* à l'autre) : [`base::pour_pseudo`].
+    /// (et d'une appli ki-* à l'autre) : [`ki_ui_base::couleur::pour_pseudo`].
     pub fn pour_pseudo(nom: &str) -> Color32 {
-        en_egui(base::pour_pseudo(nom))
+        PSEUDOS()[ki_ui_base::couleur::rang_pseudo(nom)]
     }
 
     /// Couleur d'identité d'un serveur : teinte **continue** dérivée du nom.
@@ -128,21 +76,7 @@ pub mod couleur {
 /// Les ombres, de la plus discrète à la plus haute : ce qui se pose sur
 /// la page, ce qui flotte au-dessus d'elle.
 pub mod ombre {
-    use egui::epaint::Shadow;
-    use egui::Color32;
-
-    /// Une carte posée sur la page.
-    pub const DOUCE: Shadow = Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(90) };
-    /// Un menu, une bulle : juste au-dessus.
-    pub const MENU: Shadow = Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_black_alpha(120) };
-    /// Une fenêtre, au-dessus de tout.
-    pub const LEVEE: Shadow = Shadow { offset: [0, 14], blur: 40, spread: 0, color: Color32::from_black_alpha(140) };
-    /// Ce qui assombrit la page sous une modale ou un tiroir : on voit
-    /// qu'elle est là, et qu'elle attend.
-    pub const VOILE: Color32 = Color32::from_black_alpha(150);
-    /// Le bord d'un tiroir, du côté de la page : une ombre qui ne descend
-    /// pas, elle s'étale de côté.
-    pub const TIROIR: Shadow = Shadow { offset: [0, 0], blur: 24, spread: 0, color: Color32::from_black_alpha(140) };
+    pub use crate::theme::ombres_courantes::*;
 }
 
 /// Les polices au-delà du corps d'egui (Ubuntu Light).
@@ -191,7 +125,7 @@ mod tests {
     /// couleur — et le hachage des pseudos aussi.
     #[test]
     fn la_palette_egui_suit_la_base() {
-        for ((nom, ici), (nom_base, base)) in couleur::NOMMEES.iter().zip(ki_ui_base::couleur::NOMMEES) {
+        for ((nom, ici), (nom_base, base)) in couleur::NOMMEES().iter().zip(ki_ui_base::couleur::NOMMEES) {
             assert_eq!(*nom, nom_base);
             assert_eq!(ici.to_array(), [base.r, base.g, base.b, base.a], "{nom}");
         }
@@ -199,7 +133,7 @@ mod tests {
             let base = ki_ui_base::couleur::pour_pseudo(nom);
             assert_eq!(couleur::pour_pseudo(nom), Color32::from_rgb(base.r, base.g, base.b));
         }
-        assert_eq!(couleur::SERIES[0], couleur::ACCENT);
+        assert_eq!(couleur::SERIES()[0], couleur::ACCENT());
         assert_eq!(espace::M, 8.0);
         assert_eq!(rayon::XL, 12);
     }

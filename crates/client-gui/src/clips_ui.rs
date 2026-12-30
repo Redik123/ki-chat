@@ -353,7 +353,7 @@ impl KiApp {
                 ui.horizontal(|ui| {
                     match &etat {
                         Some(e) => {
-                            ui::status_dot(ui, DANGER, "enregistreur en marche", 10.0);
+                            ui::status_dot(ui, DANGER(), "enregistreur en marche", 10.0);
                             ui.label(
                                 Texte::Libelle.riche(ui, format!(
                                     "{:.0} s en mémoire · {:.0} Mo · {} · {}",
@@ -365,7 +365,7 @@ impl KiApp {
                             }
                         }
                         None => {
-                            ui::status_dot(ui, TEXT_FAINT, "enregistreur éteint", 10.0);
+                            ui::status_dot(ui, TEXT_FAINT(), "enregistreur éteint", 10.0);
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -410,7 +410,7 @@ impl KiApp {
                             } else {
                                 "aucun clip pour l'instant — lance l'enregistreur, joue, et appuie sur la touche"
                             })
-                            .color(TEXT_DIM),
+                            .color(TEXT_DIM()),
                         );
                         return;
                     }
@@ -426,7 +426,7 @@ impl KiApp {
                             if ui.is_rect_visible(rect) {
                                 let painter = ui.painter();
                                 let image = egui::Rect::from_min_size(rect.min, Vec2::new(LARGEUR, HAUTEUR_IMAGE));
-                                painter.rect_filled(image, egui::CornerRadius::same(rayon::M), theme::BG_DEEP);
+                                painter.rect_filled(image, egui::CornerRadius::same(rayon::M), theme::BG_DEEP());
                                 match vignettes.get(&c.chemin) {
                                     Some(Some(t)) => {
                                         let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
@@ -437,27 +437,27 @@ impl KiApp {
                                             painter,
                                             egui::Rect::from_center_size(image.center(), Vec2::splat(28.0)),
                                             Icon::Film,
-                                            TEXT_FAINT,
+                                            TEXT_FAINT(),
                                         );
                                     }
                                     None => {
-                                        ui::spinner(painter, image.center(), 8.0, ui.input(|i| i.time), TEXT_FAINT);
+                                        ui::spinner(painter, image.center(), 8.0, ui.input(|i| i.time), TEXT_FAINT());
                                     }
                                 }
                                 let centre = image.center();
-                                let fond = if r.hovered() { theme::alpha(ACCENT, 230) } else { Color32::from_black_alpha(140) };
+                                let fond = if r.hovered() { theme::alpha(ACCENT(), 230) } else { Color32::from_black_alpha(140) };
                                 painter.circle_filled(centre, 18.0, fond);
                                 icons::draw(
                                     painter,
                                     egui::Rect::from_center_size(centre + Vec2::new(2.0, 0.0), Vec2::splat(18.0)),
                                     Icon::Play,
-                                    TEXT,
+                                    TEXT(),
                                 );
                                 if r.hovered() {
                                     painter.rect_stroke(
                                         image,
                                         egui::CornerRadius::same(rayon::M),
-                                        egui::Stroke::new(1.0_f32, theme::alpha(ACCENT, 160)),
+                                        egui::Stroke::new(1.0_f32, theme::alpha(ACCENT(), 160)),
                                         egui::StrokeKind::Inside,
                                     );
                                 }
@@ -467,7 +467,7 @@ impl KiApp {
                                     egui::Align2::LEFT_TOP,
                                     nom,
                                     egui::FontId::proportional(texte::COURANT),
-                                    TEXT,
+                                    TEXT(),
                                 );
                                 let date = chrono::DateTime::<chrono::Local>::from(c.modifie).format("%d/%m %H:%M");
                                 painter.text(
@@ -475,7 +475,7 @@ impl KiApp {
                                     egui::Align2::LEFT_TOP,
                                     format!("{date} · {}", clips::taille_lisible(c.taille)),
                                     egui::FontId::proportional(texte::PETIT),
-                                    TEXT_FAINT,
+                                    TEXT_FAINT(),
                                 );
                             }
                             let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -986,7 +986,7 @@ impl KiApp {
         ui.horizontal(|ui| {
             let capture = self.ptt.as_ref().is_some_and(|p| p.en_capture());
             if capture {
-                ui.label(RichText::new("appuie sur ta combinaison…").color(ACCENT));
+                ui.label(RichText::new("appuie sur ta combinaison…").color(ACCENT()));
                 if ui::Bouton::new("Annuler").icone(Icon::Close).show(ui).clicked() {
                     if let Some(p) = &self.ptt {
                         p.capturer(false);
@@ -1029,7 +1029,7 @@ impl KiApp {
         ui::field_label(ui, "Qualité");
         egui::ComboBox::from_id_salt("clips_qualite")
             .width(300.0)
-            .selected_text(RichText::new(self.clips.reglages.qualite.label()).color(TEXT))
+            .selected_text(RichText::new(self.clips.reglages.qualite.label()).color(TEXT()))
             .show_ui(ui, |ui| {
                 for q in clips::Qualite::TOUTES {
                     ui.selectable_value(&mut self.clips.reglages.qualite, q, q.label());
@@ -1052,7 +1052,7 @@ impl KiApp {
         let libelle = clips_libelle_source(&self.clips.reglages.source, &self.diffusion.sources);
         egui::ComboBox::from_id_salt("clips_source")
             .width(360.0)
-            .selected_text(RichText::new(libelle).color(TEXT))
+            .selected_text(RichText::new(libelle).color(TEXT()))
             .show_ui(ui, |ui| {
                 ui.selectable_value(
                     &mut self.clips.reglages.source,

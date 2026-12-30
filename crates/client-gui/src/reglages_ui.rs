@@ -130,22 +130,22 @@ fn ligne_d_onglet(ui: &mut egui::Ui, icone: Icon, libelle: &str, ouvert: bool, r
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let fond = if ouvert {
-            theme::alpha(theme::ACCENT, 28)
+            theme::alpha(theme::ACCENT(), 28)
         } else if reponse.hovered() {
-            theme::BG_HOVER
+            theme::BG_HOVER()
         } else {
             egui::Color32::TRANSPARENT
         };
         painter.rect_filled(rect, egui::CornerRadius::same(ki_ui::jetons::rayon::M), fond);
         if ouvert {
             let trait_ = egui::Rect::from_min_size(rect.left_top() + egui::vec2(0.0, 8.0), egui::vec2(3.0, rect.height() - 16.0));
-            painter.rect_filled(trait_, egui::CornerRadius::same(2), theme::ACCENT);
+            painter.rect_filled(trait_, egui::CornerRadius::same(2), theme::ACCENT());
         }
-        let couleur = if ouvert || reponse.hovered() { TEXT } else { TEXT_DIM };
+        let couleur = if ouvert || reponse.hovered() { TEXT() } else { TEXT_DIM() };
         // En rail, l'icône seule, au milieu ; le libellé passe en bulle.
         let x = if rail { rect.center().x } else { rect.left() + 22.0 };
         let case = egui::Rect::from_center_size(egui::pos2(x, rect.center().y), egui::Vec2::splat(18.0));
-        crate::icons::draw(painter, case, icone, if ouvert { theme::ACCENT } else { couleur });
+        crate::icons::draw(painter, case, icone, if ouvert { theme::ACCENT() } else { couleur });
         if !rail {
             painter.text(
                 egui::pos2(rect.left() + 42.0, rect.center().y),
@@ -258,14 +258,14 @@ impl KiApp {
         let mut ouvrir = None;
         let mut change = false;
         let (mut apply, mut restart) = (false, false);
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE())).show(ui, |ui| {
             // Une page étroite — demi-écran de portable — garde la place pour
             // le contenu : les onglets s'y rangent en rail d'icônes.
             let rail = ui.available_width() < 640.0;
             egui::Panel::left("reglages-onglets")
                 .resizable(false)
                 .exact_size(if rail { RAIL } else { COLONNE })
-                .frame(egui::Frame::NONE.fill(theme::BG_SIDE).inner_margin(marge::symetrique(
+                .frame(egui::Frame::NONE.fill(theme::BG_SIDE()).inner_margin(marge::symetrique(
                     if rail { espace::XS } else { espace::M },
                     espace::XL,
                 )))
@@ -565,7 +565,7 @@ impl KiApp {
                         ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, quoi));
                         ui.label(
                             RichText::new(combien.to_string())
-                                .color(if combien == 0 { SPEAK } else { DANGER })
+                                .color(if combien == 0 { SPEAK() } else { DANGER() })
                                 .monospace()
                                 .size(texte::PETIT),
                         );
@@ -801,7 +801,7 @@ impl KiApp {
                 };
                 egui::ComboBox::from_id_salt("bitrate")
                     .width(150.0)
-                    .selected_text(RichText::new(selected).color(TEXT))
+                    .selected_text(RichText::new(selected).color(TEXT()))
                     .show_ui(ui, |ui| {
                         if ui.selectable_label(self.audio.bitrate == 0, "Auto").clicked() {
                             self.audio.bitrate = 0;
@@ -846,7 +846,7 @@ impl KiApp {
                 egui::ComboBox::from_id_salt("dred_mode")
                     .width(150.0)
                     .selected_text(
-                        RichText::new(dred_label(self.audio.dred_mode)).color(TEXT),
+                        RichText::new(dred_label(self.audio.dred_mode)).color(TEXT()),
                     )
                     .show_ui(ui, |ui| {
                         for mode in [1u8, 0, 2] {
@@ -884,7 +884,7 @@ impl KiApp {
                 egui::ComboBox::from_id_salt("jitter")
                     .width(150.0)
                     .selected_text(
-                        RichText::new(jitter_label(self.audio.jitter_frames)).color(TEXT),
+                        RichText::new(jitter_label(self.audio.jitter_frames)).color(TEXT()),
                     )
                     .show_ui(ui, |ui| {
                         for frames in [0usize, 2, 3, 4, 6, 8] {
@@ -1027,7 +1027,7 @@ impl KiApp {
                         Some(r) => format!("lié : {riot} · {r}"),
                         None => format!("lié : {riot}"),
                     };
-                    ui.label(RichText::new(texte).color(TEXT_DIM));
+                    ui.label(RichText::new(texte).color(TEXT_DIM()));
                     ui::hint(
                         ui,
                         "le serveur garde ton rang, tes derniers RR et tes derniers matchs — ta ligne seulement — et les montre aux membres au clic droit sur ton pseudo.",
@@ -1094,7 +1094,7 @@ impl KiApp {
                 }
             }
             if let Some((ok, message)) = &self.donnees_valo.riot_message {
-                let teinte = if *ok { TEXT_DIM } else { DANGER };
+                let teinte = if *ok { TEXT_DIM() } else { DANGER() };
                 ui.label(RichText::new(message).color(teinte).size(texte::PETIT));
             }
 
@@ -1343,7 +1343,7 @@ impl KiApp {
                     } else {
                         0.0
                     };
-                    ui::meter(ui, ratio, Vec2::new(ui.available_width(), 8.0), theme::ACCENT);
+                    ui::meter(ui, ratio, Vec2::new(ui.available_width(), 8.0), theme::ACCENT());
                     ui::hint(
                         ui,
                         format!("{:.1} Mo sur {:.1} Mo", megabytes(done), megabytes(total)),

@@ -331,9 +331,9 @@ const LIBELLES_AUDIT: &[(&str, &str)] = &[
 pub(crate) fn audit_tone(action: &str) -> egui::Color32 {
     match action {
         "member.kick" | "member.ban" | "fichiers.delete" | "message.delete" | "channel.delete" | "role.delete"
-        | "porte.kick" | "diag.suppression" => DANGER,
-        "invite.create" | "invite.use" | "porte.open" | "porte.accept" => ACCENT,
-        _ => TEXT_DIM,
+        | "porte.kick" | "diag.suppression" => DANGER(),
+        "invite.create" | "invite.use" | "porte.open" | "porte.accept" => ACCENT(),
+        _ => TEXT_DIM(),
     }
 }
 
@@ -928,7 +928,7 @@ impl KiApp {
                 ui::hint(ui, format!("sur les {} dernières secondes", r.periode_s));
             });
             ui.add_space(espace::XS);
-            graphes::debits(ui, &r.historique, r.periode_s, 76.0, (INFO, ACCENT), debit_lisible);
+            graphes::debits(ui, &r.historique, r.periode_s, 76.0, (INFO(), ACCENT()), debit_lisible);
             ui.add_space(espace::XS);
             let fenetre = if r.fenetre_s < 60 {
                 format!("{} s", r.fenetre_s)
@@ -1132,7 +1132,7 @@ impl KiApp {
                     for v in [d.joueurs, d.sessions, d.reouvertures, d.famines, d.erreurs] {
                         ui.label(dim(ui, v.to_string()));
                     }
-                    let teinte = if d.crashs > 0 { DANGER } else { TEXT_DIM };
+                    let teinte = if d.crashs > 0 { DANGER() } else { TEXT_DIM() };
                     ui.label(RichText::new(d.crashs.to_string()).color(teinte).size(texte::COURANT));
                     ui.label(dim(ui, format!("{} Ko", d.taille_ko)));
                     ui.end_row();
@@ -1330,7 +1330,7 @@ impl KiApp {
                     ui,
                     if ch.kind == ChannelKind::Voice { Icon::Volume } else { Icon::Hash },
                     13.0,
-                    TEXT_DIM,
+                    TEXT_DIM(),
                 );
                 ui.label(Texte::Corps.riche(ui, &ch.name));
                 if ch.allowed_roles.is_some() {
@@ -1369,7 +1369,7 @@ impl KiApp {
                     // puisse être arrêté à la porte.
                     if ch.kind == ChannelKind::Voice {
                         let quoi = if ch.locked { "Changer le verrou" } else { "Verrouiller" };
-                        let teinte = ch.locked.then_some(WARN);
+                        let teinte = ch.locked.then_some(WARN());
                         if ui::Bouton::icone_seule(Icon::Key).cote(24.0).couleur_si(teinte).bulle(quoi).show(ui).clicked() {
                             self.admin.verrou = match self.admin.verrou.take() {
                                 Some(v) if v.channel == ch.id => None,
@@ -1381,7 +1381,7 @@ impl KiApp {
                             };
                         }
                         let quoi = if ch.debit_hd.is_some() { "Changer le salon HD" } else { "Passer en HD" };
-                        let teinte = ch.debit_hd.is_some().then_some(ACCENT);
+                        let teinte = ch.debit_hd.is_some().then_some(ACCENT());
                         if ui::Bouton::icone_seule(Icon::Headphones).cote(24.0).couleur_si(teinte).bulle(quoi).show(ui).clicked() {
                             self.admin.hd = match self.admin.hd.take() {
                                 Some((salon, _)) if salon == ch.id => None,
@@ -1616,7 +1616,7 @@ impl KiApp {
             self.admin.role = Some(RoleDraft {
                 id: None,
                 name: String::new(),
-                color: ACCENT,
+                color: ACCENT(),
                 colored: true,
                 // Par défaut tout en bas : le premier rang libre au-dessus
                 // d'@everyone, comme dans Discord. Il naissait juste sous son
@@ -1798,10 +1798,10 @@ impl KiApp {
 
         if let Some(code) = self.admin.derniere_invitation.clone() {
             ui.add_space(espace::M);
-            ui::encart(ui, ACCENT, |ui| {
+            ui::encart(ui, ACCENT(), |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(&code).color(ACCENT).strong().monospace().size(texte::TITRE),
+                            RichText::new(&code).color(ACCENT()).strong().monospace().size(texte::TITRE),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui::Bouton::icone_seule(Icon::Copy).bulle("Copier « serveur + code »").show(ui)
@@ -1828,7 +1828,7 @@ impl KiApp {
             ui::group_title(ui, Icon::Key, "Codes émis");
             for invite in &invites {
                 ui.horizontal(|ui| {
-                    let color = if invite.revoked { TEXT_FAINT } else { TEXT_DIM };
+                    let color = if invite.revoked { TEXT_FAINT() } else { TEXT_DIM() };
                     let mut code = RichText::new(&invite.code).color(color).monospace().size(texte::CORPS);
                     if invite.revoked {
                         code = code.strikethrough();
@@ -1893,7 +1893,7 @@ impl KiApp {
             ui.horizontal(|ui| {
                 let photo = self.avatars.get(&account.user_id);
                 ui::Avatar::new(&account.username, 26.0).photo(photo.map(|(_, t)| t)).show(ui);
-                let dot = if account.online { SPEAK } else { theme::BORDER };
+                let dot = if account.online { SPEAK() } else { theme::BORDER() };
                 ui::status_dot(ui, dot, "", 8.0);
 
                 // La couleur du compte vient de son rôle le mieux classé,
@@ -1913,7 +1913,7 @@ impl KiApp {
                 }
                 ui.label(name);
                 if account.admin {
-                    ui::glyph(ui, Icon::Crown, 13.0, ACCENT);
+                    ui::glyph(ui, Icon::Crown, 13.0, ACCENT());
                 }
                 for role in self.session.roles.iter().filter(|r| account.roles.contains(&r.id)) {
                     ui.label(
@@ -2062,7 +2062,7 @@ impl KiApp {
                     egui::TextEdit::singleline(&mut self.admin.reset_mot_de_passe)
                         .password(true)
                         .margin(marge::symetrique(espace::L, espace::M))
-                        .background_color(theme::BG_DEEP)
+                        .background_color(theme::BG_DEEP())
                         .desired_width(170.0),
                 );
                 menu_edition(&champ, &mut self.admin.reset_mot_de_passe, true);

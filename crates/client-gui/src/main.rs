@@ -1477,7 +1477,7 @@ impl KiApp {
             let cx = instantane.contexte();
             let (valo, boutique) = (&mut self.valo, &mut self.boutique);
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(theme::BG_BASE).inner_margin(marge::egale(espace::XL)))
+                .frame(egui::Frame::NONE.fill(theme::BG_BASE()).inner_margin(marge::egale(espace::XL)))
                 .show(ui, |ui| valo.centre(ui, &cx, instantane.fiche.as_ref(), boutique))
                 .inner
         };
@@ -1763,7 +1763,7 @@ impl KiApp {
                         "La croix ne quitte pas ki-chat : il continue à côté de l'horloge, \
                          et tu reçois toujours les messages, les sons, les pokes et le vocal.",
                     )
-                    .color(TEXT),
+                    .color(TEXT()),
                 );
                 ui::hint(
                     ui,
@@ -1951,7 +1951,7 @@ impl KiApp {
 
     /// Ma couleur de membre : celle de mes traits sur la carte.
     fn ma_couleur(&self) -> egui::Color32 {
-        self.session.members.iter().find(|m| Some(m.user_id) == self.session.my_id).map_or(ACCENT, couleur_de_membre)
+        self.session.members.iter().find(|m| Some(m.user_id) == self.session.my_id).map_or(ACCENT(), couleur_de_membre)
     }
 
     /// La carte tactique, côté logique — qui tourne aussi fenêtre réduite :

@@ -169,7 +169,7 @@ impl KiApp {
             EtatEssai::Enregistre(avancement) => {
                 ui.ctx().request_repaint_after(Duration::from_millis(50));
                 ui.horizontal(|ui| {
-                    ui::meter(ui, avancement, Vec2::new(150.0, 8.0), DANGER);
+                    ui::meter(ui, avancement, Vec2::new(150.0, 8.0), DANGER());
                     let reste = ((1.0 - avancement) * ESSAI_SECONDES as f32).ceil().max(1.0);
                     ui.label(
                         Texte::Libelle.riche(ui, format!("parle comme en partie… {reste:.0} s")),
@@ -193,7 +193,7 @@ impl KiApp {
                                 if ui::Bouton::new(libelle).icone(Icon::Pause).show(ui).clicked() {
                                     geste = Some(Geste::Arreter);
                                 }
-                                ui::meter(ui, avancement, Vec2::new(60.0, 6.0), ACCENT);
+                                ui::meter(ui, avancement, Vec2::new(60.0, 6.0), ACCENT());
                             }
                             _ => {
                                 if ui::Bouton::new(libelle).icone(Icon::Play).show(ui).clicked() {
@@ -264,11 +264,11 @@ impl KiApp {
         courbe_de_voix(ui, &brute.ecarts_db(), &envoyee.ecarts_db());
         let (presence, graves) = (envoyee.presence_db(), envoyee.graves_db());
         let (mot, couleur) = if presence >= CLAIRE_DB {
-            ("claire", SPEAK)
+            ("claire", SPEAK())
         } else if presence >= SOURDE_DB {
-            ("un peu sourde", WARN)
+            ("un peu sourde", WARN())
         } else {
-            ("étouffée", DANGER)
+            ("étouffée", DANGER())
         };
         ui.horizontal_wrapped(|ui| {
             ui.label(Texte::Libelle.riche(ui, "Ta voix chez les autres :"));
@@ -391,7 +391,7 @@ impl KiApp {
             Some((start, peak)) => {
                 let progression = (start.elapsed().as_secs_f32() / 5.0).min(1.0);
                 ui.horizontal(|ui| {
-                    ui::meter(ui, progression, Vec2::new(150.0, 8.0), ACCENT);
+                    ui::meter(ui, progression, Vec2::new(150.0, 8.0), ACCENT());
                     ui.label(
                         Texte::Libelle.riche(ui, format!("chut… ambiance {:.1} %", peak * 100.0)),
                     );
@@ -416,39 +416,39 @@ fn courbe_de_voix(ui: &mut egui::Ui, brute: &[f32; NB_TIERS], envoyee: &[f32; NB
     let (dmin, dmax) = (-24.0f32, 12.0f32);
     let x = |f: f32| rect.left() + (f.log10() - fmin) / (fmax - fmin) * rect.width();
     let y = |db: f32| rect.bottom() - (db.clamp(dmin, dmax) - dmin) / (dmax - dmin) * rect.height();
-    p.rect_filled(rect, 8.0, theme::BG_DEEP);
+    p.rect_filled(rect, 8.0, theme::BG_DEEP());
     let police = egui::FontId::proportional(texte::MINUSCULE);
     p.rect_filled(
         egui::Rect::from_x_y_ranges(x(2_000.0)..=x(6_300.0), rect.y_range()),
         0.0,
-        theme::alpha(ACCENT, 12),
+        theme::alpha(ACCENT(), 12),
     );
     p.text(
         Pos2::new((x(2_000.0) + x(6_300.0)) / 2.0, rect.top() + 3.0),
         egui::Align2::CENTER_TOP,
         "aigus",
         police.clone(),
-        TEXT_FAINT,
+        TEXT_FAINT(),
     );
     let grille = theme::alpha(Color32::WHITE, 14);
     for (f, texte) in [(100.0, "100"), (1_000.0, "1k"), (10_000.0, "10k")] {
         p.line_segment([Pos2::new(x(f), rect.top()), Pos2::new(x(f), rect.bottom())], Stroke::new(1.0_f32, grille));
-        p.text(Pos2::new(x(f) + 3.0, rect.bottom() - 3.0), egui::Align2::LEFT_BOTTOM, texte, police.clone(), TEXT_FAINT);
+        p.text(Pos2::new(x(f) + 3.0, rect.bottom() - 3.0), egui::Align2::LEFT_BOTTOM, texte, police.clone(), TEXT_FAINT());
     }
     for db in [-12.0f32, 6.0] {
         p.line_segment([Pos2::new(rect.left(), y(db)), Pos2::new(rect.right(), y(db))], Stroke::new(1.0_f32, grille));
-        p.text(Pos2::new(rect.left() + 4.0, y(db) - 1.0), egui::Align2::LEFT_BOTTOM, format!("{db:+.0}"), police.clone(), TEXT_FAINT);
+        p.text(Pos2::new(rect.left() + 4.0, y(db) - 1.0), egui::Align2::LEFT_BOTTOM, format!("{db:+.0}"), police.clone(), TEXT_FAINT());
     }
     p.line_segment(
         [Pos2::new(rect.left(), y(0.0)), Pos2::new(rect.right(), y(0.0))],
         Stroke::new(1.0_f32, theme::alpha(Color32::WHITE, 50)),
     );
-    p.text(Pos2::new(rect.right() - 4.0, y(0.0) - 1.0), egui::Align2::RIGHT_BOTTOM, "voix moyenne", police, TEXT_FAINT);
+    p.text(Pos2::new(rect.right() - 4.0, y(0.0) - 1.0), egui::Align2::RIGHT_BOTTOM, "voix moyenne", police, TEXT_FAINT());
     let points = |ecarts: &[f32; NB_TIERS]| -> Vec<Pos2> {
         TIERS.iter().zip(ecarts).map(|(&f, &db)| Pos2::new(x(f), y(db))).collect()
     };
-    p.add(egui::Shape::line(points(brute), Stroke::new(1.5_f32, theme::alpha(INFO, 200))));
-    p.add(egui::Shape::line(points(envoyee), Stroke::new(2.0_f32, ACCENT)));
+    p.add(egui::Shape::line(points(brute), Stroke::new(1.5_f32, theme::alpha(INFO(), 200))));
+    p.add(egui::Shape::line(points(envoyee), Stroke::new(2.0_f32, ACCENT())));
     ui.horizontal_wrapped(|ui| {
         ui.label(Texte::Aide.riche_ton(ui, Ton::Info, "— ton micro brut"));
         ui.label(Texte::Aide.riche_ton(ui, Ton::Accent, "— ce que les autres entendent"));
@@ -534,15 +534,15 @@ impl KiApp {
 /// Le volume de sa voix dans l'essai, en mots, et ce qu'il y a à savoir.
 fn volume_en_mots(ui: &mut egui::Ui, ecart_db: f32) {
     let (mot, couleur) = if ecart_db < -30.0 {
-        ("presque rien", DANGER)
+        ("presque rien", DANGER())
     } else if ecart_db < -12.0 {
-        ("très bas", DANGER)
+        ("très bas", DANGER())
     } else if ecart_db < -5.0 {
-        ("un peu bas", WARN)
+        ("un peu bas", WARN())
     } else if ecart_db <= 4.0 {
-        ("bon", SPEAK)
+        ("bon", SPEAK())
     } else {
-        ("fort", WARN)
+        ("fort", WARN())
     };
     ui.horizontal_wrapped(|ui| {
         ui.label(Texte::Libelle.riche(ui, "Le volume de ta voix chez les autres :"));
@@ -577,7 +577,7 @@ pub(crate) fn combo_peripherique(
     egui::ComboBox::from_id_salt(id)
         .width(largeur)
         .selected_text(
-            RichText::new(choix.clone().unwrap_or_else(|| "Défaut du système".into())).color(TEXT),
+            RichText::new(choix.clone().unwrap_or_else(|| "Défaut du système".into())).color(TEXT()),
         )
         .show_ui(ui, |ui| {
             if ui.selectable_label(choix.is_none(), "Défaut du système").clicked() {

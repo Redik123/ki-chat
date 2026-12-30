@@ -250,26 +250,26 @@ pub(crate) fn proposer_commandes(mots: &str, commandes: &[(Action, Option<String
 fn ligne(ui: &egui::Ui, rect: Rect, e: &Entree, choisie: bool) {
     let p = ui.painter();
     if choisie {
-        p.rect_filled(rect, CornerRadius::same(rayon::M), c::BG_ACTIVE);
+        p.rect_filled(rect, CornerRadius::same(rayon::M), c::BG_ACTIVE());
     }
     let centre = rect.center().y;
     let signe = Rect::from_center_size(pos2(rect.left() + espace::S + 9.0, centre), egui::Vec2::splat(16.0));
     let couleur = match e.signe {
         Signe::Texte => {
-            icons::draw(p, signe, Icon::Hash, c::TEXT_FAINT);
-            c::TEXT
+            icons::draw(p, signe, Icon::Hash, c::TEXT_FAINT());
+            c::TEXT()
         }
         Signe::Vocal => {
-            icons::draw(p, signe, Icon::Volume, c::TEXT_FAINT);
-            c::TEXT
+            icons::draw(p, signe, Icon::Volume, c::TEXT_FAINT());
+            c::TEXT()
         }
         Signe::Membre { couleur, en_ligne } => {
-            p.circle_filled(signe.center(), 4.0, if en_ligne { c::ACCENT } else { c::TEXT_FAINT });
+            p.circle_filled(signe.center(), 4.0, if en_ligne { c::ACCENT() } else { c::TEXT_FAINT() });
             couleur
         }
         Signe::Commande => {
-            icons::draw(p, signe, Icon::ChevronRight, c::TEXT_FAINT);
-            c::TEXT
+            icons::draw(p, signe, Icon::ChevronRight, c::TEXT_FAINT());
+            c::TEXT()
         }
     };
     let gauche = signe.right() + espace::S;
@@ -279,7 +279,7 @@ fn ligne(ui: &egui::Ui, rect: Rect, e: &Entree, choisie: bool) {
         Align2::RIGHT_CENTER,
         &e.detail,
         FontId::proportional(texte::PETIT),
-        c::TEXT_DIM,
+        c::TEXT_DIM(),
     );
 }
 
@@ -392,7 +392,7 @@ impl KiApp {
                     Align2::LEFT_CENTER,
                     if en_commandes { "aucune commande de ce nom" } else { "rien de ce nom" },
                     FontId::proportional(texte::COURANT),
-                    c::TEXT_DIM,
+                    c::TEXT_DIM(),
                 );
             }
             ui.add_space(espace::S);

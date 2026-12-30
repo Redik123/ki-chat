@@ -343,7 +343,7 @@ impl eframe::App for Banc {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        ui.painter().rect_filled(ctx.content_rect(), 0.0, ki_ui::jetons::couleur::BG_BASE);
+        ui.painter().rect_filled(ctx.content_rect(), 0.0, ki_ui::jetons::couleur::BG_BASE());
         let plans = &self.plans;
         let choisi = self.tactique.choisi(plans);
         let minimap = choisi.and_then(|p| self.minimaps.get(&p.nom)).filter(|_| !self.sans_minimap);

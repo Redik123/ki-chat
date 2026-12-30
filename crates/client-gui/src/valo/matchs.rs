@@ -82,10 +82,10 @@ impl Issue {
 
     fn teinte(self) -> Color32 {
         match self {
-            Issue::Victoire => SPEAK,
-            Issue::Defaite => DANGER,
-            Issue::Nul => TEXT_DIM,
-            Issue::FaceAFace => theme::INFO,
+            Issue::Victoire => SPEAK(),
+            Issue::Defaite => DANGER(),
+            Issue::Nul => TEXT_DIM(),
+            Issue::FaceAFace => theme::INFO(),
         }
     }
 }
@@ -252,8 +252,8 @@ pub(super) fn carte_de_partie(ui: &mut Ui, p: &Partie, cx: &Contexte<'_>, noms: 
     let (issue, score) = p.issue();
     let marge = egui::Margin { left: 0, right: espace::L as i8, top: espace::M as i8, bottom: espace::M as i8 };
     let cadre = egui::Frame::NONE
-        .fill(theme::BG_RAISED)
-        .stroke(egui::Stroke::new(1.0, theme::BORDER_SOFT))
+        .fill(theme::BG_RAISED())
+        .stroke(egui::Stroke::new(1.0, theme::BORDER_SOFT()))
         .corner_radius(egui::CornerRadius::same(rayon::XL))
         .inner_margin(marge)
         .show(ui, |ui| {
@@ -282,7 +282,7 @@ pub(super) fn carte_de_partie(ui: &mut Ui, p: &Partie, cx: &Contexte<'_>, noms: 
             painter.rect_filled(zone, coins, Color32::from_black_alpha(80));
         }
         None => {
-            painter.rect_filled(zone, coins, theme::BG_DEEP);
+            painter.rect_filled(zone, coins, theme::BG_DEEP());
         }
     }
     let nom = if p.carte.is_empty() { "?".to_string() } else { p.carte.to_uppercase() };
@@ -353,9 +353,9 @@ pub(super) fn heure_de(ms: u64) -> String {
 /// entourée ; dans un face-à-face, un point dit de quel côté il était.
 fn pastille_de_joueur(ui: &mut Ui, j: &Joueur, cx: &Contexte<'_>, noms: &Annuaire, face_a_face: bool) -> Response {
     let moi = cx.moi == Some(j.user_id);
-    let bord = if moi { egui::Stroke::new(1.0, theme::alpha(ACCENT, 110)) } else { egui::Stroke::NONE };
+    let bord = if moi { egui::Stroke::new(1.0, theme::alpha(ACCENT(), 110)) } else { egui::Stroke::NONE };
     let cadre = egui::Frame::NONE
-        .fill(theme::BG_DEEP)
+        .fill(theme::BG_DEEP())
         .stroke(bord)
         .corner_radius(egui::CornerRadius::same(rayon::L))
         .inner_margin(ki_ui::jetons::marge::symetrique(espace::S, espace::XS))
@@ -369,7 +369,7 @@ fn pastille_de_joueur(ui: &mut Ui, j: &Joueur, cx: &Contexte<'_>, noms: &Annuair
                     }
                     None => {
                         let (rect, _) = ui.allocate_exact_size(Vec2::splat(PORTRAIT_PASTILLE), Sense::hover());
-                        ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::M), theme::BG_HOVER);
+                        ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::M), theme::BG_HOVER());
                     }
                 }
                 ui.vertical(|ui| {
@@ -396,7 +396,7 @@ fn pastille_de_joueur(ui: &mut Ui, j: &Joueur, cx: &Contexte<'_>, noms: &Annuair
                             ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, format!("{acs} ACS")));
                         }
                         if j.mvp {
-                            badge(ui, "MVP", theme::WARN);
+                            badge(ui, "MVP", theme::WARN());
                         }
                         for g in j.medailles.iter().take(2) {
                             let texte_ = if g.record { format!("{}★", nom_court(g.medaille)) } else { nom_court(g.medaille).to_string() };
@@ -500,9 +500,9 @@ impl PageValo {
                     RichText::new(format!("{victoires} – {defaites}"))
                         .font(police::moyenne(ui.ctx(), texte::KPI))
                         .color(match victoires.cmp(&defaites) {
-                            std::cmp::Ordering::Greater => SPEAK,
-                            std::cmp::Ordering::Less => DANGER,
-                            std::cmp::Ordering::Equal => TEXT,
+                            std::cmp::Ordering::Greater => SPEAK(),
+                            std::cmp::Ordering::Less => DANGER(),
+                            std::cmp::Ordering::Equal => TEXT(),
                         }),
                 );
                 ui.vertical(|ui| {

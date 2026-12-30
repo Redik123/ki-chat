@@ -212,10 +212,10 @@ impl PageValo {
             let b = l.b(periode);
             let moi = cx.moi == Some(f.user_id);
             let pale = l.sans_match(periode);
-            let texte_ = if pale { TEXT_FAINT } else { TEXT };
+            let texte_ = if pale { TEXT_FAINT() } else { TEXT() };
             match colonne {
                 Col::Place => {
-                    ui.label(RichText::new(format!("{}", i + 1)).color(if moi { ACCENT } else { TEXT_FAINT }).size(texte::PETIT));
+                    ui.label(RichText::new(format!("{}", i + 1)).color(if moi { ACCENT() } else { TEXT_FAINT() }).size(texte::PETIT));
                 }
                 Col::Membre => {
                     ui.spacing_mut().item_spacing.x = espace::S;
@@ -261,7 +261,7 @@ impl PageValo {
                         graphes::sparkline(ui, &valeurs, Vec2::new(60.0, 16.0), teinte)
                             .on_hover_text(format!("{somme} RR sur {}", pluriel(points.len() as u32, "classé")));
                     } else {
-                        cellule(ui, TIRET, TEXT_FAINT);
+                        cellule(ui, TIRET, TEXT_FAINT());
                     }
                 }
                 Col::Sept => {
@@ -274,7 +274,7 @@ impl PageValo {
                 }
                 Col::Forme => {
                     if l.bilan.forme.is_empty() {
-                        cellule(ui, TIRET, TEXT_FAINT);
+                        cellule(ui, TIRET, TEXT_FAINT());
                     } else {
                         graphes::bande_forme(ui, &l.bilan.forme, Vec2::new(7.0, 10.0), None)
                             .on_hover_text("les dix derniers classés, le plus récent à droite");
@@ -300,7 +300,7 @@ impl PageValo {
                 }
                 Col::Matchs => {
                     let matchs = if b.matchs > 0 { format!("{}", b.matchs) } else { TIRET.to_string() };
-                    cellule(ui, matchs, if pale { TEXT_FAINT } else { TEXT_DIM });
+                    cellule(ui, matchs, if pale { TEXT_FAINT() } else { TEXT_DIM() });
                 }
                 Col::Comparer => {
                     let mut coche = a_comparer.contains(&f.user_id);
@@ -360,7 +360,7 @@ pub(super) fn avatar(ui: &mut Ui, nom: &str, photo: Option<&egui::TextureHandle>
                 egui::Stroke::new(1.0, theme::alpha(theme::color_for(nom), 90)),
             );
         }
-        None => ui::paint_avatar(ui.painter(), rect, nom, false, None, theme::BG_RAISED),
+        None => ui::paint_avatar(ui.painter(), rect, nom, false, None, theme::BG_RAISED()),
     }
     reponse
 }

@@ -987,17 +987,17 @@ impl Peintre {
                 let lignes = self.lignes(s, 13.0, 80.0, 3);
                 let haut = 46.0 - (lignes.len() as f32 - 1.0) * 8.0;
                 for (i, l) in lignes.iter().enumerate() {
-                    self.texte(&mut toile, l, 13.0, milieu, haut + i as f32 * 16.0, rgb(theme::TEXT_DIM));
+                    self.texte(&mut toile, l, 13.0, milieu, haut + i as f32 * 16.0, rgb(theme::TEXT_DIM()));
                 }
             }
             Tuile::Membre { nom, avatar, rang, parle, muet, choisi } => {
                 if *choisi {
-                    toile.rect(0, 0, cote, cote, rgb(theme::BG_RAISED));
-                    toile.cadre(2, 2, cote - 2, cote - 2, 2, rgb(theme::TEXT_DIM));
+                    toile.rect(0, 0, cote, cote, rgb(theme::BG_RAISED()));
+                    toile.cadre(2, 2, cote - 2, cote - 2, 2, rgb(theme::TEXT_DIM()));
                 }
                 let (cx, cy, r) = (milieu, HAUT + 25.0, 21.0);
                 if *parle {
-                    toile.anneau(cx, cy, r + 4.5, 3.0, rgb(theme::SPEAK));
+                    toile.anneau(cx, cy, r + 4.5, 3.0, rgb(theme::SPEAK()));
                 }
                 let couleur = theme::color_for(nom);
                 let photo = match avatar {
@@ -1011,8 +1011,8 @@ impl Peintre {
                 match photo {
                     Some(v) => toile.vignette(cx, cy, r, v),
                     None => {
-                        toile.disque(cx, cy, r, rgb(theme::mix(theme::BG_RAISED, couleur, 0.22)));
-                        toile.anneau(cx, cy, r, 1.5, rgb(theme::mix(theme::BG_RAISED, couleur, 0.6)));
+                        toile.disque(cx, cy, r, rgb(theme::mix(theme::BG_RAISED(), couleur, 0.22)));
+                        toile.anneau(cx, cy, r, 1.5, rgb(theme::mix(theme::BG_RAISED(), couleur, 0.6)));
                         let initiale = nom
                             .chars()
                             .find(|c| c.is_alphanumeric())
@@ -1024,7 +1024,7 @@ impl Peintre {
                 if *muet {
                     let (mx, my) = (cx + r * 0.75, cy + r * 0.75);
                     toile.disque(mx, my, 8.5, self.fond);
-                    toile.disque(mx, my, 7.0, rgb(theme::DANGER));
+                    toile.disque(mx, my, 7.0, rgb(theme::DANGER()));
                     toile.trait_((mx - 3.5, my - 3.5), (mx + 3.5, my + 3.5), 2.0, [255, 255, 255]);
                 }
                 // Le logo du rang, petit, dans le coin : par-dessus la photo
@@ -1035,26 +1035,26 @@ impl Peintre {
                         None => complete = false,
                     }
                 }
-                let couleur_nom = if *muet { theme::TEXT_DIM } else { theme::TEXT };
+                let couleur_nom = if *muet { theme::TEXT_DIM() } else { theme::TEXT() };
                 self.ligne(&mut toile, nom, 13.5, BAS - 3.0, rgb(couleur_nom));
             }
             Tuile::Salon { nom, occupants } => {
-                self.icone(&mut toile, Icon::Volume, 20, milieu, HAUT + 11.0, rgb(theme::TEXT_FAINT));
+                self.icone(&mut toile, Icon::Volume, 20, milieu, HAUT + 11.0, rgb(theme::TEXT_FAINT()));
                 let lignes = self.lignes(nom, 14.0, 80.0, 2);
                 let haut = if lignes.len() > 1 { HAUT + 36.0 } else { HAUT + 43.0 };
                 for (i, l) in lignes.iter().enumerate() {
-                    self.texte(&mut toile, l, 14.0, milieu, haut + i as f32 * 15.0, rgb(theme::TEXT));
+                    self.texte(&mut toile, l, 14.0, milieu, haut + i as f32 * 15.0, rgb(theme::TEXT()));
                 }
                 let qui = match occupants {
                     0 => "vide".to_string(),
                     n => format!("{n} en vocal"),
                 };
-                let couleur = if *occupants > 0 { theme::SPEAK } else { theme::TEXT_FAINT };
+                let couleur = if *occupants > 0 { theme::SPEAK() } else { theme::TEXT_FAINT() };
                 self.ligne(&mut toile, &qui, 11.5, BAS, rgb(couleur));
             }
             Tuile::Bouton { icone, image, titre, detail, couleur, allume } => {
                 if *allume {
-                    toile.rect(0, 0, cote, cote, rgb(theme::BG_RAISED));
+                    toile.rect(0, 0, cote, cote, rgb(theme::BG_RAISED()));
                     toile.cadre(2, 2, cote - 2, cote - 2, 2, *couleur);
                 }
                 match image {
@@ -1076,38 +1076,38 @@ impl Peintre {
                                 }
                             }
                         }
-                        self.ligne(&mut toile, titre, 12.5, BAS - 13.0, rgb(theme::TEXT));
-                        self.ligne(&mut toile, detail, 10.5, BAS, rgb(theme::TEXT_DIM));
+                        self.ligne(&mut toile, titre, 12.5, BAS - 13.0, rgb(theme::TEXT()));
+                        self.ligne(&mut toile, detail, 10.5, BAS, rgb(theme::TEXT_DIM()));
                     }
                     None => {
                         if let Some(i) = icone {
                             self.icone(&mut toile, *i, 26, milieu, HAUT + 16.0, *couleur);
                         }
-                        self.ligne(&mut toile, titre, 14.0, BAS - 15.0, rgb(theme::TEXT));
-                        self.ligne(&mut toile, detail, 11.0, BAS, rgb(theme::TEXT_DIM));
+                        self.ligne(&mut toile, titre, 14.0, BAS - 15.0, rgb(theme::TEXT()));
+                        self.ligne(&mut toile, detail, 11.0, BAS, rgb(theme::TEXT_DIM()));
                     }
                 }
             }
             Tuile::Chiffre { titre, valeur, detail, couleur } => {
-                self.ligne(&mut toile, titre, 11.0, HAUT + 12.0, rgb(theme::TEXT_FAINT));
+                self.ligne(&mut toile, titre, 11.0, HAUT + 12.0, rgb(theme::TEXT_FAINT()));
                 self.ligne(&mut toile, valeur, 26.0, HAUT + 45.0, *couleur);
-                self.ligne(&mut toile, detail, 11.0, BAS, rgb(theme::TEXT_DIM));
+                self.ligne(&mut toile, detail, 11.0, BAS, rgb(theme::TEXT_DIM()));
             }
             Tuile::Forme { titre, resultats, detail } => {
-                self.ligne(&mut toile, titre, 11.0, HAUT + 12.0, rgb(theme::TEXT_FAINT));
+                self.ligne(&mut toile, titre, 11.0, HAUT + 12.0, rgb(theme::TEXT_FAINT()));
                 if resultats.is_empty() {
-                    self.ligne(&mut toile, "—", 26.0, HAUT + 45.0, rgb(theme::TEXT_FAINT));
+                    self.ligne(&mut toile, "—", 26.0, HAUT + 45.0, rgb(theme::TEXT_FAINT()));
                 }
                 for (i, r) in resultats.iter().take(10).enumerate() {
                     let (col, lig) = ((i % 5) as f32, (i / 5) as f32);
                     let c = match r {
-                        1 => theme::SPEAK,
-                        -1 => theme::DANGER,
-                        _ => theme::TEXT_FAINT,
+                        1 => theme::SPEAK(),
+                        -1 => theme::DANGER(),
+                        _ => theme::TEXT_FAINT(),
                     };
                     toile.disque(17.0 + col * 14.0, HAUT + 28.0 + lig * 15.0, 5.0, rgb(c));
                 }
-                self.ligne(&mut toile, detail, 11.0, BAS, rgb(theme::TEXT_DIM));
+                self.ligne(&mut toile, detail, 11.0, BAS, rgb(theme::TEXT_DIM()));
             }
             Tuile::Match { victoire, score, kda, agent } => {
                 if let Some(source) = agent {
@@ -1117,12 +1117,12 @@ impl Peintre {
                     }
                 }
                 let couleur = match victoire {
-                    Some(true) => theme::SPEAK,
-                    Some(false) => theme::DANGER,
-                    None => theme::TEXT_DIM,
+                    Some(true) => theme::SPEAK(),
+                    Some(false) => theme::DANGER(),
+                    None => theme::TEXT_DIM(),
                 };
                 self.ligne(&mut toile, score, 16.0, HAUT + 50.0, rgb(couleur));
-                self.ligne(&mut toile, kda, 12.0, BAS, rgb(theme::TEXT));
+                self.ligne(&mut toile, kda, 12.0, BAS, rgb(theme::TEXT()));
             }
         }
         (toile.rgb565(), complete)
@@ -1136,18 +1136,18 @@ impl Peintre {
         for (i, j) in jauges.iter().enumerate() {
             let y0 = i as i32 * 90;
             if i > 0 {
-                toile.rect(8, y0, l - 8, y0 + 1, rgb(theme::BG_RAISED));
+                toile.rect(8, y0, l - 8, y0 + 1, rgb(theme::BG_RAISED()));
             }
             let (titre, t) = self.ajuster(&j.titre, 11.5, l as f32 - 6.0);
-            self.texte(&mut toile, &titre, t, milieu, y0 as f32 + 27.0, rgb(theme::TEXT_FAINT));
+            self.texte(&mut toile, &titre, t, milieu, y0 as f32 + 27.0, rgb(theme::TEXT_FAINT()));
             let (valeur, t) = self.ajuster(&j.valeur, 17.0, l as f32 - 4.0);
-            let couleur = if j.actif { theme::TEXT } else { theme::TEXT_FAINT };
+            let couleur = if j.actif { theme::TEXT() } else { theme::TEXT_FAINT() };
             self.texte(&mut toile, &valeur, t, milieu, y0 as f32 + 53.0, rgb(couleur));
             if let Some(f) = j.fraction {
                 let (x0, x1, yb) = (9, l - 9, y0 + 64);
-                toile.rect(x0, yb, x1, yb + 4, rgb(theme::BG_RAISED));
+                toile.rect(x0, yb, x1, yb + 4, rgb(theme::BG_RAISED()));
                 let plein = x0 + ((x1 - x0) as f32 * f.clamp(0.0, 1.0)).round() as i32;
-                let couleur = if j.actif { self.accent } else { rgb(theme::TEXT_FAINT) };
+                let couleur = if j.actif { self.accent } else { rgb(theme::TEXT_FAINT()) };
                 toile.rect(x0, yb, plein, yb + 4, couleur);
             }
         }
@@ -1353,7 +1353,7 @@ mod tests {
         vocal.tuiles[6] = Tuile::Texte("personne d'autre ici".into());
 
         let rouge = [255, 70, 85];
-        let (vert, blanc) = (rgb(theme::SPEAK), rgb(theme::TEXT));
+        let (vert, blanc) = (rgb(theme::SPEAK()), rgb(theme::TEXT()));
         let chiffre = |titre: &str, valeur: &str, detail: &str, couleur| Tuile::Chiffre {
             titre: titre.into(),
             valeur: valeur.into(),
@@ -1399,7 +1399,7 @@ mod tests {
         clips.tuiles[0] = bouton(Icon::Film, None, "Clip !", "les 30 dernières s", violet, false);
         clips.tuiles[1] = bouton(Icon::Pause, None, "En marche", "toucher : arrêter", violet, true);
         clips.tuiles[2] = bouton(Icon::Sliders, None, "30 s", "durée du clip", violet, false);
-        clips.tuiles[3] = bouton(Icon::Send, None, "Partager", "au toucher", rgb(theme::SPEAK), false);
+        clips.tuiles[3] = bouton(Icon::Send, None, "Partager", "au toucher", rgb(theme::SPEAK()), false);
         for (i, m) in miniatures.iter().enumerate() {
             clips.tuiles[4 + i] =
                 bouton(Icon::Film, Some(Image::Fichier(m.clone())), "il y a 5 min", "VALORANT", violet, false);

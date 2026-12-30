@@ -142,29 +142,29 @@ fn text_styles() -> std::collections::BTreeMap<TextStyle, FontId> {
 pub fn allure() -> egui::Visuals {
     let mut v = if crate::theme::est_clair() { egui::Visuals::light() } else { egui::Visuals::dark() };
 
-    v.panel_fill = BG_BASE;
-    v.window_fill = BG_RAISED;
-    v.extreme_bg_color = BG_DEEP;
-    v.text_edit_bg_color = Some(BG_DEEP);
-    v.faint_bg_color = BG_GHOST;
-    v.code_bg_color = BG_DEEP;
+    v.panel_fill = BG_BASE();
+    v.window_fill = BG_RAISED();
+    v.extreme_bg_color = BG_DEEP();
+    v.text_edit_bg_color = Some(BG_DEEP());
+    v.faint_bg_color = BG_GHOST();
+    v.code_bg_color = BG_DEEP();
 
-    v.window_stroke = Stroke::new(1.0_f32, BORDER);
+    v.window_stroke = Stroke::new(1.0_f32, BORDER());
     v.window_corner_radius = CornerRadius::same(rayon::XL);
     v.menu_corner_radius = CornerRadius::same(rayon::XL);
-    v.window_shadow = ombre::LEVEE;
-    v.popup_shadow = ombre::MENU;
+    v.window_shadow = ombre::LEVEE();
+    v.popup_shadow = ombre::MENU();
 
     // Sert au surlignage du texte, au remplissage des curseurs, et au
     // contour du champ de saisie qui a le focus — d'où l'accent.
     v.selection = Selection {
-        bg_fill: translucide(ACCENT, 105),
-        stroke: Stroke::new(1.0_f32, ACCENT),
+        bg_fill: translucide(ACCENT(), 105),
+        stroke: Stroke::new(1.0_f32, ACCENT()),
     };
-    v.hyperlink_color = INFO;
-    v.error_fg_color = DANGER;
-    v.warn_fg_color = WARN;
-    v.weak_text_color = Some(TEXT_FAINT);
+    v.hyperlink_color = INFO();
+    v.error_fg_color = DANGER();
+    v.warn_fg_color = WARN();
+    v.weak_text_color = Some(TEXT_FAINT());
     v.slider_trailing_fill = true;
     v.handle_shape = HandleShape::Circle;
     v.striped = false;
@@ -177,43 +177,43 @@ pub fn allure() -> egui::Visuals {
 
     // Texte et traits « non interactifs » : labels, séparateurs.
     let w = &mut v.widgets.noninteractive;
-    w.bg_fill = BG_DEEP;
-    w.weak_bg_fill = BG_BASE;
-    w.bg_stroke = Stroke::new(1.0_f32, BORDER_SOFT);
-    w.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    w.bg_fill = BG_DEEP();
+    w.weak_bg_fill = BG_BASE();
+    w.bg_stroke = Stroke::new(1.0_f32, BORDER_SOFT());
+    w.fg_stroke = Stroke::new(1.0_f32, TEXT());
     w.corner_radius = radius;
     w.expansion = 0.0;
 
     // Boutons, combos, champs au repos.
     let w = &mut v.widgets.inactive;
-    w.bg_fill = BG_DEEP;
-    w.weak_bg_fill = BG_RAISED;
-    w.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    w.fg_stroke = Stroke::new(1.6_f32, TEXT_DIM);
+    w.bg_fill = BG_DEEP();
+    w.weak_bg_fill = BG_RAISED();
+    w.bg_stroke = Stroke::new(1.0_f32, BORDER());
+    w.fg_stroke = Stroke::new(1.6_f32, TEXT_DIM());
     w.corner_radius = radius;
     w.expansion = 0.0;
 
     let w = &mut v.widgets.hovered;
-    w.bg_fill = BG_ACTIVE;
-    w.weak_bg_fill = BG_HOVER;
-    w.bg_stroke = Stroke::new(1.0_f32, melanger(BORDER, ACCENT, 0.35));
-    w.fg_stroke = Stroke::new(1.8_f32, TEXT);
+    w.bg_fill = BG_ACTIVE();
+    w.weak_bg_fill = BG_HOVER();
+    w.bg_stroke = Stroke::new(1.0_f32, melanger(BORDER(), ACCENT(), 0.35));
+    w.fg_stroke = Stroke::new(1.8_f32, TEXT());
     w.corner_radius = radius;
     w.expansion = 1.0;
 
     let w = &mut v.widgets.active;
-    w.bg_fill = BG_ACTIVE;
-    w.weak_bg_fill = BG_ACTIVE;
-    w.bg_stroke = Stroke::new(1.0_f32, ACCENT);
-    w.fg_stroke = Stroke::new(1.8_f32, TEXT);
+    w.bg_fill = BG_ACTIVE();
+    w.weak_bg_fill = BG_ACTIVE();
+    w.bg_stroke = Stroke::new(1.0_f32, ACCENT());
+    w.fg_stroke = Stroke::new(1.8_f32, TEXT());
     w.corner_radius = radius;
     w.expansion = 0.0;
 
     let w = &mut v.widgets.open;
-    w.bg_fill = BG_DEEP;
-    w.weak_bg_fill = BG_HOVER;
-    w.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    w.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    w.bg_fill = BG_DEEP();
+    w.weak_bg_fill = BG_HOVER();
+    w.bg_stroke = Stroke::new(1.0_f32, BORDER());
+    w.fg_stroke = Stroke::new(1.0_f32, TEXT());
     w.corner_radius = radius;
 
     v
@@ -243,10 +243,10 @@ mod tests {
         ctx.run_ui(entree, |ui| {
             let ctx = ui.ctx();
             assert_eq!(ctx.theme(), egui::Theme::Dark);
-            assert_eq!(ctx.global_style().visuals.window_fill, BG_RAISED);
+            assert_eq!(ctx.global_style().visuals.window_fill, BG_RAISED());
             assert!(ctx.global_style().visuals.dark_mode);
         }).drop_without_applying_deltas();
         // Et même la case « clair » porte nos couleurs, au cas où.
-        assert_eq!(ctx.style_of(egui::Theme::Light).visuals.window_fill, BG_RAISED);
+        assert_eq!(ctx.style_of(egui::Theme::Light).visuals.window_fill, BG_RAISED());
     }
 }

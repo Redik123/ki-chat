@@ -232,9 +232,9 @@ impl eframe::App for Banc {
         let ouverte = &self.ouvertes[scene.fiche];
         let page = &mut self.page;
         let boutique = &mut self.boutique;
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE())).show(ui, |ui| {
             let colonne = Rect::from_min_size(ui.max_rect().min, Vec2::new(scene.largeur, ui.max_rect().height()));
-            ui.painter().rect_filled(colonne, 0.0, theme::BG_BASE);
+            ui.painter().rect_filled(colonne, 0.0, theme::BG_BASE());
             let mut dedans = ui.new_child(egui::UiBuilder::new().max_rect(colonne.shrink(espace::XL)));
             match scene.quoi {
                 Quoi::Accueil { .. } => {
@@ -292,7 +292,7 @@ impl eframe::App for Banc {
 /// est dessiné (le bas vide de la fenêtre en moins).
 fn ecrire_png(chemin: &std::path::Path, image: &egui::ColorImage, largeur: usize) -> anyhow::Result<()> {
     let [w, h] = image.size;
-    let fond = theme::BG_BASE;
+    let fond = theme::BG_BASE();
     let vide = |y: usize| (0..largeur).all(|x| image.pixels[y * w + x] == fond);
     let hauteur = (0..h).rev().find(|&y| !vide(y)).map_or(h, |y| (y + 24).min(h));
     let mut rgba = Vec::with_capacity(largeur * hauteur * 4);

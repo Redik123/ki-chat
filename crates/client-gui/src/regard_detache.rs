@@ -245,7 +245,7 @@ impl Etat {
                             egui::Align2::CENTER_CENTER,
                             "en attente de la première image…",
                             egui::FontId::proportional(texte::TITRE),
-                            TEXT_DIM,
+                            TEXT_DIM(),
                         );
                     }
                 }

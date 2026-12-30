@@ -321,7 +321,7 @@ impl eframe::App for Banc {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        ui.painter().rect_filled(ctx.content_rect(), 0.0, ki_ui::jetons::couleur::BG_BASE);
+        ui.painter().rect_filled(ctx.content_rect(), 0.0, ki_ui::jetons::couleur::BG_BASE());
         let qui = |id: UserId| cartes::Identite {
             nom: NOMS.get(id as usize).copied().unwrap_or("quelqu'un").to_string(),
             couleur: ki_ui::jetons::couleur::pour_pseudo(NOMS.get(id as usize).copied().unwrap_or("?")),

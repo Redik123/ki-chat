@@ -16,8 +16,14 @@ use super::*;
 use crate::icons::Icon;
 
 /// Les couleurs des deux membres comparés.
-const COULEUR_A: Color32 = theme::INFO;
-const COULEUR_B: Color32 = theme::WARN;
+#[allow(non_snake_case)]
+fn COULEUR_A() -> Color32 {
+    theme::INFO()
+}
+#[allow(non_snake_case)]
+fn COULEUR_B() -> Color32 {
+    theme::WARN()
+}
 const HAUTEUR_COURBES: f32 = 220.0;
 /// Assez de parties avec et sans l'autre pour les opposer.
 const ASSEZ_ENSEMBLE: u16 = 3;
@@ -149,7 +155,7 @@ impl PageValo {
         let Some(c) = choisi else { return };
         match (c.recue, &c.fiche) {
             (false, _) => {
-                ui.label(RichText::new("demande au serveur…").color(TEXT_DIM));
+                ui.label(RichText::new("demande au serveur…").color(TEXT_DIM()));
             }
             (true, None) => ui::hint(ui, format!("{} n'a pas encore de fiche.", c.username)),
             (true, Some(fiche)) => {
@@ -236,9 +242,9 @@ fn face_a_face(ui: &mut Ui, a: &Vue, b: &Vue) {
         let gauche = rect.left() + COLONNE_INTITULE + COLONNE_VALEUR;
         let droite = rect.right() - COLONNE_VALEUR;
         let titre = police::moyenne(ui.ctx(), texte::TITRE);
-        painter.text(Pos2::new(gauche, rect.center().y), egui::Align2::RIGHT_CENTER, a.username, titre.clone(), COULEUR_A);
-        painter.text(Pos2::new((gauche + droite) / 2.0, rect.center().y), egui::Align2::CENTER_CENTER, "contre", FontId::proportional(texte::PETIT), TEXT_FAINT);
-        painter.text(Pos2::new(droite, rect.center().y), egui::Align2::LEFT_CENTER, b.username, titre, COULEUR_B);
+        painter.text(Pos2::new(gauche, rect.center().y), egui::Align2::RIGHT_CENTER, a.username, titre.clone(), COULEUR_A());
+        painter.text(Pos2::new((gauche + droite) / 2.0, rect.center().y), egui::Align2::CENTER_CENTER, "contre", FontId::proportional(texte::PETIT), TEXT_FAINT());
+        painter.text(Pos2::new(droite, rect.center().y), egui::Align2::LEFT_CENTER, b.username, titre, COULEUR_B());
         ui.add_space(espace::XS);
         for d in &duels {
             ligne_de_duel(ui, d);
@@ -262,21 +268,21 @@ fn ligne_de_duel(ui: &mut Ui, d: &Duel) {
         if gagne {
             (police::moyenne(ui.ctx(), texte::COURANT), couleur)
         } else {
-            (FontId::proportional(texte::COURANT), TEXT_DIM)
+            (FontId::proportional(texte::COURANT), TEXT_DIM())
         }
     };
-    painter.text(Pos2::new(rect.left(), cy), egui::Align2::LEFT_CENTER, d.intitule, FontId::proportional(texte::PETIT), TEXT_FAINT);
+    painter.text(Pos2::new(rect.left(), cy), egui::Align2::LEFT_CENTER, d.intitule, FontId::proportional(texte::PETIT), TEXT_FAINT());
     let gauche = rect.left() + COLONNE_INTITULE + COLONNE_VALEUR;
     let droite = rect.right() - COLONNE_VALEUR;
-    let (police_a, couleur_a) = style(meilleur == Some(true), COULEUR_A);
-    let (police_b, couleur_b) = style(meilleur == Some(false), COULEUR_B);
+    let (police_a, couleur_a) = style(meilleur == Some(true), COULEUR_A());
+    let (police_b, couleur_b) = style(meilleur == Some(false), COULEUR_B());
     painter.text(Pos2::new(gauche - espace::M, cy), egui::Align2::RIGHT_CENTER, &d.texte_a, police_a, couleur_a);
     painter.text(Pos2::new(droite + espace::M, cy), egui::Align2::LEFT_CENTER, &d.texte_b, police_b, couleur_b);
 
     // La part de chacun, de part et d'autre du milieu.
     let barre = Rect::from_min_max(Pos2::new(gauche, cy - 4.0), Pos2::new(droite.max(gauche + 1.0), cy + 4.0));
     let arrondi = egui::CornerRadius::same(rayon::S);
-    painter.rect_filled(barre, arrondi, theme::BG_DEEP);
+    painter.rect_filled(barre, arrondi, theme::BG_DEEP());
     let parts = match (d.a, d.b) {
         (Some(a), Some(b)) if d.barre && a.is_finite() && b.is_finite() && a >= 0.0 && b >= 0.0 && a + b > 0.0 => Some(a / (a + b)),
         _ => None,
@@ -288,18 +294,18 @@ fn ligne_de_duel(ui: &mut Ui, d: &Duel) {
             painter.rect_filled(
                 Rect::from_min_max(barre.min, Pos2::new(x, barre.bottom())),
                 egui::CornerRadius { nw: rayon::S, sw: rayon::S, ne: 0, se: 0 },
-                teinte(meilleur == Some(true), COULEUR_A),
+                teinte(meilleur == Some(true), COULEUR_A()),
             );
             painter.rect_filled(
                 Rect::from_min_max(Pos2::new(x, barre.top()), barre.max),
                 egui::CornerRadius { nw: 0, sw: 0, ne: rayon::S, se: rayon::S },
-                teinte(meilleur == Some(false), COULEUR_B),
+                teinte(meilleur == Some(false), COULEUR_B()),
             );
         }
         None => {
             // Sans parts, une flèche dit qui fait mieux.
             if let Some(gagne_a) = meilleur {
-                let (pointe, couleur) = if gagne_a { (barre.left() + 6.0, COULEUR_A) } else { (barre.right() - 6.0, COULEUR_B) };
+                let (pointe, couleur) = if gagne_a { (barre.left() + 6.0, COULEUR_A()) } else { (barre.right() - 6.0, COULEUR_B()) };
                 painter.circle_filled(Pos2::new(pointe, cy), 4.0, couleur);
             }
         }
@@ -312,8 +318,8 @@ fn courbes_superposees(ui: &mut Ui, a: &Vue, b: &Vue) {
     let pb: Vec<PointCourbe> = b.p.iter().map(|p| PointCourbe::from(*p)).collect();
     ui::section(ui, Icon::ArrowUp, "Les courbes de RR", Some("les classés de la période, l'un sur l'autre · survole un point"), |ui| {
         let series = [
-            graphes::Serie { nom: a.username, couleur: COULEUR_A, points: &pa },
-            graphes::Serie { nom: b.username, couleur: COULEUR_B, points: &pb },
+            graphes::Serie { nom: a.username, couleur: COULEUR_A(), points: &pa },
+            graphes::Serie { nom: b.username, couleur: COULEUR_B(), points: &pb },
         ];
         if pa.len() + pb.len() < 2 {
             ui::hint(ui, "Pas assez de classés sur cette période pour une courbe.");
@@ -340,15 +346,15 @@ fn ensemble_ui(ui: &mut Ui, a: &Vue, a_id: UserId, b: &Vue, b_id: UserId) {
             let v = &e.a_avec;
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = espace::S;
-                ui.label(RichText::new(pluriel(u32::from(v.matchs), "partie")).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT));
+                ui.label(RichText::new(pluriel(u32::from(v.matchs), "partie")).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT()));
                 ui.label(Texte::Corps.riche_ton(ui, Ton::Discret, "ensemble"));
                 ui.label(
                     RichText::new(format!("{} V – {} D · {}", v.victoires, v.defaites, opt_pct(v.victoires_pct())))
                         .font(police::moyenne(ui.ctx(), texte::CORPS))
                         .color(match v.victoires.cmp(&v.defaites) {
-                            std::cmp::Ordering::Greater => SPEAK,
-                            std::cmp::Ordering::Less => DANGER,
-                            std::cmp::Ordering::Equal => TEXT,
+                            std::cmp::Ordering::Greater => SPEAK(),
+                            std::cmp::Ordering::Less => DANGER(),
+                            std::cmp::Ordering::Equal => TEXT(),
                         }),
                 );
             });
@@ -356,7 +362,7 @@ fn ensemble_ui(ui: &mut Ui, a: &Vue, a_id: UserId, b: &Vue, b_id: UserId) {
             graphes::barre_vd(ui, u32::from(v.victoires), u32::from(v.defaites), u32::from(nuls), ui.available_width());
             ui.add_space(espace::S);
             for (nom, couleur, avec, sans, autre) in
-                [(a.username, COULEUR_A, &e.a_avec, &e.a_sans, b.username), (b.username, COULEUR_B, &e.b_avec, &e.b_sans, a.username)]
+                [(a.username, COULEUR_A(), &e.a_avec, &e.a_sans, b.username), (b.username, COULEUR_B(), &e.b_avec, &e.b_sans, a.username)]
             {
                 if !(avec.assez(ASSEZ_ENSEMBLE) && sans.assez(ASSEZ_ENSEMBLE)) {
                     continue;
@@ -381,9 +387,9 @@ fn ensemble_ui(ui: &mut Ui, a: &Vue, a_id: UserId, b: &Vue, b_id: UserId) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = espace::XS;
                 ui.label(Texte::Libelle.riche(ui, "L'un contre l'autre :"));
-                ui.label(RichText::new(a.username).color(COULEUR_A).size(texte::COURANT));
-                ui.label(RichText::new(format!("{} – {}", e.contre.0, e.contre.1)).font(police::moyenne(ui.ctx(), texte::CORPS)).color(TEXT));
-                ui.label(RichText::new(b.username).color(COULEUR_B).size(texte::COURANT));
+                ui.label(RichText::new(a.username).color(COULEUR_A()).size(texte::COURANT));
+                ui.label(RichText::new(format!("{} – {}", e.contre.0, e.contre.1)).font(police::moyenne(ui.ctx(), texte::CORPS)).color(TEXT()));
+                ui.label(RichText::new(b.username).color(COULEUR_B()).size(texte::COURANT));
             });
         }
     });
@@ -422,7 +428,7 @@ fn en_commun(ui: &mut Ui, a: &Vue, b: &Vue) {
                                 ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::M), Color32::from_black_alpha(90));
                             }
                             None => {
-                                ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::M), theme::BG_ACTIVE);
+                                ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::M), theme::BG_ACTIVE());
                             }
                         }
                         ui.painter().text(
@@ -437,14 +443,14 @@ fn en_commun(ui: &mut Ui, a: &Vue, b: &Vue) {
                             if let Some(portrait) = a.catalogue.agent(nom) {
                                 ui.add(egui::Image::new(portrait).fit_to_exact_size(Vec2::splat(32.0)));
                             }
-                            ui.label(RichText::new(nom).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT));
+                            ui.label(RichText::new(nom).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT()));
                         });
                     }
                     ui.add_space(espace::XS);
                     let duel = Duel::new("", Bilan::victoires_pct, ba, bb, opt_pct);
                     let meilleur = duel.meilleur();
-                    ligne_en_commun(ui, a.username, COULEUR_A, ba, meilleur == Some(true));
-                    ligne_en_commun(ui, b.username, COULEUR_B, bb, meilleur == Some(false));
+                    ligne_en_commun(ui, a.username, COULEUR_A(), ba, meilleur == Some(true));
+                    ligne_en_commun(ui, b.username, COULEUR_B(), bb, meilleur == Some(false));
                 });
             });
         });
@@ -464,7 +470,7 @@ fn ligne_en_commun(ui: &mut Ui, nom: &str, couleur: Color32, b: &Bilan, mieux: b
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let police_ = if mieux { police::moyenne(ui.ctx(), texte::COURANT) } else { FontId::proportional(texte::COURANT) };
-            ui.label(RichText::new(opt_pct(b.victoires_pct())).font(police_).color(if mieux { couleur } else { TEXT_DIM }));
+            ui.label(RichText::new(opt_pct(b.victoires_pct())).font(police_).color(if mieux { couleur } else { TEXT_DIM() }));
         });
     });
 }
