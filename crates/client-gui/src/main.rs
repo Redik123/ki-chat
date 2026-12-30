@@ -125,6 +125,8 @@ mod zip_liste;
 mod reglages_ui;
 mod saisie;
 mod salons;
+mod scene_ui;
+mod scene_vocale;
 mod televersement;
 
 /// Sous `--features mesures`, toutes les allocations du processus passent par
@@ -590,6 +592,8 @@ struct KiApp {
     /// Le fil est-il collé en bas ? Un message qui arrive alors est vu ;
     /// un message qui arrive pendant qu'on relit le passé ne l'est pas.
     fil_en_bas: bool,
+    /// Le salon vocal en grand, à la place du fil (voir `scene_ui.rs`).
+    scene: scene_vocale::Scene,
     /// Où poser « nouveaux messages » dans le fil du salon courant : avant
     /// le premier message d'horodatage supérieur. `None` : rien de neuf.
     separateur_nouveaux: Option<u64>,
@@ -1022,6 +1026,7 @@ impl KiApp {
             zone_poke: None,
             lu_a_envoyer: None,
             fil_en_bas: true,
+            scene: Default::default(),
             separateur_nouveaux: None,
             titre_fenetre: String::new(),
             poke_recu: None,
@@ -1620,6 +1625,7 @@ impl KiApp {
     fn retour_au_chat(&mut self) {
         self.claude.ouvert = false;
         self.prives.ouvert = None;
+        self.scene.ouverte = false;
         self.fermer_les_jeux();
         // Détachée, la page n'a pris la place de rien : le chat est déjà
         // là, et elle reste où elle est.
@@ -3612,6 +3618,11 @@ impl KiApp {
         // place (elle-même ferme les autres en s'ouvrant).
         if self.valo_au_centre() || (self.claude.ouvert && self.claude.servi) || self.prives.ouvert.is_some() {
             self.fermer_les_jeux();
+            self.scene.ouverte = false;
+        }
+        // Sorti du vocal, d'une façon ou d'une autre : le fil revient.
+        if self.session.voice_channel.is_none() {
+            self.scene.ouverte = false;
         }
         let pleine_page =
             self.rupture < Rupture::Normale && (reglages_en_page || self.valo_au_centre() || self.jeux_au_centre());
@@ -3631,6 +3642,8 @@ impl KiApp {
             self.claude_panel(ui);
         } else if let Some(avec) = self.prives.ouvert.filter(|_| self.prives.servi) {
             self.prive_panel(ui, avec);
+        } else if self.scene_au_centre() {
+            self.scene_panel(ui, voice);
         } else {
             self.chat_panel(ui);
         }
@@ -4568,6 +4581,9 @@ impl KiApp {
                 prendre_echap(ctx);
             } else if self.session.welcomed && self.prives.ouvert.is_some() {
                 self.prives.ouvert = None;
+                prendre_echap(ctx);
+            } else if self.session.welcomed && self.scene_au_centre() {
+                self.fermer_la_scene();
                 prendre_echap(ctx);
             }
         }

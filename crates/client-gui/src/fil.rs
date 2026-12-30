@@ -1156,6 +1156,7 @@ impl KiApp {
                             // est connecté au serveur.
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 self.bouton_de_colonne(ui, Colonne::Membres);
+                                self.bouton_de_la_scene(ui);
                                 self.recherche_en_tete(ui);
                                 // Le nom du salon prend ce qui reste entre les
                                 // deux, coupé s'il le faut : la fenêtre étroite

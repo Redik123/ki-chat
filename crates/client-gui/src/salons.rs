@@ -352,7 +352,8 @@ impl KiApp {
                         ui::section_label(ui, "Salons textuels");
                         let ailleurs = (self.claude.ouvert && self.claude.servi)
                             || (self.prives.ouvert.is_some() && self.prives.servi)
-                            || self.jeux_au_centre();
+                            || self.jeux_au_centre()
+                            || self.scene_au_centre();
                         for i in 0..self.session.channels.len() {
                             let Some(ch) = self.session.channels.get(i) else { break };
                             if ch.kind != ChannelKind::Text || ch.expire_le.is_some() {
@@ -469,9 +470,17 @@ impl KiApp {
                                     )),
                                 None => channel_row(ui, &ch.name, here, ChannelKind::Voice, None, Marque::Aucune),
                             };
+                            let row = if here && !self.scene_au_centre() {
+                                row.on_hover_text("voir tout le monde en grand")
+                            } else {
+                                row
+                            };
                             if row.clicked() {
                                 if here {
-                                    self.leave_voice();
+                                    // Déjà dedans : on le regarde. Le
+                                    // quitter, c'est dans la barre du bas.
+                                    self.reglages.colonnes.fermer_le_tiroir();
+                                    self.ouvrir_la_scene();
                                 } else {
                                     self.join_voice(id);
                                 }
