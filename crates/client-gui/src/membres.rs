@@ -145,9 +145,31 @@ pub(crate) fn est_invite_membre(m: &Member) -> bool {
 /// celle des invités pour un invité, qui n'a ni rôle ni couleur à lui.
 pub(crate) fn couleur_de_membre(m: &Member) -> Color32 {
     if est_invite_membre(m) {
-        theme::INVITE
+        theme::INVITE()
     } else {
         theme::member_color(m.color, &m.username)
+    }
+}
+
+/// De quoi retrouver la couleur de l'auteur d'un message : ce que dit le
+/// roster, pas la couleur peinte — elle dépend du thème, qui change à chaud.
+pub(crate) struct TeinteDAuteur {
+    invite: bool,
+    role: Option<u32>,
+    pseudo: String,
+}
+
+impl TeinteDAuteur {
+    pub(crate) fn de(m: &Member) -> Self {
+        Self { invite: est_invite_membre(m), role: m.color, pseudo: m.username.clone() }
+    }
+
+    pub(crate) fn couleur(&self) -> Color32 {
+        if self.invite {
+            theme::INVITE()
+        } else {
+            theme::member_color(self.role, &self.pseudo)
+        }
     }
 }
 
@@ -162,7 +184,7 @@ pub(crate) fn identite_aux_cartes(m: &Member, photo: Option<&eframe::egui::Textu
 
 /// La pastille « BOT », à la couleur d'accent, à côté d'un nom.
 pub(crate) fn pastille_bot(ui: &mut egui::Ui) -> egui::Response {
-    ui::etiquette(ui, "BOT", ACCENT)
+    ui::etiquette(ui, "BOT", ACCENT())
 }
 
 /// Ce qu'on glisse d'un salon vocal à l'autre suit la souris : le pseudo,
@@ -194,9 +216,9 @@ pub(crate) fn member_row(ui: &mut egui::Ui, row: MemberRow<'_>) -> (egui::Respon
     }
     let painter = ui.painter();
     if prive_ouvert {
-        painter.rect_filled(rect, egui::CornerRadius::same(rayon::L), theme::alpha(ACCENT, 28));
+        painter.rect_filled(rect, egui::CornerRadius::same(rayon::L), theme::alpha(ACCENT(), 28));
     } else if response.hovered() {
-        painter.rect_filled(rect, egui::CornerRadius::same(rayon::L), theme::BG_HOVER);
+        painter.rect_filled(rect, egui::CornerRadius::same(rayon::L), theme::BG_HOVER());
     }
 
     let avatar_rect = egui::Rect::from_min_size(
@@ -206,19 +228,19 @@ pub(crate) fn member_row(ui: &mut egui::Ui, row: MemberRow<'_>) -> (egui::Respon
     if est_bot(member.user_id) {
         // Un bot n'a pas de photo : un disque à la couleur d'accent, une
         // note dedans — et l'anneau de parole comme les autres.
-        painter.circle_filled(avatar_rect.center(), 13.0, theme::alpha(ACCENT, 60));
+        painter.circle_filled(avatar_rect.center(), 13.0, theme::alpha(ACCENT(), 60));
         if speaking {
-            painter.circle_stroke(avatar_rect.center(), 14.5, egui::Stroke::new(2.0_f32, SPEAK));
+            painter.circle_stroke(avatar_rect.center(), 14.5, egui::Stroke::new(2.0_f32, SPEAK()));
         }
         painter.text(
             avatar_rect.center(),
             egui::Align2::CENTER_CENTER,
             "♪",
             egui::FontId::proportional(texte::TITRE),
-            ACCENT,
+            ACCENT(),
         );
     } else {
-        ui::paint_avatar(painter, avatar_rect, &member.username, speaking, photo, theme::BG_SIDE);
+        ui::paint_avatar(painter, avatar_rect, &member.username, speaking, photo, theme::BG_SIDE());
     }
 
     // La couleur vient du rôle quand le serveur en donne une ; sinon
@@ -227,7 +249,9 @@ pub(crate) fn member_row(ui: &mut egui::Ui, row: MemberRow<'_>) -> (egui::Respon
     let color = if member.online {
         couleur_de_membre(member)
     } else {
-        couleur_de_membre(member).gamma_multiply(0.45)
+        // Sur un fond clair, s'éteindre c'est pâlir : à moitié, on ne lisait
+        // plus le pseudo.
+        couleur_de_membre(member).gamma_multiply(if ki_ui::theme::est_clair() { 0.75 } else { 0.45 })
     };
     let font = egui::FontId::proportional(texte::CORPS);
     let galley = ui.fonts_mut(|f| f.layout_no_wrap(member.username.clone(), font, color));
@@ -243,7 +267,7 @@ pub(crate) fn member_row(ui: &mut egui::Ui, row: MemberRow<'_>) -> (egui::Respon
         color,
     );
     if let Some(j) = jeu {
-        let teinte = if j.etat == ki_protocol::JeuEtat::EnJeu { TEXT_DIM } else { TEXT_FAINT };
+        let teinte = if j.etat == ki_protocol::JeuEtat::EnJeu { TEXT_DIM() } else { TEXT_FAINT() };
         painter.text(
             egui::pos2(name_left, rect.center().y + 8.0),
             egui::Align2::LEFT_CENTER,
@@ -259,14 +283,14 @@ pub(crate) fn member_row(ui: &mut egui::Ui, row: MemberRow<'_>) -> (egui::Respon
     let mut apres_nom = name_left + name_width + 5.0;
     if est_bot(member.user_id) {
         // La pastille BOT, franche : personne ne le prend pour un membre.
-        let pastille = ui::peindre_etiquette(painter, egui::pos2(apres_nom + 1.0, name_y), "BOT", ACCENT);
+        let pastille = ui::peindre_etiquette(painter, egui::pos2(apres_nom + 1.0, name_y), "BOT", ACCENT());
         apres_nom += pastille.width() + espace::S;
     }
     if est_invite_membre(member) {
         // La pastille INVITÉ, même dessin que BOT, à la couleur des
         // invités : pas un compte, présent le temps d'une porte.
         let pastille =
-            ui::peindre_etiquette(painter, egui::pos2(apres_nom + 1.0, name_y), "INVITÉ", theme::INVITE);
+            ui::peindre_etiquette(painter, egui::pos2(apres_nom + 1.0, name_y), "INVITÉ", theme::INVITE());
         apres_nom += pastille.width() + espace::S;
     }
     if member.admin && !est_bot(member.user_id) {
@@ -274,14 +298,14 @@ pub(crate) fn member_row(ui: &mut egui::Ui, row: MemberRow<'_>) -> (egui::Respon
             egui::pos2(apres_nom, name_y - 6.5),
             Vec2::splat(13.0),
         );
-        icons::draw(painter, badge, Icon::Crown, ACCENT);
+        icons::draw(painter, badge, Icon::Crown, ACCENT());
         apres_nom += 18.0;
     }
     // Sur l'appli mobile : un petit téléphone, discret — il dit pourquoi
     // quelqu'un répond moins vite, ou n'a pas le partage d'écran.
     if member.mobile && member.online {
         let badge = egui::Rect::from_min_size(egui::pos2(apres_nom, name_y - 6.5), Vec2::splat(13.0));
-        icons::draw(painter, badge, Icon::Telephone, TEXT_DIM);
+        icons::draw(painter, badge, Icon::Telephone, TEXT_DIM());
         apres_nom += 16.0;
     }
 
@@ -323,13 +347,13 @@ pub(crate) fn member_row(ui: &mut egui::Ui, row: MemberRow<'_>) -> (egui::Respon
         // savoir d'un coup d'œil, et les autres aussi.
         let mut zone = badge;
         if spectateurs > 0 {
-            let g = painter.layout_no_wrap(spectateurs.to_string(), egui::FontId::proportional(texte::PETIT), TEXT_DIM);
+            let g = painter.layout_no_wrap(spectateurs.to_string(), egui::FontId::proportional(texte::PETIT), TEXT_DIM());
             let pos = egui::pos2(badge.right() + 3.0, name_y - g.size().y / 2.0);
             zone = zone.union(egui::Rect::from_min_size(pos, g.size()));
-            painter.galley(pos, g, TEXT_DIM);
+            painter.galley(pos, g, TEXT_DIM());
         }
         let hit = ui.interact(zone.expand(3.0), response.id.with("diffuse"), Sense::click());
-        let couleur = if hit.hovered() && !is_me { SPEAK } else { ACCENT };
+        let couleur = if hit.hovered() && !is_me { SPEAK() } else { ACCENT() };
         icons::draw(painter, badge, Icon::Screen, couleur);
         let qui = match spectateurs {
             0 => String::new(),
@@ -353,11 +377,11 @@ pub(crate) fn member_row(ui: &mut egui::Ui, row: MemberRow<'_>) -> (egui::Respon
     // tout au bout — c'est elle qu'on vient chercher.
     if prives > 0 {
         let texte = if prives > 99 { "99+".to_string() } else { prives.to_string() };
-        let galley = painter.layout_no_wrap(texte, egui::FontId::proportional(texte::MINUSCULE), theme::BG_DEEP);
+        let galley = painter.layout_no_wrap(texte, egui::FontId::proportional(texte::MINUSCULE), theme::BG_DEEP());
         let taille = Vec2::new((galley.size().x + 10.0).max(16.0), 16.0);
         let pastille = egui::Rect::from_min_size(egui::pos2(right - taille.x, rect.center().y - taille.y / 2.0), taille);
-        painter.rect_filled(pastille, egui::CornerRadius::same(rayon::L), ACCENT);
-        painter.galley(pastille.center() - galley.size() / 2.0, galley, theme::BG_DEEP);
+        painter.rect_filled(pastille, egui::CornerRadius::same(rayon::L), ACCENT());
+        painter.galley(pastille.center() - galley.size() / 2.0, galley, theme::BG_DEEP());
         right = pastille.left() - 6.0;
     }
 
@@ -374,7 +398,7 @@ pub(crate) fn member_row(ui: &mut egui::Ui, row: MemberRow<'_>) -> (egui::Respon
                 egui::pos2(right - 14.0, rect.center().y - 7.0),
                 Vec2::splat(14.0),
             );
-            icons::draw(painter, badge, icone, WARN);
+            icons::draw(painter, badge, icone, WARN());
             right -= 20.0;
         }
     }
@@ -387,7 +411,7 @@ pub(crate) fn member_row(ui: &mut egui::Ui, row: MemberRow<'_>) -> (egui::Respon
             egui::pos2(right - 14.0, rect.center().y - 7.0),
             Vec2::splat(14.0),
         );
-        icons::draw(painter, badge, Icon::MicOff, DANGER);
+        icons::draw(painter, badge, Icon::MicOff, DANGER());
     }
     (response.on_hover_cursor(egui::CursorIcon::PointingHand), regarder)
 }
@@ -420,7 +444,7 @@ impl KiApp {
         ui.painter().rect_stroke(
             bloc,
             egui::CornerRadius::same(rayon::L),
-            egui::Stroke::new(1.5_f32, ACCENT),
+            egui::Stroke::new(1.5_f32, ACCENT()),
             egui::StrokeKind::Inside,
         );
         if !ui.input(|i| i.pointer.any_released()) {
@@ -471,7 +495,7 @@ impl KiApp {
             response.context_menu(|ui| {
                 ui.set_width(228.0);
                 ui.horizontal(|ui| {
-                    ui.label(Texte::Corps.gras(ui, &m.username).color(theme::INVITE));
+                    ui.label(Texte::Corps.gras(ui, &m.username).color(theme::INVITE()));
                     porte_ui::pastille_invite(ui);
                 });
                 let porte = self.portes.porte_de_l_invite(m.user_id).map(|p| p.slug.clone());
@@ -848,7 +872,7 @@ impl KiApp {
             .size_range(ROSTER_LARGEURS)
             .frame(
                 egui::Frame::NONE
-                    .fill(theme::BG_SIDE)
+                    .fill(theme::BG_SIDE())
                     .inner_margin(marge::symetrique(espace::M, espace::L)),
             )
             .show(ui, |ui| self.colonne_des_membres(ui, voice));
@@ -864,6 +888,7 @@ impl KiApp {
         // C'est la technique déjà employée par le fil de discussion ;
         // la remise a lieu plus bas, avant de sortir de la fermeture.
         let members = std::mem::take(&mut self.session.members);
+        self.apparence.decor.fond(ui.painter(), ui.max_rect().expand2(Vec2::new(espace::M, espace::L)));
         // Trois listes : les membres en ligne, les invités web (à
         // part — pas des comptes), les hors-ligne.
         let (invites, comptes): (Vec<&Member>, Vec<&Member>) =
@@ -1043,7 +1068,7 @@ impl KiApp {
                             ui.label(format!("joue « {} » {}", p.titre, if p.artiste.is_empty() { String::new() } else { format!("de {}", p.artiste) }));
                         }
                         None => {
-                            ui.label(RichText::new("rien en ce moment").color(TEXT_DIM));
+                            ui.label(RichText::new("rien en ce moment").color(TEXT_DIM()));
                         }
                     }
                     ui.label(Texte::Libelle.riche(ui, format!("{} en file · volume global {} %", etat.longueur_file(), etat.volume)));

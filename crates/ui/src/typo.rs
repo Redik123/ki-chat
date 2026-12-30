@@ -44,15 +44,15 @@ impl Ton {
         [Ton::Neutre, Ton::Discret, Ton::Pale, Ton::Accent, Ton::Alerte, Ton::Danger, Ton::Info];
 
     /// La couleur du ton, dans la palette.
-    pub const fn couleur(self) -> Color32 {
+    pub fn couleur(self) -> Color32 {
         match self {
-            Ton::Neutre => couleur::TEXT,
-            Ton::Discret => couleur::TEXT_DIM,
-            Ton::Pale => couleur::TEXT_FAINT,
-            Ton::Accent => couleur::ACCENT,
-            Ton::Alerte => couleur::WARN,
-            Ton::Danger => couleur::DANGER,
-            Ton::Info => couleur::INFO,
+            Ton::Neutre => couleur::TEXT(),
+            Ton::Discret => couleur::TEXT_DIM(),
+            Ton::Pale => couleur::TEXT_FAINT(),
+            Ton::Accent => couleur::ACCENT(),
+            Ton::Alerte => couleur::WARN(),
+            Ton::Danger => couleur::DANGER(),
+            Ton::Info => couleur::INFO(),
         }
     }
 
@@ -251,10 +251,10 @@ mod tests {
             let aide = Texte::Aide.riche(ui, "aide");
             assert_eq!(aide.text(), "aide");
             // Un texte posé à la main, comme le client l'écrivait partout.
-            let a_la_main = RichText::new("aide").color(couleur::TEXT_FAINT).size(texte::PETIT);
+            let a_la_main = RichText::new("aide").color(couleur::TEXT_FAINT()).size(texte::PETIT);
             assert_eq!(aide, a_la_main);
             let alerte = Texte::Libelle.riche_ton(ui, Ton::Alerte, "x");
-            assert_eq!(alerte, RichText::new("x").color(couleur::WARN).size(texte::COURANT));
+            assert_eq!(alerte, RichText::new("x").color(couleur::WARN()).size(texte::COURANT));
         })
         .drop_without_applying_deltas();
     }

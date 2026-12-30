@@ -58,6 +58,9 @@ pub(crate) struct Session {
     /// `NonLus` reçu. Avant ça — ou face à un serveur antérieur — on
     /// n'envoie jamais de `Lu`, qu'il prendrait pour un message invalide.
     pub(crate) serveur_gere_lus: bool,
+    /// Le thème que le serveur met à tout le monde, par sa clé (toujours
+    /// l'une de `ki_protocol::THEMES_IMPOSABLES`). `None` : chacun le sien.
+    pub(crate) theme_impose: Option<String>,
     /// Reste-t-il du passé à remonter dans ce salon ?
     pub(crate) history_more: bool,
     /// Une page est déjà demandée : on n'en réclame pas une seconde à
@@ -104,6 +107,7 @@ impl Session {
             voice_channel: None,
             non_lus: HashMap::new(),
             serveur_gere_lus: false,
+            theme_impose: None,
             history_more: false,
             history_pending: false,
             voice_intent: None,

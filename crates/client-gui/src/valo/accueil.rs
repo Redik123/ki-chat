@@ -271,7 +271,7 @@ impl PageValo {
 fn reperes(ui: &mut Ui, groupe: &[u16]) {
     let repere = |ui: &mut Ui, titre: &str, valeur: String| {
         ui::section_label(ui, titre);
-        ui.label(RichText::new(valeur).font(police::moyenne(ui.ctx(), texte::CORPS)).color(TEXT));
+        ui.label(RichText::new(valeur).font(police::moyenne(ui.ctx(), texte::CORPS)).color(TEXT()));
         ui.add_space(espace::XS);
     };
     match grand_rendez_vous(groupe) {
@@ -328,16 +328,32 @@ fn en_cours<'a>(cx: &'a Contexte<'_>) -> Option<(Cow<'a, JeuStatut>, Vec<&'a Mem
 /// Le score de la soirée en grand sur le bandeau de la carte jouée, la
 /// partie en direct et le MVP.
 fn affiche(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire) {
-    let s = soiree_de(cx.soiree);
     let direct = en_cours(cx);
+    let carte = direct.as_ref().map(|(j, _)| j.carte.clone()).or_else(|| cx.soiree.first().map(|p| p.carte.clone())).unwrap_or_default();
+    let bandeau = cx.catalogue.bandeau(&carte).filter(|_| !carte.is_empty());
+    if bandeau.is_some() {
+        // Écrite sur l'image assombrie : sombre, quel que soit le thème.
+        ki_ui::theme::ui_toujours_sombre(ui, |ui| peindre_affiche(ui, cx, noms, direct, bandeau));
+    } else {
+        peindre_affiche(ui, cx, noms, direct, None);
+    }
+}
+
+fn peindre_affiche(
+    ui: &mut Ui,
+    cx: &Contexte<'_>,
+    noms: &Annuaire,
+    direct: Option<(Cow<'_, JeuStatut>, Vec<&Member>)>,
+    bandeau: Option<&egui::TextureHandle>,
+) {
+    let s = soiree_de(cx.soiree);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), HAUTEUR_AFFICHE), Sense::hover());
     if !ui.is_rect_visible(rect) {
         return;
     }
-    let carte = direct.as_ref().map(|(j, _)| j.carte.clone()).or_else(|| cx.soiree.first().map(|p| p.carte.clone())).unwrap_or_default();
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, egui::CornerRadius::same(rayon::XL), theme::BG_RAISED);
-    if let Some(bandeau) = cx.catalogue.bandeau(&carte).filter(|_| !carte.is_empty()) {
+    painter.rect_filled(rect, egui::CornerRadius::same(rayon::XL), theme::BG_RAISED());
+    if let Some(bandeau) = bandeau {
         egui::Image::new(bandeau)
             .uv(graphes::uv_couvrant(bandeau.size_vec2(), rect.size()))
             .corner_radius(rayon::XL)
@@ -347,18 +363,18 @@ fn affiche(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire) {
             egui::Image::new(voile).corner_radius(rayon::XL).paint_at(ui, rect);
         }
     }
-    painter.rect_stroke(rect, egui::CornerRadius::same(rayon::XL), egui::Stroke::new(1.0, theme::BORDER_SOFT), egui::StrokeKind::Inside);
+    painter.rect_stroke(rect, egui::CornerRadius::same(rayon::XL), egui::Stroke::new(1.0, theme::BORDER_SOFT()), egui::StrokeKind::Inside);
 
     let dedans = rect.shrink(espace::XL);
     let gauche = dedans.left_top();
-    painter.text(gauche, egui::Align2::LEFT_TOP, titre_de_soiree(), FontId::proportional(texte::MINUSCULE), Color32::from_white_alpha(190));
+    painter.text(gauche, egui::Align2::LEFT_TOP, titre_de_soiree(), FontId::proportional(texte::MINUSCULE), ki_ui::theme::voile(190));
     if s.parties == 0 {
         painter.text(
             gauche + Vec2::new(0.0, 22.0),
             egui::Align2::LEFT_TOP,
             if direct.is_some() { "la soirée commence" } else { "pas encore de partie ce soir" },
             police::moyenne(ui.ctx(), texte::TITRE_PAGE),
-            TEXT,
+            TEXT(),
         );
         if !cx.soiree_servie {
             painter.text(
@@ -366,14 +382,14 @@ fn affiche(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire) {
                 egui::Align2::LEFT_TOP,
                 "ce serveur ne raconte pas encore la soirée",
                 FontId::proportional(texte::PETIT),
-                TEXT_DIM,
+                TEXT_DIM(),
             );
         }
     } else {
         let couleur = match s.victoires.cmp(&s.defaites) {
-            std::cmp::Ordering::Greater => SPEAK,
-            std::cmp::Ordering::Less => DANGER,
-            std::cmp::Ordering::Equal => TEXT,
+            std::cmp::Ordering::Greater => SPEAK(),
+            std::cmp::Ordering::Less => DANGER(),
+            std::cmp::Ordering::Equal => TEXT(),
         };
         let score = painter.text(
             gauche + Vec2::new(0.0, 16.0),
@@ -395,7 +411,7 @@ fn affiche(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire) {
             egui::Align2::LEFT_TOP,
             "à nous tous",
             FontId::proportional(texte::PETIT),
-            Color32::from_white_alpha(190),
+            ki_ui::theme::voile(190),
         );
         let heures = s.duree_s / 3600;
         let minutes = (s.duree_s % 3600) / 60;
@@ -405,7 +421,7 @@ fn affiche(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire) {
             egui::Align2::LEFT_TOP,
             format!("{} · {temps} de jeu", pluriel(s.parties as u32, "partie")),
             FontId::proportional(texte::COURANT),
-            Color32::from_white_alpha(210),
+            ki_ui::theme::voile(210),
         );
     }
 
@@ -418,10 +434,10 @@ fn affiche(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire) {
         if let Some((score, _)) = &score {
             texte_.push_str(&format!(" · {score}"));
         }
-        let r = painter.text(Pos2::new(droite.x, y), egui::Align2::RIGHT_TOP, texte_, police::moyenne(ui.ctx(), texte::CORPS), SPEAK);
+        let r = painter.text(Pos2::new(droite.x, y), egui::Align2::RIGHT_TOP, texte_, police::moyenne(ui.ctx(), texte::CORPS), SPEAK());
         y = r.bottom() + espace::XXS;
         let qui = joueurs.iter().map(|m| m.username.as_str()).collect::<Vec<_>>().join(", ");
-        let r = painter.text(Pos2::new(droite.x, y), egui::Align2::RIGHT_TOP, qui, FontId::proportional(texte::PETIT), Color32::from_white_alpha(200));
+        let r = painter.text(Pos2::new(droite.x, y), egui::Align2::RIGHT_TOP, qui, FontId::proportional(texte::PETIT), ki_ui::theme::voile(200));
         y = r.bottom() + espace::M;
     }
     if let Some(mvp) = s.mvp {
@@ -430,14 +446,14 @@ fn affiche(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire) {
             egui::Align2::RIGHT_TOP,
             "MVP DE LA SOIRÉE",
             FontId::proportional(texte::MINUSCULE),
-            Color32::from_white_alpha(170),
+            ki_ui::theme::voile(170),
         );
         painter.text(
             Pos2::new(droite.x, r.bottom() + espace::XXS),
             egui::Align2::RIGHT_TOP,
             noms.nom(mvp),
             police::moyenne(ui.ctx(), texte::TITRE),
-            theme::WARN,
+            theme::WARN(),
         );
     }
 }
@@ -448,13 +464,13 @@ fn affiche(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire) {
 
 /// Où en est un membre d'après sa présence, et sa couleur.
 fn statut_de(m: Option<&Member>) -> (&'static str, Color32) {
-    let Some(m) = m.filter(|m| m.online) else { return ("hors ligne", TEXT_FAINT) };
+    let Some(m) = m.filter(|m| m.online) else { return ("hors ligne", TEXT_FAINT()) };
     match m.jeu.as_ref().filter(|j| j.est_valorant()).map(|j| j.etat) {
-        Some(JeuEtat::EnJeu) => ("en partie", SPEAK),
-        Some(JeuEtat::PreGame) => ("sélection", ACCENT),
-        Some(JeuEtat::Menus) if m.jeu.as_ref().is_some_and(|j| !j.libelle_file().is_empty()) => ("en file", ACCENT),
-        Some(_) => ("au menu", theme::INFO),
-        None => ("en ligne", TEXT_DIM),
+        Some(JeuEtat::EnJeu) => ("en partie", SPEAK()),
+        Some(JeuEtat::PreGame) => ("sélection", ACCENT()),
+        Some(JeuEtat::Menus) if m.jeu.as_ref().is_some_and(|j| !j.libelle_file().is_empty()) => ("en file", ACCENT()),
+        Some(_) => ("au menu", theme::INFO()),
+        None => ("en ligne", TEXT_DIM()),
     }
 }
 
@@ -484,14 +500,14 @@ fn carte_de_membre(ui: &mut Ui, place: usize, l: &Ligne, cx: &Contexte<'_>) -> R
     let mien = cx.moi == Some(l.f.user_id);
     let couleur = membre.map_or_else(|| theme::color_for(&l.f.username), crate::membres::couleur_de_membre);
     let cadre = egui::Frame::NONE
-        .fill(theme::BG_RAISED)
-        .stroke(egui::Stroke::new(if mien { 1.5 } else { 1.0 }, if mien { ACCENT } else { theme::BORDER_SOFT }))
+        .fill(theme::BG_RAISED())
+        .stroke(egui::Stroke::new(if mien { 1.5 } else { 1.0 }, if mien { ACCENT() } else { theme::BORDER_SOFT() }))
         .corner_radius(egui::CornerRadius::same(rayon::XL))
         .inner_margin(ki_ui::jetons::marge::egale(espace::L))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("#{place}")).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT_FAINT));
+                ui.label(RichText::new(format!("#{place}")).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT_FAINT()));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let (texte_, teinte) = statut_de(membre);
                     ui.label(RichText::new(texte_).color(teinte).size(texte::PETIT));
@@ -549,7 +565,7 @@ fn fil(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire, demandes: &mut Vec<Deman
         if let Some((j, joueurs)) = en_cours(cx) {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = espace::S;
-                badge(ui, "EN COURS", SPEAK);
+                badge(ui, "EN COURS", SPEAK());
                 if let Some(bandeau) = cx.catalogue.bandeau(&j.carte).filter(|_| !j.carte.is_empty()) {
                     pastille_carte(ui, &j.carte, bandeau, HAUTEUR_PASTILLE, texte::PETIT);
                 } else if !j.carte.is_empty() {
@@ -576,7 +592,7 @@ fn fil(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire, demandes: &mut Vec<Deman
         for p in cx.soiree {
             for j in p.joueurs.iter().filter(|j| j.tier_avant >= 3 && j.tier >= 3 && j.tier != j.tier_avant) {
                 let (fleche, verbe, teinte) =
-                    if j.tier > j.tier_avant { ("▲", "passe", SPEAK) } else { ("▼", "redescend en", DANGER) };
+                    if j.tier > j.tier_avant { ("▲", "passe", SPEAK()) } else { ("▼", "redescend en", DANGER()) };
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(fleche).color(teinte).size(texte::PETIT));
                     ui.label(RichText::new(noms.nom(j.user_id)).color(noms.couleur(j.user_id)).size(texte::COURANT));
@@ -634,9 +650,9 @@ fn ligne_de_duo(ui: &mut Ui, noms: &Annuaire, a: UserId, b: UserId, parties: u32
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let defaites = parties - victoires;
             let teinte = match victoires.cmp(&defaites) {
-                std::cmp::Ordering::Greater => SPEAK,
-                std::cmp::Ordering::Less => DANGER,
-                std::cmp::Ordering::Equal => TEXT,
+                std::cmp::Ordering::Greater => SPEAK(),
+                std::cmp::Ordering::Less => DANGER(),
+                std::cmp::Ordering::Equal => TEXT(),
             };
             ui.label(RichText::new(format!("{victoires} V – {defaites} D")).font(police::moyenne(ui.ctx(), texte::COURANT)).color(teinte));
         });

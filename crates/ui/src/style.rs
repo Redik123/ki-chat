@@ -1,5 +1,5 @@
 //! L'allure des applis ki-* : polices, palette, tailles de texte,
-//! espacements, thème sombre, appliqués au contexte egui en un appel —
+//! espacements, thème en cours, appliqués au contexte egui en un appel —
 //! `ki_ui::style::installer(ctx)` à la création de la fenêtre.
 
 use std::sync::Arc;
@@ -21,7 +21,7 @@ pub fn installer(ctx: &egui::Context) {
     install_fonts(ctx);
 
     let mut style = (*ctx.global_style()).clone();
-    style.visuals = visuals();
+    style.visuals = allure();
     style.text_styles = text_styles();
 
     let s = &mut style.spacing;
@@ -50,25 +50,53 @@ pub fn installer(ctx: &egui::Context) {
 
     style.interaction.tooltip_delay = 0.35;
     style.interaction.selectable_labels = true;
-    // egui 0.35 a doublé la durée de ses animations (0,2 s) : on garde la
-    // vivacité d'avant.
-    style.animation_time = 0.1;
+    style.animation_time = duree_des_transitions();
 
     // Depuis egui 0.34, Ctrl+Q ferme l'application. Pas ici : c'est une
     // touche qu'on frôle en écrivant, et ki-chat se quitte par sa croix ou
     // par le menu de son icône. (Sous macOS, le menu natif garde Cmd+Q.)
     ctx.options_mut(|o| o.quit_shortcuts.clear());
 
-    // Le client n'a qu'un thème, celui-ci : ses couleurs sont des
-    // constantes, peintes partout. Or egui suit par défaut le thème du
-    // système, et `set_style` ne règle que le thème courant — chez qui a
-    // Windows en clair, les widgets passaient en clair pendant que les
-    // tuiles, les tableaux et les graphiques gardaient leurs couleurs
-    // sombres : du texte blanc sur du blanc. On impose donc le sombre, et
-    // l'on remplit les deux cases pour ne dépendre d'aucun ordre.
-    ctx.set_theme(egui::ThemePreference::Dark);
+    // C'est `crate::theme` qui commande, pas Windows. Or egui suit par
+    // défaut le thème du système, et `set_style` ne règle que le thème
+    // courant — chez qui a Windows en clair, les widgets passaient en clair
+    // pendant que les tuiles, les tableaux et les graphiques gardaient leurs
+    // couleurs sombres : du texte blanc sur du blanc. On impose donc le
+    // nôtre, et l'on remplit les deux cases pour ne dépendre d'aucun ordre.
+    ctx.set_theme(preference());
     ctx.set_style_of(egui::Theme::Dark, style.clone());
     ctx.set_style_of(egui::Theme::Light, style);
+}
+
+/// Remet l'allure d'egui d'accord avec le thème et le réglage des animations
+/// du moment, sans toucher au reste du style (la taille du texte de la
+/// barre, les espacements). [`crate::theme::poser`] s'en charge.
+pub fn rafraichir(ctx: &egui::Context) {
+    ctx.set_theme(preference());
+    ctx.all_styles_mut(|style| {
+        style.visuals = allure();
+        style.animation_time = duree_des_transitions();
+    });
+}
+
+/// Clair ou sombre, pour egui : il en déduit la barre de titre de chacune
+/// des fenêtres.
+fn preference() -> egui::ThemePreference {
+    if crate::theme::est_clair() {
+        egui::ThemePreference::Light
+    } else {
+        egui::ThemePreference::Dark
+    }
+}
+
+/// egui 0.35 a doublé la durée de ses animations (0,2 s) : on garde la
+/// vivacité d'avant. Sans animation, on arrive tout de suite.
+fn duree_des_transitions() -> f32 {
+    if crate::mouvement::reduit() {
+        0.0
+    } else {
+        0.1
+    }
 }
 
 /// Ajoute Hack à la famille proportionnelle.
@@ -110,32 +138,36 @@ fn text_styles() -> std::collections::BTreeMap<TextStyle, FontId> {
     .into()
 }
 
-fn visuals() -> egui::Visuals {
-    let mut v = egui::Visuals::dark();
+/// Les couleurs d'egui dans le thème en cours.
+pub fn allure() -> egui::Visuals {
+    let mut v = if crate::theme::est_clair() { egui::Visuals::light() } else { egui::Visuals::dark() };
 
-    v.panel_fill = BG_BASE;
-    v.window_fill = BG_RAISED;
-    v.extreme_bg_color = BG_DEEP;
-    v.text_edit_bg_color = Some(BG_DEEP);
-    v.faint_bg_color = BG_GHOST;
-    v.code_bg_color = BG_DEEP;
+    v.panel_fill = BG_BASE();
+    v.window_fill = BG_RAISED();
+    v.extreme_bg_color = BG_DEEP();
+    v.text_edit_bg_color = Some(BG_DEEP());
+    v.faint_bg_color = BG_GHOST();
+    v.code_bg_color = BG_DEEP();
 
-    v.window_stroke = Stroke::new(1.0_f32, BORDER);
+    v.window_stroke = Stroke::new(1.0_f32, BORDER());
     v.window_corner_radius = CornerRadius::same(rayon::XL);
     v.menu_corner_radius = CornerRadius::same(rayon::XL);
-    v.window_shadow = ombre::LEVEE;
-    v.popup_shadow = ombre::MENU;
+    v.window_shadow = ombre::LEVEE();
+    v.popup_shadow = ombre::MENU();
 
     // Sert au surlignage du texte, au remplissage des curseurs, et au
     // contour du champ de saisie qui a le focus — d'où l'accent.
+    // La ligne choisie d'une liste s'écrit en accent sur ce fond-là : plus
+    // léger hors du sombre d'origine, elle s'y lit mieux.
+    let d_origine = BG_BASE() == crate::jetons::en_egui(crate::theme::SOMBRE.bg_base);
     v.selection = Selection {
-        bg_fill: translucide(ACCENT, 105),
-        stroke: Stroke::new(1.0_f32, ACCENT),
+        bg_fill: translucide(ACCENT(), if d_origine { 105 } else { 62 }),
+        stroke: Stroke::new(1.0_f32, ACCENT()),
     };
-    v.hyperlink_color = INFO;
-    v.error_fg_color = DANGER;
-    v.warn_fg_color = WARN;
-    v.weak_text_color = Some(TEXT_FAINT);
+    v.hyperlink_color = INFO();
+    v.error_fg_color = DANGER();
+    v.warn_fg_color = WARN();
+    v.weak_text_color = Some(TEXT_FAINT());
     v.slider_trailing_fill = true;
     v.handle_shape = HandleShape::Circle;
     v.striped = false;
@@ -148,43 +180,43 @@ fn visuals() -> egui::Visuals {
 
     // Texte et traits « non interactifs » : labels, séparateurs.
     let w = &mut v.widgets.noninteractive;
-    w.bg_fill = BG_DEEP;
-    w.weak_bg_fill = BG_BASE;
-    w.bg_stroke = Stroke::new(1.0_f32, BORDER_SOFT);
-    w.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    w.bg_fill = BG_DEEP();
+    w.weak_bg_fill = BG_BASE();
+    w.bg_stroke = Stroke::new(1.0_f32, BORDER_SOFT());
+    w.fg_stroke = Stroke::new(1.0_f32, TEXT());
     w.corner_radius = radius;
     w.expansion = 0.0;
 
     // Boutons, combos, champs au repos.
     let w = &mut v.widgets.inactive;
-    w.bg_fill = BG_DEEP;
-    w.weak_bg_fill = BG_RAISED;
-    w.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    w.fg_stroke = Stroke::new(1.6_f32, TEXT_DIM);
+    w.bg_fill = crate::theme::creux();
+    w.weak_bg_fill = BG_RAISED();
+    w.bg_stroke = Stroke::new(1.0_f32, BORDER());
+    w.fg_stroke = Stroke::new(1.6_f32, TEXT_DIM());
     w.corner_radius = radius;
     w.expansion = 0.0;
 
     let w = &mut v.widgets.hovered;
-    w.bg_fill = BG_ACTIVE;
-    w.weak_bg_fill = BG_HOVER;
-    w.bg_stroke = Stroke::new(1.0_f32, melanger(BORDER, ACCENT, 0.35));
-    w.fg_stroke = Stroke::new(1.8_f32, TEXT);
+    w.bg_fill = BG_ACTIVE();
+    w.weak_bg_fill = BG_HOVER();
+    w.bg_stroke = Stroke::new(1.0_f32, melanger(BORDER(), ACCENT(), 0.35));
+    w.fg_stroke = Stroke::new(1.8_f32, TEXT());
     w.corner_radius = radius;
     w.expansion = 1.0;
 
     let w = &mut v.widgets.active;
-    w.bg_fill = BG_ACTIVE;
-    w.weak_bg_fill = BG_ACTIVE;
-    w.bg_stroke = Stroke::new(1.0_f32, ACCENT);
-    w.fg_stroke = Stroke::new(1.8_f32, TEXT);
+    w.bg_fill = BG_ACTIVE();
+    w.weak_bg_fill = BG_ACTIVE();
+    w.bg_stroke = Stroke::new(1.0_f32, ACCENT());
+    w.fg_stroke = Stroke::new(1.8_f32, TEXT());
     w.corner_radius = radius;
     w.expansion = 0.0;
 
     let w = &mut v.widgets.open;
-    w.bg_fill = BG_DEEP;
-    w.weak_bg_fill = BG_HOVER;
-    w.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    w.fg_stroke = Stroke::new(1.0_f32, TEXT);
+    w.bg_fill = BG_DEEP();
+    w.weak_bg_fill = BG_HOVER();
+    w.bg_stroke = Stroke::new(1.0_f32, BORDER());
+    w.fg_stroke = Stroke::new(1.0_f32, TEXT());
     w.corner_radius = radius;
 
     v
@@ -214,10 +246,10 @@ mod tests {
         ctx.run_ui(entree, |ui| {
             let ctx = ui.ctx();
             assert_eq!(ctx.theme(), egui::Theme::Dark);
-            assert_eq!(ctx.global_style().visuals.window_fill, BG_RAISED);
+            assert_eq!(ctx.global_style().visuals.window_fill, BG_RAISED());
             assert!(ctx.global_style().visuals.dark_mode);
         }).drop_without_applying_deltas();
         // Et même la case « clair » porte nos couleurs, au cas où.
-        assert_eq!(ctx.style_of(egui::Theme::Light).visuals.window_fill, BG_RAISED);
+        assert_eq!(ctx.style_of(egui::Theme::Light).visuals.window_fill, BG_RAISED());
     }
 }

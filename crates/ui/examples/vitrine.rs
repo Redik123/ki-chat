@@ -6,9 +6,10 @@
 //!
 //! `VITRINE_CAPTURE=dossier` : la vitrine se photographie page par page
 //! (`vitrine-1.png`, `vitrine-2.png`…) puis se ferme — de quoi voir un
-//! changement sans ouvrir la fenêtre soi-même.
+//! changement sans ouvrir la fenêtre soi-même. `BANC_THEME=clair` (ou
+//! `clair/violet`, `noel`, `nouvel-an`) la montre dans un autre thème.
 
-use eframe::egui::{self, vec2, Color32, CornerRadius, RichText, Sense};
+use eframe::egui::{self, vec2, CornerRadius, RichText, Sense};
 use ki_ui::composants::{self as c, Bouton, Taille, Texte, Ton};
 use ki_ui::flex::{Case, Flex, Repartit};
 use ki_ui::icones::{self, Icon};
@@ -19,8 +20,13 @@ use ki_ui::tableau::{Colonne, Tableau};
 fn main() -> eframe::Result {
     // Le mouchard de ki-ui parle au journal : on le veut dans le terminal.
     let _ = tracing_subscriber::fmt().try_init();
+    let mut fenetre = egui::ViewportBuilder::default().with_inner_size([1100.0, 860.0]).with_title("Vitrine ki-ui");
+    if std::env::var_os("VITRINE_CAPTURE").is_some() {
+        // Personne ne regarde : loin des écrans, sans prendre le clavier.
+        fenetre = ki_ui::banc::hors_ecran(fenetre);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 860.0]).with_title("Vitrine ki-ui"),
+        viewport: fenetre,
         ..Default::default()
     };
     eframe::run_native(
@@ -28,6 +34,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             ki_ui::style::installer(&cc.egui_ctx);
+            ki_ui::banc::poser_le_theme(&cc.egui_ctx);
             let capture = std::env::var_os("VITRINE_CAPTURE").map(|d| Capture {
                 dossier: d.into(),
                 page: 0,
@@ -70,7 +77,8 @@ struct Capture {
 impl eframe::App for Vitrine {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // Les vumètres et le sablier bougent : une image par 30 ms.
-        let temps = ui.input(|i| i.time);
+        // En capture, l'heure est arrêtée : deux photos se comparent.
+        let temps = if self.capture.is_some() { 1.0 } else { ui.input(|i| i.time) };
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(30));
         let niveau = ((temps * 1.7).sin() * 0.5 + 0.5) as f32;
 
@@ -80,7 +88,7 @@ impl eframe::App for Vitrine {
         }
         egui::CentralPanel::default().show(ui, |ui| {
             let sortie = zone.show(ui, |ui| {
-                ui.label(RichText::new("Vitrine ki-ui").size(texte::GRAND).strong().color(couleur::TEXT));
+                ui.label(RichText::new("Vitrine ki-ui").size(texte::GRAND).strong().color(couleur::TEXT()));
                 c::hint(ui, "Tout ce qu'une appli ki-* a sous la main : jetons, composants, mise en page.");
                 ui.add_space(espace::L);
 
@@ -146,12 +154,12 @@ impl Vitrine {
     fn palette(&mut self, ui: &mut egui::Ui) {
         c::section(ui, Icon::Star, "Palette", Some("ki_ui::jetons::couleur"), |ui| {
             Flex::ligne().ecart(espace::M).passer_a_la_ligne().show(ui, "teintes", |f| {
-                for (nom, teinte) in couleur::NOMMEES {
+                for (nom, teinte) in couleur::NOMMEES() {
                     f.ui(|ui| {
                         ui.vertical(|ui| {
                             let (rect, _) = ui.allocate_exact_size(vec2(110.0, 34.0), Sense::hover());
                             ui.painter().rect_filled(rect, CornerRadius::same(rayon::M), teinte);
-                            ui.label(RichText::new(nom).size(texte::MINUSCULE).color(couleur::TEXT_DIM));
+                            ui.label(RichText::new(nom).size(texte::MINUSCULE).color(couleur::TEXT_DIM()));
                         });
                     });
                 }
@@ -174,7 +182,7 @@ impl Vitrine {
                 ui.horizontal(|ui| {
                     ui.add_sized(vec2(70.0, 14.0), egui::Label::new(RichText::new(format!("{nom} · {v}")).size(texte::PETIT)));
                     let (rect, _) = ui.allocate_exact_size(vec2(v * 4.0, 10.0), Sense::hover());
-                    ui.painter().rect_filled(rect, CornerRadius::same(2), couleur::ACCENT);
+                    ui.painter().rect_filled(rect, CornerRadius::same(2), couleur::ACCENT());
                 });
             }
             ui.add_space(espace::M);
@@ -184,7 +192,7 @@ impl Vitrine {
                     f.ui(|ui| {
                         ui.vertical(|ui| {
                             let (rect, _) = ui.allocate_exact_size(vec2(64.0, 40.0), Sense::hover());
-                            ui.painter().rect_filled(rect, CornerRadius::same(r), couleur::BG_ACTIVE);
+                            ui.painter().rect_filled(rect, CornerRadius::same(r), couleur::BG_ACTIVE());
                             ui.label(RichText::new(format!("{nom} · {r}")).size(texte::MINUSCULE));
                         });
                     });
@@ -215,7 +223,7 @@ impl Vitrine {
                 f.ui(|ui| c::Bouton::new("Attention").icone(Icon::Warning).teinte(Ton::Alerte).show(ui));
                 f.ui(|ui| c::Bouton::new("Info").icone(Icon::Info).teinte(Ton::Info).show(ui));
                 f.ui(|ui| c::Bouton::icone_seule(Icon::Gear).bulle("Réglages").show(ui));
-                f.ui(|ui| c::Bouton::icone_seule(Icon::Send).couleur(couleur::ACCENT).bulle("Envoyer, teinté").show(ui));
+                f.ui(|ui| c::Bouton::icone_seule(Icon::Send).couleur(couleur::ACCENT()).bulle("Envoyer, teinté").show(ui));
             });
         });
     }
@@ -265,8 +273,8 @@ impl Vitrine {
                     f.case(Case::new().largeur(84.0), |ui| {
                         ui.vertical_centered(|ui| {
                             let (rect, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                            icones::draw(ui.painter(), rect, icone, couleur::TEXT);
-                            ui.label(RichText::new(format!("{icone:?}")).size(texte::MINUSCULE).color(couleur::TEXT_FAINT));
+                            icones::draw(ui.painter(), rect, icone, couleur::TEXT());
+                            ui.label(RichText::new(format!("{icone:?}")).size(texte::MINUSCULE).color(couleur::TEXT_FAINT()));
                         });
                     });
                 }
@@ -316,18 +324,18 @@ impl Vitrine {
                 self.bandeau_ferme = true;
             }
             ui.add_space(espace::S);
-            c::encart(ui, couleur::INFO, |ui| {
-                ui.label(RichText::new("Un encart : ce qu'on veut, sur un fond teinté.").color(couleur::INFO));
+            c::encart(ui, couleur::INFO(), |ui| {
+                ui.label(RichText::new("Un encart : ce qu'on veut, sur un fond teinté.").color(couleur::INFO()));
             });
             ui.add_space(espace::S);
             c::rappel(ui, "↩ Réponse à Kiwi — un rappel discret au-dessus d'un champ, tronqué s'il le faut", "Ne plus répondre");
             ui.add_space(espace::S);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Bastion").color(couleur::TEXT));
-                c::etiquette(ui, "BOT", couleur::ACCENT);
+                ui.label(RichText::new("Bastion").color(couleur::TEXT()));
+                c::etiquette(ui, "BOT", couleur::ACCENT());
                 ui.add_space(espace::M);
-                ui.label(RichText::new("Visiteur").color(couleur::TEXT));
-                c::etiquette(ui, "INVITÉ", couleur::INVITE);
+                ui.label(RichText::new("Visiteur").color(couleur::TEXT()));
+                c::etiquette(ui, "INVITÉ", couleur::INVITE());
             });
             ui.add_space(espace::M);
             c::group_title(ui, Icon::Chat, "Titre de groupe");
@@ -348,9 +356,9 @@ impl Vitrine {
         c::section(ui, Icon::Chat, "Emoji en couleur", Some("ki_ui::emoji — la police emoji du système, en aplats"), |ui| {
             let phrase = "gg 🔥🔥 on a gagné 😂👍🏽 bravo l'équipe 👨‍💻❤️ à demain 🎉 (drapeaux : 🇫🇷)";
             c::section_label(ui, "ki-ui");
-            ki_ui::emoji::label(ui, RichText::new(phrase).size(texte::CORPS).color(couleur::TEXT));
+            ki_ui::emoji::label(ui, RichText::new(phrase).size(texte::CORPS).color(couleur::TEXT()));
             c::section_label(ui, "egui seul");
-            ui.label(RichText::new(phrase).size(texte::CORPS).color(couleur::TEXT));
+            ui.label(RichText::new(phrase).size(texte::CORPS).color(couleur::TEXT()));
             ui.add_space(espace::M);
             c::section_label(ui, "en grand");
             ki_ui::emoji::label(ui, RichText::new("🔥😂🎉👀").size(40.0));
@@ -394,21 +402,21 @@ impl Vitrine {
 
     fn mesures(&mut self, ui: &mut egui::Ui, niveau: f32, temps: f64) {
         c::section(ui, Icon::Volume, "Mesures et présence", Some("meter, spinner, status_dot, avatar…"), |ui| {
-            c::meter(ui, niveau, vec2(240.0, 8.0), couleur::ACCENT);
+            c::meter(ui, niveau, vec2(240.0, 8.0), couleur::ACCENT());
             ui.add_space(espace::S);
-            c::meter_with_threshold(ui, niveau, Some(0.6), vec2(240.0, 10.0), couleur::SPEAK);
+            c::meter_with_threshold(ui, niveau, Some(0.6), vec2(240.0, 10.0), couleur::SPEAK());
             ui.add_space(espace::M);
             Flex::ligne().ecart(espace::L).show(ui, "presence", |f| {
                 f.ui(|ui| {
                     let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
-                    c::spinner(ui.painter(), rect.center(), 9.0, temps, couleur::ACCENT);
+                    c::spinner(ui.painter(), rect.center(), 9.0, temps, couleur::ACCENT());
                 });
-                f.ui(|ui| c::status_dot(ui, couleur::SPEAK, "en ligne", texte::PETIT));
-                f.ui(|ui| c::signal_badge(ui, 3, "12 ms", couleur::ACCENT));
+                f.ui(|ui| c::status_dot(ui, couleur::SPEAK(), "en ligne", texte::PETIT));
+                f.ui(|ui| c::signal_badge(ui, 3, "12 ms", couleur::ACCENT()));
                 f.ui(|ui| {
                     c::stat_row(
                         ui,
-                        &[(Icon::ArrowUp, "64 kbit/s".into(), couleur::TEXT_DIM), (Icon::ArrowDown, "70 kbit/s".into(), couleur::TEXT_DIM)],
+                        &[(Icon::ArrowUp, "64 kbit/s".into(), couleur::TEXT_DIM()), (Icon::ArrowDown, "70 kbit/s".into(), couleur::TEXT_DIM())],
                         texte::PETIT,
                     )
                 });
@@ -430,13 +438,13 @@ impl Vitrine {
                 f.grandit(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.pseudo).margin(egui::Margin::symmetric(4, 5)).desired_width(ui.available_width()));
                 });
-                f.ui(|ui| c::Bouton::icone_seule(Icon::Send).couleur(couleur::ACCENT).bulle("Envoyer").show(ui));
+                f.ui(|ui| c::Bouton::icone_seule(Icon::Send).couleur(couleur::ACCENT()).bulle("Envoyer").show(ui));
             });
             ui.add_space(espace::M);
             c::section_label(ui, "répartis : le premier au début, le dernier à la fin");
             Flex::ligne().repartir(Repartit::Entre).show(ui, "entre", |f| {
                 f.ui(|ui| c::Bouton::new("Précédent").icone(Icon::ChevronLeft).show(ui));
-                f.ui(|ui| ui.label(RichText::new("page 2 / 5").color(couleur::TEXT_DIM)));
+                f.ui(|ui| ui.label(RichText::new("page 2 / 5").color(couleur::TEXT_DIM())));
                 f.ui(|ui| c::Bouton::new("Suivant").icone(Icon::ChevronRight).show(ui));
             });
             ui.add_space(espace::M);
@@ -445,10 +453,10 @@ impl Vitrine {
                 for mot in ["Valorant", "Ascent", "Diamant 3", "compétitive", "party 2/5", "Lotus", "Haven", "8-9", "Jett", "Chamber"] {
                     f.ui(|ui| {
                         egui::Frame::NONE
-                            .fill(couleur::BG_ACTIVE)
+                            .fill(couleur::BG_ACTIVE())
                             .corner_radius(CornerRadius::same(rayon::PILULE))
                             .inner_margin(egui::Margin::symmetric(10, 4))
-                            .show(ui, |ui| ui.label(RichText::new(mot).size(texte::PETIT).color(Color32::WHITE)));
+                            .show(ui, |ui| ui.label(RichText::new(mot).size(texte::PETIT).color(ki_ui::theme::voile(255))));
                     });
                 }
             });
@@ -478,7 +486,7 @@ impl Vitrine {
                         tuile = tuile.ecart(e);
                     }
                     if i == 4 {
-                        tuile = tuile.couleur(couleur::INFO);
+                        tuile = tuile.couleur(couleur::INFO());
                     }
                     tuile.show(ui);
                 });
@@ -521,20 +529,20 @@ impl Vitrine {
                                 ui.label(RichText::new(nom).color(couleur::pour_pseudo(nom)));
                             }
                             Col::Rang => {
-                                ui.label(RichText::new(rang).color(couleur::TEXT_DIM));
+                                ui.label(RichText::new(rang).color(couleur::TEXT_DIM()));
                             }
                             Col::Forme => {
                                 for r in forme.chars() {
-                                    let teinte = if r == 'V' { couleur::ACCENT } else { couleur::DANGER };
+                                    let teinte = if r == 'V' { couleur::ACCENT() } else { couleur::DANGER() };
                                     let (rect, _) = ui.allocate_exact_size(vec2(9.0, 9.0), Sense::hover());
                                     ui.painter().rect_filled(rect, CornerRadius::same(2), teinte);
                                 }
                             }
                             Col::SeptJours => {
                                 let teinte = match rr {
-                                    r if r > 0 => couleur::ACCENT,
-                                    r if r < 0 => couleur::DANGER,
-                                    _ => couleur::TEXT_FAINT,
+                                    r if r > 0 => couleur::ACCENT(),
+                                    r if r < 0 => couleur::DANGER(),
+                                    _ => couleur::TEXT_FAINT(),
                                 };
                                 ui.label(RichText::new(format!("{rr:+}")).font(police::moyenne(ui.ctx(), texte::CORPS)).color(teinte));
                             }
@@ -544,9 +552,9 @@ impl Vitrine {
                 ui.add_space(espace::L);
                 c::section_label(ui, "le poids du texte");
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Ubuntu Light 3 – 1").size(texte::KPI).color(couleur::TEXT));
+                    ui.label(RichText::new("Ubuntu Light 3 – 1").size(texte::KPI).color(couleur::TEXT()));
                     ui.add_space(espace::XL);
-                    ui.label(RichText::new("Ubuntu Medium 3 – 1").font(police::moyenne(ui.ctx(), texte::KPI)).color(couleur::TEXT));
+                    ui.label(RichText::new("Ubuntu Medium 3 – 1").font(police::moyenne(ui.ctx(), texte::KPI)).color(couleur::TEXT()));
                 });
             },
         );
@@ -589,7 +597,7 @@ impl Vitrine {
                             let texte_ = std::iter::repeat_n("ki-chat", mots).collect::<Vec<_>>().join(" ");
                             ui.horizontal_top(|ui| {
                                 ui.label(RichText::new(format!("#{cle}")).color(couleur::pour_pseudo(&cle.to_string())).strong());
-                                ui.add(egui::Label::new(RichText::new(texte_).color(couleur::TEXT_DIM)).wrap());
+                                ui.add(egui::Label::new(RichText::new(texte_).color(couleur::TEXT_DIM())).wrap());
                             });
                         },
                     )

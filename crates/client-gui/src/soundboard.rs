@@ -262,8 +262,8 @@ impl Soundboard {
                                 };
                                 let bouton = egui::Button::new(Texte::Libelle.riche_ton(ui, Ton::Neutre, libelle))
                                     .min_size(Vec2::new(124.0, 44.0))
-                                    .fill(theme::BG_RAISED)
-                                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                                    .fill(theme::BG_RAISED())
+                                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER()))
                                     .corner_radius(egui::CornerRadius::same(rayon::L));
                                 let r = ui
                                     .add_enabled(en_vocal, bouton)

@@ -287,8 +287,8 @@ fn montrer_texte(ui: &mut egui::Ui, lignes: &[String], tronque: bool) {
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), hauteur), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_min_height(hauteur);
                 ui.spacing_mut().item_spacing.x = espace::M;
-                ui.label(egui::RichText::new(format!("{:>chiffres$}", i + 1)).font(police.clone()).color(crate::theme::TEXT_FAINT));
-                ui.add(egui::Label::new(egui::RichText::new(&lignes[i]).font(police.clone()).color(crate::theme::TEXT_DIM)).extend());
+                ui.label(egui::RichText::new(format!("{:>chiffres$}", i + 1)).font(police.clone()).color(crate::theme::TEXT_FAINT()));
+                ui.add(egui::Label::new(egui::RichText::new(&lignes[i]).font(police.clone()).color(crate::theme::TEXT_DIM())).extend());
             });
         }
     });
@@ -458,7 +458,7 @@ impl KiApp {
                     Contenu::Chargement => {
                         ui.horizontal(|ui| {
                             let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(18.0), egui::Sense::hover());
-                            ui::spinner(ui.painter(), r.center(), 6.0, ui.input(|i| i.time), crate::theme::TEXT_FAINT);
+                            ui::spinner(ui.painter(), r.center(), 6.0, ui.input(|i| i.time), crate::theme::TEXT_FAINT());
                             ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, "lecture du fichier…"));
                         });
                         ui.ctx().request_repaint_after(Duration::from_millis(100));

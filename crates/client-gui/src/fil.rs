@@ -12,7 +12,7 @@ use ki_ui::jetons::{espace, marge, rayon, texte};
 use ki_ui::liste::Liste;
 
 use crate::{
-    icons, images, jeux_fiche, jeux_ui, medias, porte_ui, prendre_echap, safe_name, theme, ui, visionneuse, KiApp,
+    icons, images, jeux_fiche, jeux_ui, medias, porte_ui, prendre_echap, safe_name, theme, ui, visionneuse, voeux_carte, KiApp,
     COMPTES_TUS_MAX, PIED_MARGE,
 };
 use crate::formats::{date_complete, day_key, day_label, format_time, shorten};
@@ -138,13 +138,13 @@ pub(crate) fn day_separator(ui: &mut egui::Ui, label: &str) {
         f.layout_no_wrap(
             label.to_owned(),
             egui::FontId::proportional(texte::PETIT),
-            TEXT_FAINT,
+            TEXT_FAINT(),
         )
     });
     let painter = ui.painter();
     let half = galley.size().x / 2.0;
     let y = rect.center().y;
-    let stroke = egui::Stroke::new(1.0_f32, theme::BORDER_SOFT);
+    let stroke = egui::Stroke::new(1.0_f32, theme::BORDER_SOFT());
     painter.line_segment(
         [
             egui::pos2(rect.left() + 16.0, y),
@@ -162,7 +162,7 @@ pub(crate) fn day_separator(ui: &mut egui::Ui, label: &str) {
     painter.galley(
         egui::pos2(rect.center().x - half, y - galley.size().y / 2.0),
         galley,
-        TEXT_FAINT,
+        TEXT_FAINT(),
     );
     ui.add_space(espace::S);
 }
@@ -198,12 +198,12 @@ pub(crate) fn separateur_nouveaux(ui: &mut egui::Ui) {
         return;
     }
     let galley = ui.fonts_mut(|f| {
-        f.layout_no_wrap("nouveaux messages".to_owned(), egui::FontId::proportional(texte::PETIT), ACCENT)
+        f.layout_no_wrap("nouveaux messages".to_owned(), egui::FontId::proportional(texte::PETIT), ACCENT())
     });
     let painter = ui.painter();
     let half = galley.size().x / 2.0;
     let y = rect.center().y;
-    let stroke = egui::Stroke::new(1.0_f32, theme::alpha(ACCENT, 140));
+    let stroke = egui::Stroke::new(1.0_f32, theme::alpha(ACCENT(), 140));
     painter.line_segment(
         [egui::pos2(rect.left() + 16.0, y), egui::pos2(rect.center().x - half - 10.0, y)],
         stroke,
@@ -212,7 +212,7 @@ pub(crate) fn separateur_nouveaux(ui: &mut egui::Ui) {
         [egui::pos2(rect.center().x + half + 10.0, y), egui::pos2(rect.right() - 16.0, y)],
         stroke,
     );
-    painter.galley(egui::pos2(rect.center().x - half, y - galley.size().y / 2.0), galley, ACCENT);
+    painter.galley(egui::pos2(rect.center().x - half, y - galley.size().y / 2.0), galley, ACCENT());
     ui.add_space(espace::XS);
 }
 
@@ -261,7 +261,7 @@ pub(crate) fn message_block(
             ui.add_space(espace::XL);
             if with_header {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(GUTTER), Sense::hover());
-                ui::paint_avatar(ui.painter(), rect, &msg.username, false, photo, theme::BG_BASE);
+                ui::paint_avatar(ui.painter(), rect, &msg.username, false, photo, theme::BG_BASE());
             } else {
                 marge_vide = Some(ui.allocate_exact_size(Vec2::new(GUTTER, 1.0), Sense::hover()).0);
             }
@@ -307,7 +307,10 @@ pub(crate) fn message_block(
                             action = MessageAction::RejoindreUnJeu { partie: carte.id, vocal };
                         }
                     }
-                    _ => message_body(ui, &msg.text, membres, moi, (msg.user_id, msg.ts)),
+                    _ => match ki_protocol::voeux::annee(msg.user_id, &msg.username, &msg.text) {
+                        Some(annee) => voeux_carte::dessiner(ui, annee, crate::valo::maintenant_ms().saturating_sub(msg.ts), ki_ui::mouvement::reduit()),
+                        None => message_body(ui, &msg.text, membres, moi, (msg.user_id, msg.ts)),
+                    },
                 }
                 if msg.edited {
                     ui.label(Texte::Minuscule.riche(ui, "(modifié)"));
@@ -343,7 +346,7 @@ pub(crate) fn message_block(
                         ui.spacing_mut().item_spacing.x = espace::XS;
                         for r in &msg.reactions {
                             let mienne = moi_id.is_some_and(|me| r.users.contains(&me));
-                            let encre = if mienne { ACCENT } else { TEXT_DIM };
+                            let encre = if mienne { ACCENT() } else { TEXT_DIM() };
                             let pastille = match ki_ui::emoji::image(ui.ctx(), &r.emoji) {
                                 Some(image) => egui::Button::image_and_text(
                                     image.fit_to_exact_size(Vec2::splat(16.0)),
@@ -357,10 +360,10 @@ pub(crate) fn message_block(
                             };
                             let pastille = pastille
                                 .corner_radius(egui::CornerRadius::same(rayon::XL))
-                                .fill(if mienne { theme::alpha(ACCENT, 40) } else { theme::BG_RAISED })
+                                .fill(if mienne { theme::alpha(ACCENT(), 40) } else { theme::BG_RAISED() })
                                 .stroke(egui::Stroke::new(
                                     1.0_f32,
-                                    if mienne { theme::alpha(ACCENT, 160) } else { theme::BORDER },
+                                    if mienne { theme::alpha(ACCENT(), 160) } else { theme::BORDER() },
                                 ));
                             if ui.add(pastille).clicked() {
                                 action = MessageAction::Reagir(r.emoji.clone(), !mienne);
@@ -380,7 +383,7 @@ pub(crate) fn message_block(
     if ui.rect_contains_pointer(row) {
         ui.painter().set(
             bg_slot,
-            egui::epaint::RectShape::filled(row, egui::CornerRadius::same(rayon::L), theme::BG_GHOST),
+            egui::epaint::RectShape::filled(row, egui::CornerRadius::same(rayon::L), theme::BG_GHOST()),
         );
         // Un message groupé n'affiche pas son heure : sous la souris, elle
         // s'écrit dans sa marge, à la hauteur de sa première ligne.
@@ -390,7 +393,7 @@ pub(crate) fn message_block(
                 egui::Align2::CENTER_CENTER,
                 format_time(msg.ts),
                 egui::FontId::proportional(texte::MINUSCULE),
-                TEXT_FAINT,
+                TEXT_FAINT(),
             );
         }
         // Une fiche ne se modifie pas : son texte ne se voit pas ici.
@@ -450,8 +453,8 @@ fn barre_d_actions(ui: &mut egui::Ui, row: egui::Rect, le_mien: bool) -> Option<
     ui.painter().rect(
         cadre,
         egui::CornerRadius::same(rayon::M),
-        theme::BG_RAISED,
-        egui::Stroke::new(1.0_f32, theme::BORDER),
+        theme::BG_RAISED(),
+        egui::Stroke::new(1.0_f32, theme::BORDER()),
         egui::StrokeKind::Inside,
     );
     let mut barre = ui.new_child(
@@ -489,8 +492,8 @@ enum GesteFichier {
 fn carte_de_fichier(ui: &mut egui::Ui, nom: &str) -> Option<GesteFichier> {
     ui.add_space(espace::S);
     egui::Frame::NONE
-        .fill(theme::BG_RAISED)
-        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+        .fill(theme::BG_RAISED())
+        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER()))
         .corner_radius(egui::CornerRadius::same(rayon::M))
         .inner_margin(marge::symetrique(espace::M, espace::S))
         .show(ui, |ui| {
@@ -499,7 +502,7 @@ fn carte_de_fichier(ui: &mut egui::Ui, nom: &str) -> Option<GesteFichier> {
             let place = (ui.available_width() - 300.0).clamp(140.0, 360.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = espace::M;
-                ui::glyph(ui, Icon::Paperclip, 18.0, TEXT_DIM);
+                ui::glyph(ui, Icon::Paperclip, 18.0, TEXT_DIM());
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     ui.set_max_width(place);
@@ -543,13 +546,13 @@ pub(crate) fn image_preview(ui: &mut egui::Ui, url: &str, previews: &mut images:
             let (rect, _) = ui.allocate_exact_size(place, Sense::hover());
             let rect = egui::Rect::from_min_size(rect.min, Vec2::new(180.0, 24.0));
             let center = egui::pos2(rect.left() + 9.0, rect.center().y);
-            ui::spinner(ui.painter(), center, 6.0, ui.input(|i| i.time), TEXT_FAINT);
+            ui::spinner(ui.painter(), center, 6.0, ui.input(|i| i.time), TEXT_FAINT());
             ui.painter().text(
                 egui::pos2(rect.left() + 24.0, rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 "chargement de l'image…",
                 egui::FontId::proportional(texte::COURANT),
-                TEXT_FAINT,
+                TEXT_FAINT(),
             );
             false
         }
@@ -587,7 +590,7 @@ pub(crate) fn vignette(ui: &mut egui::Ui, texture: &egui::TextureHandle, max_w: 
             ui.painter().rect_stroke(
                 rect,
                 egui::CornerRadius::same(rayon::M),
-                egui::Stroke::new(1.0_f32, theme::alpha(ACCENT, 160)),
+                egui::Stroke::new(1.0_f32, theme::alpha(ACCENT(), 160)),
                 egui::StrokeKind::Inside,
             );
         }
@@ -608,7 +611,7 @@ pub(crate) fn video_card(ui: &mut egui::Ui, url: &str, previews: &mut images::Pr
         images::EtatMeta::Chargement | images::EtatMeta::EnPreparation => {
             let (rect, _) = ui.allocate_exact_size(Vec2::new(220.0, 24.0), Sense::hover());
             let center = egui::pos2(rect.left() + 9.0, rect.center().y);
-            ui::spinner(ui.painter(), center, 6.0, ui.input(|i| i.time), TEXT_FAINT);
+            ui::spinner(ui.painter(), center, 6.0, ui.input(|i| i.time), TEXT_FAINT());
             let texte = if matches!(etat, images::EtatMeta::Chargement) {
                 "vidéo…"
             } else {
@@ -619,7 +622,7 @@ pub(crate) fn video_card(ui: &mut egui::Ui, url: &str, previews: &mut images::Pr
                 egui::Align2::LEFT_CENTER,
                 texte,
                 egui::FontId::proportional(texte::COURANT),
-                TEXT_FAINT,
+                TEXT_FAINT(),
             );
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
             return false;
@@ -642,7 +645,7 @@ pub(crate) fn video_card(ui: &mut egui::Ui, url: &str, previews: &mut images::Pr
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        painter.rect_filled(rect, egui::CornerRadius::same(rayon::M), theme::BG_DEEP);
+        painter.rect_filled(rect, egui::CornerRadius::same(rayon::M), theme::BG_DEEP());
         let texture = poster.and_then(|p| match previews.chez_nous(ui.ctx(), &p) {
             Some(images::Preview::Ready(t)) => Some(t),
             _ => None,
@@ -652,28 +655,30 @@ pub(crate) fn video_card(ui: &mut egui::Ui, url: &str, previews: &mut images::Pr
             painter.image(t.id(), rect, uv, Color32::WHITE);
         } else {
             let c = rect.center() - Vec2::new(0.0, 18.0);
-            icons::draw(painter, egui::Rect::from_center_size(c, Vec2::splat(28.0)), Icon::Film, TEXT_FAINT);
+            icons::draw(painter, egui::Rect::from_center_size(c, Vec2::splat(28.0)), Icon::Film, TEXT_FAINT());
         }
         // Le bouton de lecture, au centre.
         let c = rect.center();
         let r = 22.0;
-        let fond = if response.hovered() { theme::alpha(ACCENT, 230) } else { Color32::from_black_alpha(150) };
+        // Posé sur une image : de l'encre claire, quel que soit le thème.
+        let encre = ki_ui::theme::toujours_sombre(TEXT);
+        let fond = if response.hovered() { theme::alpha(ACCENT(), 230) } else { Color32::from_black_alpha(150) };
         painter.circle_filled(c, r, fond);
-        painter.circle_stroke(c, r, egui::Stroke::new(1.0_f32, theme::alpha(TEXT, 120)));
-        icons::draw(painter, egui::Rect::from_center_size(c + Vec2::new(2.0, 0.0), Vec2::splat(22.0)), Icon::Play, TEXT);
+        painter.circle_stroke(c, r, egui::Stroke::new(1.0_f32, theme::alpha(encre, 120)));
+        icons::draw(painter, egui::Rect::from_center_size(c + Vec2::new(2.0, 0.0), Vec2::splat(22.0)), Icon::Play, encre);
         if duree_s > 0.0 {
             let texte = visionneuse::mmss((duree_s * 1000.0) as u64);
-            let galley = painter.layout_no_wrap(texte, egui::FontId::proportional(texte::PETIT), TEXT);
+            let galley = painter.layout_no_wrap(texte, egui::FontId::proportional(texte::PETIT), encre);
             let pos = egui::pos2(rect.right() - 8.0 - galley.size().x, rect.bottom() - 8.0 - galley.size().y);
             let fond = egui::Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(5.0, 2.0));
             painter.rect_filled(fond, egui::CornerRadius::same(rayon::S), Color32::from_black_alpha(170));
-            painter.galley(pos, galley, TEXT);
+            painter.galley(pos, galley, encre);
         }
         if response.hovered() {
             painter.rect_stroke(
                 rect,
                 egui::CornerRadius::same(rayon::M),
-                egui::Stroke::new(1.0_f32, theme::alpha(ACCENT, 160)),
+                egui::Stroke::new(1.0_f32, theme::alpha(ACCENT(), 160)),
                 egui::StrokeKind::Inside,
             );
         }
@@ -844,7 +849,7 @@ fn citation(ui: &mut egui::Ui, blocs: &[markup::Bloc<'_>], ou: impl Fn(usize) ->
         .response
         .rect;
     let filet = egui::Rect::from_min_size(cadre.min, egui::vec2(FILET, cadre.height()));
-    ui.painter().rect_filled(filet, FILET / 2.0, ki_ui::jetons::couleur::BORDER_STRONG);
+    ui.painter().rect_filled(filet, FILET / 2.0, ki_ui::jetons::couleur::BORDER_STRONG());
 }
 
 /// Un spoiler : un pavé opaque tant qu'on n'a pas cliqué dessus. Le clic le
@@ -853,11 +858,11 @@ fn citation(ui: &mut egui::Ui, blocs: &[markup::Bloc<'_>], ou: impl Fn(usize) ->
 fn spoiler(ui: &mut egui::Ui, riche: RichText, ou: egui::Id) {
     let vu = ui.data(|d| d.get_temp::<bool>(ou)).unwrap_or(false);
     let reponse = if vu {
-        ki_ui::emoji::label_avec(ui, riche.background_color(theme::BG_RAISED), |l| l.sense(Sense::click()))
+        ki_ui::emoji::label_avec(ui, riche.background_color(theme::BG_RAISED()), |l| l.sense(Sense::click()))
     } else {
         // L'encre de la couleur du pavé : rien ne se lit, et le texte ne se
         // sélectionne pas — on ne le copie pas sans l'avoir dévoilé.
-        let pave = ki_ui::jetons::couleur::BORDER_STRONG;
+        let pave = ki_ui::jetons::couleur::BORDER_STRONG();
         ui.add(egui::Label::new(riche.color(pave).background_color(pave)).sense(Sense::click()).selectable(false))
             .on_hover_text("Spoiler : clique pour le voir")
     };
@@ -899,7 +904,7 @@ pub(crate) fn peindre_fragment(ui: &mut egui::Ui, frag: &markup::Fragment<'_>, h
             // Fond discret : ce qui distingue du code d'une phrase, c'est
             // la chasse fixe et un léger relief, pas une couleur criarde.
             ui.label(
-                habit.riche(ui, t, false).monospace().background_color(theme::BG_RAISED),
+                habit.riche(ui, t, false).monospace().background_color(theme::BG_RAISED()),
             );
         }
         F::Mention { pseudo, moi } => {
@@ -908,9 +913,9 @@ pub(crate) fn peindre_fragment(ui: &mut egui::Ui, frag: &markup::Fragment<'_>, h
             // salon actif devient un sapin de Noël et l'on cesse de voir
             // celles qui nous concernent.
             let (couleur, fond) = if *moi {
-                (theme::BG_DEEP, ACCENT)
+                (theme::BG_DEEP(), ACCENT())
             } else {
-                (ACCENT, theme::BG_RAISED)
+                (ACCENT(), theme::BG_RAISED())
             };
             ui.label(
                 RichText::new(format!("@{pseudo}"))
@@ -929,8 +934,8 @@ pub(crate) fn peindre_fragment(ui: &mut egui::Ui, frag: &markup::Fragment<'_>, h
 pub(crate) fn bloc_de_code(ui: &mut egui::Ui, langue: Option<&str>, code: &str, cle: ((UserId, u64), usize)) {
     ui.add_space(espace::XS);
     let cadre = egui::Frame::NONE
-        .fill(theme::BG_RAISED)
-        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+        .fill(theme::BG_RAISED())
+        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER()))
         .corner_radius(egui::CornerRadius::same(rayon::M))
         .inner_margin(marge::symetrique(espace::M, espace::S))
         .show(ui, |ui| {
@@ -975,7 +980,7 @@ pub(crate) fn copier_au_survol(ui: &mut egui::Ui, cadre: egui::Rect, id: egui::I
     };
     if ui.rect_contains_pointer(cadre.union(coin)) || vient_d_etre_copie {
         if !dehors {
-            ui.painter().rect_filled(coin, egui::CornerRadius::same(rayon::M), theme::BG_RAISED);
+            ui.painter().rect_filled(coin, egui::CornerRadius::same(rayon::M), theme::BG_RAISED());
         }
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(coin));
         let (icone, bulle) = if vient_d_etre_copie { (Icon::Check, "Copié") } else { (Icon::Copy, bulle) };
@@ -1000,7 +1005,7 @@ fn tableau_de_message(ui: &mut egui::Ui, t: &markup::Tableau<'_>, cle: ((UserId,
     const LARGEUR_MAX: f32 = 320.0;
     let colonnes = t.entetes.len();
     let mesure = |ui: &egui::Ui, texte: &str, taille: f32| {
-        ui.fonts_mut(|f| f.layout_no_wrap(texte.to_owned(), egui::FontId::proportional(taille), TEXT).size().x)
+        ui.fonts_mut(|f| f.layout_no_wrap(texte.to_owned(), egui::FontId::proportional(taille), TEXT()).size().x)
     };
     // La largeur des colonnes et ce qu'elles contiennent ne changent qu'avec
     // le message : mesurées une fois — une mise en page par case, à chaque
@@ -1052,7 +1057,7 @@ fn tableau_de_message(ui: &mut egui::Ui, t: &markup::Tableau<'_>, cle: ((UserId,
     };
     ui.add_space(espace::XS);
     let cadre = egui::Frame::NONE
-        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER()))
         .corner_radius(egui::CornerRadius::same(rayon::M))
         .inner_margin(marge::symetrique(0.0, espace::XS))
         .show(ui, |ui| {
@@ -1088,7 +1093,7 @@ pub(crate) fn empty_state(ui: &mut egui::Ui, channel: &str) {
     ui.vertical_centered(|ui| {
         ui.add_space((ui.available_height() * 0.32).max(40.0));
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
-        icons::draw(ui.painter(), rect, Icon::Chat, theme::BORDER);
+        icons::draw(ui.painter(), rect, Icon::Chat, theme::BORDER());
         ui.add_space(espace::L);
         ui.label(
             Texte::Corps.riche_ton(ui, Ton::Discret, format!("Personne n'a encore parlé dans #{channel}")),
@@ -1138,19 +1143,19 @@ impl KiApp {
         let mut actions_porte: Vec<porte_ui::Action> = Vec::new();
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(theme::BG_BASE))
+            .frame(egui::Frame::NONE.fill(theme::BG_BASE()))
             .show(ui, |ui| {
                 // --- En-tête ---
                 egui::Panel::top("chat_head")
                     .frame(
                         egui::Frame::NONE
-                            .fill(theme::BG_BASE)
+                            .fill(theme::BG_BASE())
                             .inner_margin(marge::symetrique(espace::XL, espace::L)),
                     )
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             self.bouton_de_colonne(ui, Colonne::Salons);
-                            ui::glyph(ui, Icon::Hash, 17.0, TEXT_FAINT);
+                            ui::glyph(ui, Icon::Hash, 17.0, TEXT_FAINT());
                             // Plus de compteur ici : un salon textuel n'a pas
                             // de membres, et la colonne de droite dit déjà qui
                             // est connecté au serveur.
@@ -1200,7 +1205,7 @@ impl KiApp {
                     egui::Panel::top("chat_musique")
                         .frame(
                             egui::Frame::NONE
-                                .fill(theme::BG_RAISED)
+                                .fill(theme::BG_RAISED())
                                 .inner_margin(marge::symetrique(espace::XL, espace::M)),
                         )
                         .show(ui, |ui| self.bandeau_musique(ui));
@@ -1218,12 +1223,12 @@ impl KiApp {
                     egui::Panel::top("chat_cartes")
                         .frame(
                             egui::Frame::NONE
-                                .fill(theme::BG_RAISED)
+                                .fill(theme::BG_RAISED())
                                 .inner_margin(marge::symetrique(espace::XL, espace::M)),
                         )
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui::glyph(ui, Icon::Cartes, 16.0, if mon_tour { ACCENT } else { TEXT_DIM });
+                                ui::glyph(ui, Icon::Cartes, 16.0, if mon_tour { ACCENT() } else { TEXT_DIM() });
                                 let phrase = if mon_tour {
                                     "À toi de jouer aux cartes !".to_string()
                                 } else if au_bot {
@@ -1245,7 +1250,7 @@ impl KiApp {
                                 };
                                 ui.label(
                                     RichText::new(phrase)
-                                        .color(if mon_tour { ACCENT } else { TEXT })
+                                        .color(if mon_tour { ACCENT() } else { TEXT() })
                                         .size(texte::COURANT),
                                 );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1269,12 +1274,12 @@ impl KiApp {
                     egui::Panel::top("chat_journal")
                         .frame(
                             egui::Frame::NONE
-                                .fill(theme::BG_RAISED)
+                                .fill(theme::BG_RAISED())
                                 .inner_margin(marge::symetrique(espace::XL, espace::M)),
                         )
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui::glyph(ui, Icon::Target, 16.0, theme::INFO);
+                                ui::glyph(ui, Icon::Target, 16.0, theme::INFO());
                                 ui.add(
                                     egui::Label::new(
                                         Texte::Libelle.riche_ton(ui, Ton::Neutre, "Garder l'historique de tes parties pour tes statistiques ? Durée, mode, carte, compte — rien d'autre",),
@@ -1306,12 +1311,12 @@ impl KiApp {
                     egui::Panel::top("chat_compte_riot")
                         .frame(
                             egui::Frame::NONE
-                                .fill(theme::BG_RAISED)
+                                .fill(theme::BG_RAISED())
                                 .inner_margin(marge::symetrique(espace::XL, espace::M)),
                         )
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui::glyph(ui, Icon::Target, 16.0, theme::WARN);
+                                ui::glyph(ui, Icon::Target, 16.0, theme::WARN());
                                 let phrase = if rien_de_lie {
                                     format!("Tu joues sur {} : le lier à ki-chat pour avoir ta fiche VALORANT ?", session.riot_id)
                                 } else {
@@ -1348,7 +1353,7 @@ impl KiApp {
                 egui::Panel::bottom("chat_input")
                     .frame(
                         egui::Frame::NONE
-                            .fill(theme::BG_BASE)
+                            .fill(theme::BG_BASE())
                             .inner_margin(egui::Margin {
                                 left: 16,
                                 right: 16,
@@ -1360,7 +1365,7 @@ impl KiApp {
 
                 // --- Conversation ---
                 egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE.fill(theme::BG_BASE))
+                    .frame(egui::Frame::NONE.fill(theme::BG_BASE()))
                     .show(ui, |ui| self.chat_log(ui, &channel_name));
             });
 
@@ -1371,11 +1376,11 @@ impl KiApp {
                 .fixed_pos(rect.min)
                 .show(ctx, |ui| {
                     let p = ui.painter();
-                    p.rect_filled(rect, 0.0, theme::alpha(theme::BG_DEEP, 200));
+                    p.rect_filled(rect, 0.0, theme::alpha(theme::BG_DEEP(), 200));
                     p.rect_stroke(
                         rect.shrink(18.0),
                         14.0,
-                        egui::Stroke::new(2.0_f32, ACCENT),
+                        egui::Stroke::new(2.0_f32, ACCENT()),
                         egui::StrokeKind::Inside,
                     );
                     p.text(
@@ -1383,7 +1388,7 @@ impl KiApp {
                         egui::Align2::CENTER_CENTER,
                         format!("Lâche pour envoyer dans #{channel_name}"),
                         egui::FontId::proportional(texte::GRAND),
-                        TEXT,
+                        TEXT(),
                     );
                     ui.allocate_rect(rect, Sense::hover());
                 });
@@ -1529,13 +1534,13 @@ impl KiApp {
                     // Le serveur lui-même (le fil de jeu, identifiant 0)
                     // parle en couleur d'accent : ce n'est pas un membre.
                     let color = if msg.user_id == 0 {
-                        ACCENT
+                        ACCENT()
                     } else if ki_protocol::est_invite(msg.user_id) {
                         // Un invité web, même parti depuis : sa couleur
                         // ne dépend pas du roster.
-                        theme::INVITE
+                        theme::INVITE()
                     } else {
-                        author_colors.get(&msg.user_id).copied().unwrap_or_else(|| color_for(&msg.username))
+                        author_colors.get(&msg.user_id).map_or_else(|| color_for(&msg.username), |a| a.couleur())
                     };
 
                     if jour_change {
@@ -1767,7 +1772,7 @@ impl KiApp {
                                 None => egui::Button::new(RichText::new(*emoji).size(texte::TITRE)),
                             };
                             let bouton = bouton
-                                .fill(if deja { theme::alpha(ACCENT, 40) } else { theme::BG_RAISED })
+                                .fill(if deja { theme::alpha(ACCENT(), 40) } else { theme::BG_RAISED() })
                                 .corner_radius(egui::CornerRadius::same(rayon::M));
                             if ui.add(bouton).clicked() {
                                 self.send(ClientMsg::React {

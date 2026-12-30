@@ -118,8 +118,8 @@ impl KiApp {
         // dont rien ne part est plus déroutant qu'une absence de champ.
         if !self.can(ki_protocol::perm::SEND_MESSAGE) {
             egui::Frame::NONE
-                .fill(theme::BG_RAISED)
-                .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                .fill(theme::BG_RAISED())
+                .stroke(egui::Stroke::new(1.0_f32, theme::BORDER()))
                 .corner_radius(egui::CornerRadius::same(rayon::XL))
                 .inner_margin(marge::symetrique(espace::L, espace::L))
                 .show(ui, |ui| {
@@ -143,8 +143,8 @@ impl KiApp {
         self.reply_bar(ui);
         let mut emoji_choisi: Option<String> = None;
         let cadre = egui::Frame::NONE
-            .fill(theme::BG_RAISED)
-            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+            .fill(theme::BG_RAISED())
+            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER()))
             .corner_radius(egui::CornerRadius::same(rayon::XL))
             .inner_margin(marge::symetrique(espace::S, espace::S))
             .show(ui, |ui| {
@@ -257,9 +257,9 @@ impl KiApp {
                         let (tint, aide) = match reste {
                             Some(r) => {
                                 ui.ctx().request_repaint_after(r);
-                                (Some(WARN), "un message toutes les 1,5 s — encore un instant")
+                                (Some(WARN()), "un message toutes les 1,5 s — encore un instant")
                             }
-                            None if filled => (Some(ACCENT), aide_envoi.as_str()),
+                            None if filled => (Some(ACCENT()), aide_envoi.as_str()),
                             None => (None, aide_envoi.as_str()),
                         };
                         if ui::Bouton::icone_seule(Icon::Send).couleur_si(tint).bulle(aide).show(ui).clicked() {

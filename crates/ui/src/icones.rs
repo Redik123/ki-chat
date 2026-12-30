@@ -46,6 +46,8 @@ pub enum Icon {
     HeadphonesOff,
     /// Un écran sur son pied, une lecture dedans : « diffuse ».
     Screen,
+    /// Une palette de peintre : l'apparence de ki-chat.
+    Palette,
     /// Les deux barres de la pause.
     Pause,
     /// Une flèche vers un plateau : « enregistrer sous ».
@@ -80,12 +82,12 @@ pub enum Icon {
 impl Icon {
     /// Toutes, dans l'ordre de l'énumération : le choix d'une icône pour une
     /// touche du Loupedeck.
-    pub const TOUTES: [Icon; 48] = [
+    pub const TOUTES: [Icon; 49] = [
         Icon::Star, Icon::Mic, Icon::MicOff, Icon::Headphones, Icon::Gear, Icon::Sliders, Icon::Crown,
         Icon::Paperclip, Icon::Copy, Icon::Plus, Icon::Refresh, Icon::Play, Icon::Target, Icon::Logout,
         Icon::Hash, Icon::User, Icon::Close, Icon::ArrowUp, Icon::ArrowDown, Icon::Ban, Icon::Key,
         Icon::Volume, Icon::Send, Icon::Check, Icon::Warning, Icon::Info, Icon::Chat, Icon::Pencil,
-        Icon::Trash, Icon::Server, Icon::Loupe, Icon::HeadphonesOff, Icon::Screen, Icon::Pause,
+        Icon::Trash, Icon::Server, Icon::Loupe, Icon::HeadphonesOff, Icon::Screen, Icon::Palette, Icon::Pause,
         Icon::Download, Icon::ChevronLeft, Icon::ChevronRight, Icon::Repeat, Icon::Film, Icon::Telephone,
         Icon::Sourire, Icon::Cartes, Icon::Repondre, Icon::Points, Icon::Suivante, Icon::Membres,
         Icon::Menu, Icon::Manette,
@@ -277,6 +279,15 @@ impl Pen<'_> {
                 self.seg((8.7, 9.1), (8.7, 12.9));
                 self.disc((14.6, 12.3), 1.15);
                 self.disc((17.0, 9.8), 1.15);
+            }
+            Icon::Palette => {
+                // Un ovale échancré en bas à droite, et quatre couleurs.
+                let mut bord = self.arc_pts((12.0, 12.0), 9.2, 75.0, 372.0);
+                bord.extend([(20.2, 16.0), (16.6, 15.6), (14.4, 17.4)]);
+                self.closed(&bord);
+                for (x, y) in [(7.4, 13.2), (8.8, 8.4), (13.2, 6.8), (16.8, 10.2)] {
+                    self.disc((x, y), 1.4);
+                }
             }
             Icon::Screen => {
                 self.rrect(2.5, 4.0, 21.5, 16.5, 2.0, false);

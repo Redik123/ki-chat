@@ -48,11 +48,11 @@ pub fn dessiner(ui: &mut Ui, fiche: &Fiche) -> Option<bool> {
     let largeur = (ui.available_width() - espace::L).min(LARGEUR);
     let finie = matches!(fiche.etat, Etat::Finie);
     let vive = matches!(&fiche.etat, Etat::EnCours(p) if a_rejoindre(p));
-    let bord = if vive { c::translucide(c::ACCENT, 110) } else { c::BORDER_SOFT };
+    let bord = if vive { c::translucide(c::ACCENT(), 110) } else { c::BORDER_SOFT() };
     let mut choix = None;
     ui.add_space(espace::XXS);
     egui::Frame::NONE
-        .fill(c::BG_RAISED)
+        .fill(c::BG_RAISED())
         .stroke(Stroke::new(1.0_f32, bord))
         .corner_radius(CornerRadius::same(rayon::XL))
         .inner_margin(marge::egale(espace::L))
@@ -66,7 +66,7 @@ pub fn dessiner(ui: &mut Ui, fiche: &Fiche) -> Option<bool> {
                     peindre_image(ui, rect, &fiche.jeu, &fiche.nom, fiche.image.as_ref(), coins);
                     // Finie, elle s'efface.
                     if finie {
-                        ui.painter().rect_filled(rect, coins, c::translucide(c::BG_RAISED, 170));
+                        ui.painter().rect_filled(rect, coins, c::translucide(c::BG_RAISED(), 170));
                     }
                 }
             };
@@ -117,7 +117,7 @@ fn texte(ui: &mut Ui, fiche: &Fiche) -> Option<bool> {
     // Le jeu s'installe : il n'y a plus qu'à attendre.
     if let (Some(etat), Some((_, part)), true) = (etat_en_mots(partie), partie.avance, partie.en_route) {
         ui.add_space(espace::S);
-        ui::meter(ui, part.unwrap_or(0.0), vec2(ui.available_width().min(260.0), 6.0), c::ACCENT);
+        ui::meter(ui, part.unwrap_or(0.0), vec2(ui.available_width().min(260.0), 6.0), c::ACCENT());
         ui.add_space(espace::XXS);
         phrase(ui, &format!("{etat}, puis le jeu s'ouvre"));
         return None;

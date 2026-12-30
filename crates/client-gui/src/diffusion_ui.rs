@@ -558,11 +558,11 @@ impl KiApp {
                         let echelle = (dispo.x / taille.x).min(hauteur / taille.y).min(1.0);
                         ui.image((tex.id(), taille * echelle.max(0.05)));
                     } else if avec_apercu {
-                        ui.label(RichText::new("démarrage de la capture…").color(TEXT_DIM));
+                        ui.label(RichText::new("démarrage de la capture…").color(TEXT_DIM()));
                     } else {
                         ui.label(
                             RichText::new("aperçu désactivé — la diffusion tourne")
-                                .color(TEXT_DIM),
+                                .color(TEXT_DIM()),
                         );
                     }
                     ui.add_space(espace::XS);

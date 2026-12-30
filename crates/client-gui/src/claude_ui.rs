@@ -207,8 +207,8 @@ impl Claude {
             None
         };
         let cadre = egui::Frame::NONE
-            .fill(theme::BG_RAISED)
-            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+            .fill(theme::BG_RAISED())
+            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER()))
             .corner_radius(egui::CornerRadius::same(rayon::XL));
         // Sans le droit de demander, pas de champ : la raison à sa place.
         if let Some(raison) = raison {
@@ -262,7 +262,7 @@ impl Claude {
                 f.ui(|ui| {
                     let pret = !occupe && !self.saisie.trim().is_empty();
                     let aide = if occupe { "Une question à la fois : Claude te répond" } else { "Envoyer (Entrée) — Maj+Entrée pour aller à la ligne" };
-                    if ui::Bouton::icone_seule(Icon::Send).couleur_si(pret.then_some(ACCENT)).bulle(aide).show(ui).clicked() {
+                    if ui::Bouton::icone_seule(Icon::Send).couleur_si(pret.then_some(ACCENT())).bulle(aide).show(ui).clicked() {
                         envoyer = true;
                         self.focus = true;
                     }
@@ -296,16 +296,16 @@ fn tour(ui: &mut egui::Ui, membre: &Membre<'_>, de_claude: bool, ts: Option<u64>
         ui.add_space(espace::XL);
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(GOUTTIERE), Sense::hover());
         if de_claude {
-            ui.painter().circle_filled(rect.center(), GOUTTIERE / 2.0, theme::alpha(ACCENT, 36));
-            icons::draw(ui.painter(), rect.shrink(9.0), Icon::Star, ACCENT);
+            ui.painter().circle_filled(rect.center(), GOUTTIERE / 2.0, theme::alpha(ACCENT(), 36));
+            icons::draw(ui.painter(), rect.shrink(9.0), Icon::Star, ACCENT());
         } else {
-            ui::paint_avatar(ui.painter(), rect, membre.pseudo, false, membre.photo, theme::BG_BASE);
+            ui::paint_avatar(ui.painter(), rect, membre.pseudo, false, membre.photo, theme::BG_BASE());
         }
         ui.add_space(espace::L);
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = espace::M;
-                let (nom, couleur) = if de_claude { ("Claude", ACCENT) } else { (membre.pseudo, theme::color_for(membre.pseudo)) };
+                let (nom, couleur) = if de_claude { ("Claude", ACCENT()) } else { (membre.pseudo, theme::color_for(membre.pseudo)) };
                 ui.label(Texte::Corps.gras(ui, nom).color(couleur));
                 if let Some(ts) = ts {
                     ui.label(Texte::Aide.riche(ui, format_time(ts)));
@@ -343,7 +343,7 @@ fn conversation(ui: &mut egui::Ui, cle: &str, messages: &[MessageClaude], membre
                     // (280 par seconde sur un écran rapide), le temps de toute
                     // la réponse : celui-ci se contente de vingt.
                     let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
-                    ui::spinner(ui.painter(), rect.center(), 6.0, ui.input(|i| i.time), ki_ui::jetons::couleur::TEXT_DIM);
+                    ui::spinner(ui.painter(), rect.center(), 6.0, ui.input(|i| i.time), ki_ui::jetons::couleur::TEXT_DIM());
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
                     ui.label(Texte::Libelle.riche_ton(ui, Ton::Discret, format!("{etape}…")));
                 });
@@ -360,7 +360,7 @@ fn accueil(ui: &mut egui::Ui) -> Option<&'static str> {
     ui.vertical_centered(|ui| {
         ui.add_space((ui.available_height() * 0.2).max(30.0));
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
-        icons::draw(ui.painter(), rect, Icon::Star, theme::BORDER);
+        icons::draw(ui.painter(), rect, Icon::Star, theme::BORDER());
         ui.add_space(espace::L);
         ui.label(Texte::Corps.riche_ton(ui, Ton::Discret, "Pose une question à Claude"));
         ui.add_space(espace::XS);
@@ -445,12 +445,12 @@ impl KiApp {
         let mut fermer = false;
         let mut question = None;
 
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE())).show(ui, |ui| {
             egui::Panel::top("claude_tete")
-                .frame(egui::Frame::NONE.fill(theme::BG_BASE).inner_margin(marge::symetrique(espace::XL, espace::L)))
+                .frame(egui::Frame::NONE.fill(theme::BG_BASE()).inner_margin(marge::symetrique(espace::XL, espace::L)))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui::glyph(ui, Icon::Star, 17.0, ACCENT);
+                        ui::glyph(ui, Icon::Star, 17.0, ACCENT());
                         ui.label(Texte::TitreSection.riche(ui, "Claude"));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui::Bouton::icone_seule(Icon::Close).bulle("Revenir au chat (Échap)").show(ui).clicked() {
@@ -487,7 +487,7 @@ impl KiApp {
                 });
 
             egui::Panel::bottom("claude_saisie")
-                .frame(egui::Frame::NONE.fill(theme::BG_BASE).inner_margin(egui::Margin {
+                .frame(egui::Frame::NONE.fill(theme::BG_BASE()).inner_margin(egui::Margin {
                     left: 16,
                     right: 16,
                     top: PIED_MARGE as i8,
@@ -495,7 +495,7 @@ impl KiApp {
                 }))
                 .show(ui, |ui| question = self.claude.zone_de_saisie(ui, illimite));
 
-            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE)).show(ui, |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE())).show(ui, |ui| {
                 let occupe = self.claude.occupe();
                 if self.claude.messages.is_empty() && !occupe {
                     if self.claude.etat.bloque {
@@ -617,7 +617,7 @@ impl KiApp {
             match colonne {
                 Col::Membre => {
                     if u.bloque {
-                        ui::glyph(ui, Icon::Ban, 13.0, theme::DANGER);
+                        ui::glyph(ui, Icon::Ban, 13.0, theme::DANGER());
                         ui.label(Texte::Corps.riche_ton(ui, Ton::Danger, &u.pseudo).strikethrough());
                     } else {
                         ui.label(Texte::Corps.riche(ui, &u.pseudo).color(theme::color_for(&u.pseudo)));

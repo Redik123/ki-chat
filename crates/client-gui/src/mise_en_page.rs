@@ -170,11 +170,11 @@ impl KiApp {
         };
         // Allumé quand on la voit : le bouton dit aussi où elle en est.
         let vue = tenue != Tenue::Rangee;
-        let bouton = ui::Bouton::icone_seule(icone).cote(24.0).couleur_si(vue.then_some(theme::TEXT)).bulle(bulle).show(ui);
+        let bouton = ui::Bouton::icone_seule(icone).cote(24.0).couleur_si(vue.then_some(theme::TEXT())).bulle(bulle).show(ui);
         // La liste des membres rangée cache les pastilles des messages
         // privés : un point sur son bouton dit qu'il y en a.
         if colonne == Colonne::Membres && tenue != Tenue::EnPlace && self.prives.a_lire() > 0 {
-            ui.painter().circle_filled(bouton.rect.right_top() + egui::vec2(-3.0, 3.0), 4.0, theme::ACCENT);
+            ui.painter().circle_filled(bouton.rect.right_top() + egui::vec2(-3.0, 3.0), 4.0, theme::ACCENT());
         }
         if bouton.clicked() {
             self.reglages.colonnes.basculer(colonne, self.rupture);
@@ -208,9 +208,9 @@ impl KiApp {
                 // Toute la zone se clique : ce qui tombe hors du tiroir le
                 // referme. Les widgets du tiroir, posés après, passent devant.
                 let voile = ui.allocate_rect(zone, egui::Sense::click());
-                ui.painter().rect_filled(zone, 0.0, ombre::VOILE);
-                ui.painter().add(ombre::TIROIR.as_shape(rect, 0.0));
-                ui.painter().rect_filled(rect, 0.0, theme::BG_SIDE);
+                ui.painter().rect_filled(zone, 0.0, ombre::VOILE());
+                ui.painter().add(ombre::TIROIR().as_shape(rect, 0.0));
+                ui.painter().rect_filled(rect, 0.0, theme::BG_SIDE());
                 // Les panneaux de la colonne prennent la place qu'on leur
                 // donne : exactement celle du tiroir.
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {

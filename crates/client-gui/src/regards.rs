@@ -520,7 +520,7 @@ impl KiApp {
                 // droite.
                 ui.vertical_centered(|ui| ui.image((tex.id(), taille * echelle.max(0.05))));
             } else {
-                ui.label(egui::RichText::new("en attente de la première image…").color(TEXT_DIM));
+                ui.label(egui::RichText::new("en attente de la première image…").color(TEXT_DIM()));
             }
         } else {
             let tuiles = self.regard.tuiles(ctx);

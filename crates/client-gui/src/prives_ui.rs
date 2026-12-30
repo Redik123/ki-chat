@@ -217,7 +217,7 @@ impl KiApp {
         let mut a_envoyer = None;
         let mut lu_jusqu_a = None;
 
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE())).show(ui, |ui| {
             let c = self.prives.conversations.entry(avec).or_default();
             // Sous les yeux : c'est lu, ici et sur nos autres appareils.
             if au_premier_plan && c.non_lus > 0 {
@@ -225,10 +225,10 @@ impl KiApp {
                 lu_jusqu_a = Some(c.dernier_ts);
             }
             egui::Panel::top("prive_tete")
-                .frame(egui::Frame::NONE.fill(theme::BG_BASE).inner_margin(marge::symetrique(espace::XL, espace::L)))
+                .frame(egui::Frame::NONE.fill(theme::BG_BASE()).inner_margin(marge::symetrique(espace::XL, espace::L)))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui::glyph(ui, Icon::Chat, 17.0, ACCENT);
+                        ui::glyph(ui, Icon::Chat, 17.0, ACCENT());
                         ui.label(Texte::TitreSection.riche(ui, &son_pseudo));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui::Bouton::icone_seule(Icon::Close).bulle("Revenir au chat (Échap)").show(ui).clicked() {
@@ -263,7 +263,7 @@ impl KiApp {
                 });
 
             egui::Panel::bottom("prive_saisie")
-                .frame(egui::Frame::NONE.fill(theme::BG_BASE).inner_margin(egui::Margin {
+                .frame(egui::Frame::NONE.fill(theme::BG_BASE()).inner_margin(egui::Margin {
                     left: 16,
                     right: 16,
                     top: PIED_MARGE as i8,
@@ -277,7 +277,7 @@ impl KiApp {
                     }
                 });
 
-            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE)).show(ui, |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE())).show(ui, |ui| {
                 if c.messages.is_empty() {
                     accueil(ui, &son_pseudo);
                     return;
@@ -345,7 +345,7 @@ fn tour(ui: &mut egui::Ui, pseudo: &str, photo: Option<&egui::TextureHandle>, ts
     ui.horizontal_top(|ui| {
         ui.add_space(espace::XL);
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(GOUTTIERE), Sense::hover());
-        ui::paint_avatar(ui.painter(), rect, pseudo, false, photo, theme::BG_BASE);
+        ui::paint_avatar(ui.painter(), rect, pseudo, false, photo, theme::BG_BASE());
         ui.add_space(espace::L);
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
@@ -366,7 +366,7 @@ fn accueil(ui: &mut egui::Ui, pseudo: &str) {
     ui.vertical_centered(|ui| {
         ui.add_space((ui.available_height() * 0.25).max(30.0));
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
-        icons::draw(ui.painter(), rect, Icon::Chat, theme::BORDER);
+        icons::draw(ui.painter(), rect, Icon::Chat, theme::BORDER());
         ui.add_space(espace::L);
         ui.label(Texte::Corps.riche_ton(ui, Ton::Discret, format!("Écris à {pseudo}")));
         ui.add_space(espace::XS);
@@ -382,8 +382,8 @@ fn accueil(ui: &mut egui::Ui, pseudo: &str) {
 fn zone_de_saisie(ui: &mut egui::Ui, avec: UserId, pseudo: &str, saisie: &mut String, focus: bool) -> Option<String> {
     let mut envoyer = false;
     egui::Frame::NONE
-        .fill(theme::BG_RAISED)
-        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+        .fill(theme::BG_RAISED())
+        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER()))
         .corner_radius(egui::CornerRadius::same(rayon::XL))
         .inner_margin(marge::symetrique(espace::S, espace::S))
         .show(ui, |ui| {
@@ -422,7 +422,7 @@ fn zone_de_saisie(ui: &mut egui::Ui, avec: UserId, pseudo: &str, saisie: &mut St
                 f.ui(|ui| {
                     let pret = !saisie.trim().is_empty();
                     if ui::Bouton::icone_seule(Icon::Send)
-                        .couleur_si(pret.then_some(ACCENT))
+                        .couleur_si(pret.then_some(ACCENT()))
                         .bulle("Envoyer (Entrée) — Maj+Entrée pour aller à la ligne")
                         .show(ui)
                         .clicked()

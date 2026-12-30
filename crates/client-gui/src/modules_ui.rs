@@ -143,7 +143,7 @@ impl KiApp {
                         ui.label(Texte::Aide.riche(ui, quoi.as_str()));
                         if *total > 0 {
                             let ratio = *fait as f32 / *total as f32;
-                            ui::meter(ui, ratio, Vec2::new(ui.available_width(), 8.0), theme::ACCENT);
+                            ui::meter(ui, ratio, Vec2::new(ui.available_width(), 8.0), theme::ACCENT());
                             ui::hint(ui, format!("{:.1} Mo sur {:.1} Mo", megabytes(*fait), megabytes(*total)));
                         }
                         ui.add_space(espace::M);

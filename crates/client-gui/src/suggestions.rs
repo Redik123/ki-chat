@@ -427,8 +427,8 @@ impl Suggestions {
             .fixed_pos(pos2(ancre.left(), ancre.top() - espace::XS - hauteur))
             .show(ctx, |ui| {
                 egui::Frame::NONE
-                    .fill(c::BG_RAISED)
-                    .stroke(Stroke::new(1.0_f32, c::BORDER))
+                    .fill(c::BG_RAISED())
+                    .stroke(Stroke::new(1.0_f32, c::BORDER()))
                     .corner_radius(CornerRadius::same(rayon::L))
                     .inner_margin(cadre)
                     .shadow(ui.visuals().popup_shadow)
@@ -457,49 +457,49 @@ fn titre(ui: &mut egui::Ui, genre: Genre, largeur: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(largeur, TITRE), Sense::hover());
     let police = FontId::proportional(texte::PETIT);
     let p = ui.painter();
-    p.text(rect.left_center() + vec2(espace::XS, 0.0), Align2::LEFT_CENTER, genre.titre(), police.clone(), c::TEXT_DIM);
+    p.text(rect.left_center() + vec2(espace::XS, 0.0), Align2::LEFT_CENTER, genre.titre(), police.clone(), c::TEXT_DIM());
     p.text(
         rect.right_center() - vec2(espace::XS, 0.0),
         Align2::RIGHT_CENTER,
         "↑↓ choisir · Tab valider · Échap fermer",
         police,
-        c::TEXT_FAINT,
+        c::TEXT_FAINT(),
     );
 }
 
 fn ligne(ui: &egui::Ui, rect: Rect, s: &Suggestion, choisie: bool) {
     let p = ui.painter();
     if choisie {
-        p.rect_filled(rect, CornerRadius::same(rayon::M), c::BG_ACTIVE);
+        p.rect_filled(rect, CornerRadius::same(rayon::M), c::BG_ACTIVE());
     }
     let gauche = rect.left() + espace::S;
     let centre = rect.center().y;
     let debut_texte = gauche + 24.0;
     let (couleur_libelle, suite) = match &s.apparence {
         Apparence::Membre { couleur, en_ligne } => {
-            let point = if *en_ligne { c::ACCENT } else { c::TEXT_FAINT };
+            let point = if *en_ligne { c::ACCENT() } else { c::TEXT_FAINT() };
             p.circle_filled(pos2(gauche + 8.0, centre), 4.0, point);
             (*couleur, "")
         }
-        Apparence::Commande { argument } => (c::TEXT, *argument),
+        Apparence::Commande { argument } => (c::TEXT(), *argument),
         Apparence::Emoji(emoji) => {
             let vignette = Rect::from_center_size(pos2(gauche + 8.0, centre), egui::Vec2::splat(20.0));
             if !ki_ui::emoji::peindre_vignette(p, vignette, emoji) {
-                p.text(vignette.center(), Align2::CENTER_CENTER, *emoji, FontId::proportional(texte::COURANT), c::TEXT);
+                p.text(vignette.center(), Align2::CENTER_CENTER, *emoji, FontId::proportional(texte::COURANT), c::TEXT());
             }
-            (c::TEXT, "")
+            (c::TEXT(), "")
         }
     };
     let courant = FontId::proportional(texte::COURANT);
     let petit = FontId::proportional(texte::PETIT);
     // Le détail à droite d'abord : le libellé prend ce qui reste, et se coupe.
     let droite = rect.right() - espace::S;
-    let detail = p.layout_no_wrap(s.detail.clone(), petit.clone(), c::TEXT_FAINT);
-    p.galley(pos2(droite - detail.size().x, centre - detail.size().y / 2.0), detail.clone(), c::TEXT_FAINT);
+    let detail = p.layout_no_wrap(s.detail.clone(), petit.clone(), c::TEXT_FAINT());
+    p.galley(pos2(droite - detail.size().x, centre - detail.size().y / 2.0), detail.clone(), c::TEXT_FAINT());
     let mut job = egui::text::LayoutJob::default();
     job.append(&s.libelle, 0.0, egui::TextFormat::simple(courant, couleur_libelle));
     if !suite.is_empty() {
-        job.append(suite, espace::S, egui::TextFormat::simple(petit, c::TEXT_DIM));
+        job.append(suite, espace::S, egui::TextFormat::simple(petit, c::TEXT_DIM()));
     }
     job.wrap.max_width = (droite - detail.size().x - espace::M - debut_texte).max(40.0);
     job.wrap.max_rows = 1;

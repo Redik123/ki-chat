@@ -115,7 +115,7 @@ impl KiApp {
                 ui::hint(ui, quoi);
                 if total > 0 {
                     let largeur = ui.available_width();
-                    ui::meter(ui, fait as f32 / total as f32, egui::vec2(largeur, 8.0), crate::theme::ACCENT);
+                    ui::meter(ui, fait as f32 / total as f32, egui::vec2(largeur, 8.0), crate::theme::ACCENT());
                 }
             }
             travail => {

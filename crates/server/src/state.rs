@@ -2221,6 +2221,7 @@ mod tests {
                 fil_valorant: Some(u32::MAX),
                 musique_membres_ajoutent: true,
                 adresse_web: "https://".to_string() + &"x".repeat(ki_protocol::MAX_ADRESSE_WEB),
+                theme_impose: Some("nouvel-an".into()),
             },
             portes: true,
             medailles: true,

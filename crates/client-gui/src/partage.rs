@@ -277,7 +277,7 @@ pub fn reglages_ui(ui: &mut egui::Ui, r: &mut Reglages, sources: &mut Sources) -
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("stream_source")
             .width(280.0)
-            .selected_text(RichText::new(libelle(&r.source, sources)).color(TEXT))
+            .selected_text(RichText::new(libelle(&r.source, sources)).color(TEXT()))
             .show_ui(ui, |ui| {
                 let principal = CaptureSource::Monitor(0);
                 if ui.selectable_label(r.source == principal, "Écran principal").clicked() {
@@ -330,7 +330,7 @@ pub fn reglages_ui(ui: &mut egui::Ui, r: &mut Reglages, sources: &mut Sources) -
             .unwrap_or_else(|| format!("{}p", r.max_height));
         egui::ComboBox::from_id_salt("stream_res")
             .width(96.0)
-            .selected_text(RichText::new(actuel).color(TEXT))
+            .selected_text(RichText::new(actuel).color(TEXT()))
             .show_ui(ui, |ui| {
                 for (h, l) in HAUTEURS {
                     if ui.selectable_label(r.max_height == h, l).clicked() {
@@ -343,7 +343,7 @@ pub fn reglages_ui(ui: &mut egui::Ui, r: &mut Reglages, sources: &mut Sources) -
         ui.label(Texte::Libelle.riche(ui, "images/s"));
         egui::ComboBox::from_id_salt("stream_fps")
             .width(64.0)
-            .selected_text(RichText::new(r.fps.to_string()).color(TEXT))
+            .selected_text(RichText::new(r.fps.to_string()).color(TEXT()))
             .show_ui(ui, |ui| {
                 for c in CADENCES {
                     if ui.selectable_label(r.fps == c, c.to_string()).clicked() {
@@ -364,7 +364,7 @@ pub fn reglages_ui(ui: &mut egui::Ui, r: &mut Reglages, sources: &mut Sources) -
             .unwrap_or("Auto");
         egui::ComboBox::from_id_salt("stream_encoder")
             .width(240.0)
-            .selected_text(RichText::new(actuel).color(TEXT))
+            .selected_text(RichText::new(actuel).color(TEXT()))
             .show_ui(ui, |ui| {
                 for (e, _, l) in ENCODEURS {
                     if ui.selectable_label(r.encodeur == e, l).clicked() {
@@ -387,7 +387,7 @@ pub fn reglages_ui(ui: &mut egui::Ui, r: &mut Reglages, sources: &mut Sources) -
         let vieux = etat.contains("trop ancien");
         ui.label(
             RichText::new(etat)
-                .color(if vieux { WARN } else { TEXT_DIM })
+                .color(if vieux { WARN() } else { TEXT_DIM() })
                 .size(texte::PETIT),
         );
         // Le logiciel choisi alors que la carte sait encoder : souvent un
@@ -398,7 +398,7 @@ pub fn reglages_ui(ui: &mut egui::Ui, r: &mut Reglages, sources: &mut Sources) -
             ui.horizontal_wrapped(|ui| {
                 ui.label(
                     RichText::new("encodeur logiciel alors que la carte sait encoder : le stream sera plus lent et baissera plus vite en qualité")
-                        .color(WARN)
+                        .color(WARN())
                         .size(texte::PETIT),
                 );
                 if ui::Bouton::new("Remettre Auto").taille(ui::Taille::S).show(ui).clicked() {

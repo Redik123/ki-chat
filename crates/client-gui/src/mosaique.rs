@@ -169,9 +169,12 @@ fn rang(tuiles: &[Tuile], agrandi: Option<u32>) -> Option<usize> {
 pub(crate) fn dessiner(ui: &mut Ui, zone: Rect, tuiles: &[Tuile], agrandi: Option<u32>) -> Vec<Geste> {
     let ratios: Vec<f32> = tuiles.iter().map(proportion).collect();
     let mut gestes = Vec::new();
-    for (t, rect) in tuiles.iter().zip(disposer(zone, &ratios, rang(tuiles, agrandi))) {
-        dessiner_tuile(ui, rect, t, agrandi == Some(t.id), &mut gestes);
-    }
+    // Ce qui est posé sur une vidéo reste sombre, quel que soit le thème.
+    ki_ui::theme::ui_toujours_sombre(ui, |ui| {
+        for (t, rect) in tuiles.iter().zip(disposer(zone, &ratios, rang(tuiles, agrandi))) {
+            dessiner_tuile(ui, rect, t, agrandi == Some(t.id), &mut gestes);
+        }
+    });
     gestes
 }
 
