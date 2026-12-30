@@ -303,6 +303,7 @@ const LIBELLES_AUDIT: &[(&str, &str)] = &[
     ("server.adresse_web", "adresse web du serveur"),
     ("server.fil_valorant", "fil VALORANT"),
     ("server.musique", "réglage de la musique"),
+    ("server.theme", "thème pour tout le monde"),
     ("musique.ajouter", "morceau ajouté"),
     ("fichiers.delete", "fichiers supprimés"),
     ("files.purge", "purge automatique"),
@@ -473,6 +474,31 @@ impl KiApp {
                 name: Some(self.admin.nom.trim().to_string()),
                 icon: std::mem::take(&mut self.admin.icone),
             });
+        }
+
+        // Un thème pour tout le monde, le temps d'une fête. Réservé aux
+        // administrateurs : aux autres, le serveur le refuserait.
+        if self.can(ki_protocol::perm::ADMINISTRATOR) {
+            const CHOIX: [(Option<&str>, &str); 3] =
+                [(None, "Aucun"), (Some("noel"), "Noël"), (Some("nouvel-an"), "Nouvel an")];
+            ui.add_space(espace::XL);
+            ui::hairline(ui);
+            ui.add_space(espace::M);
+            ui::field_label(ui, "Thème pour tout le monde");
+            let actuel = self.session.theme_impose.as_deref();
+            let mut choix = actuel;
+            egui::ComboBox::from_id_salt("theme_impose")
+                .width(240.0)
+                .selected_text(CHOIX.iter().find(|(cle, _)| *cle == choix).map_or("Aucun", |(_, nom)| *nom))
+                .show_ui(ui, |ui| {
+                    for (cle, nom) in CHOIX {
+                        ui.selectable_value(&mut choix, cle, nom);
+                    }
+                });
+            if choix != actuel {
+                to_send.push(ClientMsg::AdminSetTheme { theme: choix.map(str::to_string) });
+            }
+            ui::hint(ui, "Tout le monde l'aura tant que tu le laisses. Chacun retrouve son thème ensuite.");
         }
 
         // L'adresse web publique : la base des liens des portes et des QR

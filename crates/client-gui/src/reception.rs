@@ -310,6 +310,7 @@ impl KiApp {
                 // ici laissait nom et logo invisibles jusqu'à ce qu'un admin
                 // les ré-enregistre, ce qui n'arrivait jamais.
                 self.server_info = safe_server_info(server);
+                self.session.theme_impose = self.server_info.theme_impose.clone();
                 self.cache_server_identity();
                 if !self.admin.ouverte {
                     self.admin.nom = self.server_info.name.clone();
@@ -1076,6 +1077,7 @@ impl KiApp {
                 // Un admin vient de changer le nom ou le logo : tout le
                 // monde le reçoit et le carnet se met à jour.
                 self.server_info = safe_server_info(server);
+                self.session.theme_impose = self.server_info.theme_impose.clone();
                 self.cache_server_identity();
                 if !self.admin.ouverte {
                     self.admin.nom = self.server_info.name.clone();

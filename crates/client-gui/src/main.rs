@@ -2804,6 +2804,7 @@ impl KiApp {
         // et redira s'il tient les lus.
         self.session.non_lus.clear();
         self.session.serveur_gere_lus = false;
+        self.session.theme_impose = None;
         self.lu_a_envoyer = None;
         self.separateur_nouveaux = None;
         // Les pokes sont ceux d'un serveur, et le suivant ne connaît pas
@@ -4065,6 +4066,8 @@ fn safe_server_info(mut server: ServerInfo) -> ServerInfo {
     // Un lien qu'on montre, qu'on copie et qu'on met en QR code : ce qui ne
     // se lit pas comme une adresse web est tenu pour absent.
     server.adresse_web = ki_protocol::normaliser_adresse_web(&server.adresse_web).unwrap_or_default();
+    // Un thème qu'on ne connaît pas ne remplace pas celui du joueur.
+    server.theme_impose = server.theme_impose.filter(|t| ki_protocol::THEMES_IMPOSABLES.contains(&t.as_str()));
     server
 }
 
