@@ -514,6 +514,7 @@ pub struct Qualites {
     basse_kbps: AtomicU32,
     basse_idr: AtomicBool,
     haute_suspendue: AtomicBool,
+    vignette: AtomicBool,
 }
 
 impl Qualites {
@@ -543,6 +544,22 @@ impl Qualites {
 
     pub fn haute_suspendue(&self) -> bool {
         self.haute_suspendue.load(Ordering::Relaxed)
+    }
+
+    /// Une petite image de la diffusion est attendue : la prochaine trame clé
+    /// de la haute en servira — encodée exprès si elle est suspendue, sans
+    /// partir pour autant.
+    pub fn demander_vignette(&self) {
+        self.vignette.store(true, Ordering::Relaxed);
+    }
+
+    pub fn vignette_demandee(&self) -> bool {
+        self.vignette.load(Ordering::Relaxed)
+    }
+
+    /// Vrai une seule fois par demande : à celui qui tient la trame clé.
+    pub fn prendre_vignette(&self) -> bool {
+        self.vignette.swap(false, Ordering::Relaxed)
     }
 }
 

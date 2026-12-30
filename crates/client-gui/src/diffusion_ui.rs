@@ -1,8 +1,8 @@
-//! Le partage d'écran côté interface : diffuser le sien, regarder celui d'un autre.
+//! Le partage d'écran côté interface : diffuser le sien. Regarder celui des
+//! autres est dans [`crate::regards`].
 //!
 //! Les tuyaux (capture, encodeur, décodeur) sont dans [`crate::partage`] ; ici vit
-//! ce que l'interface en retient — [`MaDiffusion`] pour ce que j'émets, [`MonRegard`]
-//! pour ce que je regarde — et les fenêtres qui vont avec.
+//! ce que l'interface en retient ([`MaDiffusion`]) et les fenêtres qui vont avec.
 
 use ki_ui::typo::Texte;
 use std::collections::HashMap;
@@ -11,7 +11,7 @@ use eframe::egui::{self, RichText};
 use ki_protocol::{ClientMsg, Member, UserId};
 use ki_ui::jetons::espace;
 
-use crate::{partage, regard_detache, secours, ui, KiApp};
+use crate::{partage, secours, ui, KiApp};
 use crate::icons::Icon;
 use crate::net::EmissionVideo as _;
 use crate::theme::TEXT_DIM;
@@ -57,30 +57,6 @@ pub(crate) struct MaDiffusion {
     /// Échap ou le bouton de la barre l'ont demandé, sans le geste franc du
     /// bouton « Arrêter ».
     pub(crate) confirmer_arret: bool,
-}
-
-/// Le stream que je regarde : son flux, son image, son volume, sa fenêtre.
-pub(crate) struct MonRegard {
-    /// Le stream que je regarde.
-    pub(crate) flux: Option<partage::Regard>,
-    /// Sa dernière image.
-    pub(crate) texture: Option<egui::TextureHandle>,
-    /// La cadence instantanée de ce que je reçois.
-    pub(crate) cadence: partage::Cadence,
-    /// Volume du son du jeu du stream que je regarde (1.0 = 100 %).
-    pub(crate) volume: f32,
-    /// Le streamer est sur ce PC (un second ki-chat) : son son du jeu est
-    /// coupé chez nous, sinon sa capture nous recapturerait sans fin.
-    pub(crate) meme_machine: bool,
-    /// Le stream regardé dans sa propre fenêtre système — à poser sur un
-    /// second écran —, et en plein écran.
-    pub(crate) detache: bool,
-    pub(crate) plein_ecran: bool,
-    /// Sa fenêtre, tant qu'il est détaché.
-    pub(crate) fenetre: Option<regard_detache::Fenetre>,
-    /// La place de cette fenêtre la dernière fois, retenue d'un stream à
-    /// l'autre et d'un lancement à l'autre.
-    pub(crate) place_detachee: Option<crate::place::Place>,
 }
 
 impl KiApp {
@@ -173,6 +149,11 @@ impl KiApp {
             self.info = Some("diffusion impossible : pas de connexion".into());
             return;
         };
+        // Les vignettes de ce que je diffuse, prises au passage.
+        let commandes = conn.commandes();
+        let emit = crate::vignettes::brancher(emit, qualites.clone(), move |m| {
+            let _ = commandes.send(crate::net::Cmd::Send(m));
+        });
         let apercu: std::sync::Arc<std::sync::Mutex<Option<egui::ColorImage>>> =
             Default::default();
         let sink: ki_video::FrameSink = {
@@ -374,27 +355,6 @@ impl KiApp {
         }
     }
 
-    /// Regarder le stream de `m` — si l'on partage son salon vocal, la seule
-    /// condition que le serveur accepte. Un second clic ferme.
-    pub(crate) fn regarder(&mut self, m: &Member) {
-        let Some(stream_id) = m.streaming else { return };
-        if Some(m.user_id) == self.session.my_id {
-            return;
-        }
-        if self.regard.flux.as_ref().map(|r| r.stream_id) == Some(stream_id) {
-            self.fermer_regard(true);
-            return;
-        }
-        if m.voice.is_none() || m.voice != self.session.voice_channel {
-            self.info = Some(format!(
-                "rejoins le salon vocal de {} pour regarder son écran",
-                m.username
-            ));
-            return;
-        }
-        self.send(ClientMsg::Watch { stream_id, couches: true });
-    }
-
     /// Arrête sa propre diffusion, côté capture ET côté serveur.
     pub(crate) fn arreter_diffusion(&mut self) {
         self.diffusion.palier = None;
@@ -418,73 +378,6 @@ impl KiApp {
         self.diffusion.texture = None;
         self.diffusion.confirmer_arret = false;
         self.send(ClientMsg::StreamStop);
-    }
-
-    /// WatchAccepted : la clé est là, le fil décodeur démarre.
-    /// `meme_machine` : le streamer est ce PC (un second ki-chat) — son son
-    /// du jeu est coupé chez nous, sinon sa capture nous recapturerait sans
-    /// fin.
-    pub(crate) fn regard_accepte(&mut self, stream_id: u32, key_hex: &str, meme_machine: bool) {
-        let Some(key) = ki_protocol::hex_decode(key_hex).and_then(|v| <[u8; 32]>::try_from(v).ok())
-        else {
-            self.info = Some("clé de stream invalide".into());
-            return;
-        };
-        self.fermer_regard(true);
-        self.regard.meme_machine = meme_machine;
-        if meme_machine {
-            ki_voice::journal("visionnage : streamer sur cette machine, son du jeu coupé ici".into());
-        }
-        // Bornés : un spectateur dont le décodage ne suit pas ne doit pas
-        // entasser le retard en mémoire (voir `partage::FILE_TRAMES_MAX`).
-        let (tx, rx) = std::sync::mpsc::sync_channel(partage::FILE_TRAMES_MAX);
-        let (audio_tx, audio_rx) = std::sync::mpsc::sync_channel(partage::FILE_SON_MAX);
-        if let Some(conn) = &self.session.conn {
-            conn.set_video_feed(Some(tx));
-            conn.set_game_audio_feed(Some(audio_tx));
-        }
-        if let Some(engine) = self.link.engine.lock().unwrap().as_ref() {
-            engine.set_aux_gain(if meme_machine { 0.0 } else { self.regard.volume });
-        }
-        let streamer = self.session
-            .members
-            .iter()
-            .find(|m| m.streaming == Some(stream_id))
-            .map(|m| m.username.clone())
-            .unwrap_or_else(|| "?".into());
-        self.regard.flux = Some(partage::Regard::demarrer(
-            stream_id,
-            streamer,
-            key,
-            rx,
-            audio_rx,
-            self.link.engine.clone(),
-            self.app_ctx.clone(),
-        ));
-        self.regard.texture = None;
-    }
-
-    /// Ferme le visionnage en cours. `prevenir` : envoyer Unwatch au serveur
-    /// (inutile quand c'est lui qui vient d'annoncer la fin du stream).
-    pub(crate) fn fermer_regard(&mut self, prevenir: bool) {
-        if let Some(r) = self.regard.flux.take() {
-            if prevenir {
-                self.send(ClientMsg::Unwatch { stream_id: r.stream_id });
-            }
-            if let Some(conn) = &self.session.conn {
-                conn.set_video_feed(None);
-                conn.set_game_audio_feed(None);
-            }
-            r.arreter();
-            // Ce qui restait de son du jeu à jouer ne se joue pas.
-            if let Some(engine) = self.link.engine.lock().unwrap().as_ref() {
-                engine.aux_clear();
-            }
-        }
-        self.regard.texture = None;
-        self.regard.fenetre = None;
-        self.regard.detache = false;
-        self.regard.plein_ecran = false;
     }
 
     /// Le sélecteur « Diffuser mon écran » : la source, les réglages, et le
@@ -729,178 +622,6 @@ impl KiApp {
 
         // --- Ce que je regarde ---
         self.regard_windows(ctx);
-    }
-
-    /// La vue du spectateur : la fenêtre dans ki-chat, ou la fenêtre à part
-    /// quand on l'a détachée. Chaque image décodée devient texture ici, sur
-    /// le fil UI, quelle que soit la fenêtre qui la montre.
-    pub(crate) fn regard_windows(&mut self, ctx: &egui::Context) {
-        if self.regard.detache {
-            self.regard_fenetre_detachee(ctx);
-            return;
-        }
-        let Some(r) = &self.regard.flux else { return };
-        let frame = r.image.lock().unwrap().take();
-        if let Some(image) = frame {
-            crate::images::poser_trame(ctx, &mut self.regard.texture, "regard", image);
-        }
-        self.regard.cadence
-            .relever(r.images.load(std::sync::atomic::Ordering::Relaxed), 0);
-        let titre = format!("Écran de {}", r.streamer);
-        let etat = regard_detache::ligne_etat(
-            self.regard.texture.as_ref(),
-            self.regard.cadence.fps,
-            r.basse.load(std::sync::atomic::Ordering::Relaxed),
-            r.saut.load(std::sync::atomic::Ordering::Relaxed),
-        );
-        let mut quitter = false;
-        let mut ouvert = true;
-        let mut volume_change = false;
-        let mut detacher = false;
-        let mut plein_ecran = false;
-        // La croix de la barre de titre quitte le visionnage, comme le
-        // bouton en bas — que l'on ne voit plus quand la fenêtre est
-        // agrandie au-delà de l'écran.
-        ki_ui::fenetre::Fenetre::new("regard", titre)
-            .ouverte(&mut ouvert)
-            .largeur(900.0)
-            .show(ctx, |ui| {
-                if let Some(tex) = &self.regard.texture {
-                    let dispo = ui.available_size();
-                    let taille = tex.size_vec2();
-                    // L'image laisse toujours la place de la ligne du
-                    // bas : bouton et cadence restent visibles.
-                    let hauteur = (dispo.y - 44.0).max(60.0);
-                    let echelle = (dispo.x / taille.x).min(hauteur / taille.y).min(2.0);
-                    // Centrée : plus étroite que la fenêtre — bornée par la
-                    // hauteur, ou un 360p qu'on n'agrandit pas plus de deux
-                    // fois —, elle restait collée à gauche, une bande vide à
-                    // droite.
-                    ui.vertical_centered(|ui| ui.image((tex.id(), taille * echelle.max(0.05))));
-                } else {
-                    ui.label(
-                        RichText::new("en attente de la première image…").color(TEXT_DIM),
-                    );
-                }
-                ui.add_space(espace::S);
-                ui.horizontal_wrapped(|ui| {
-                    if ui::Bouton::new("Quitter le visionnage").icone(Icon::Close).show(ui).clicked() {
-                        quitter = true;
-                    }
-                    // Sa propre fenêtre : sur le second écran, ou en plein
-                    // écran — là où un stream se regarde vraiment.
-                    if ui::Bouton::new("Détacher").icone(Icon::Screen).show(ui)
-                        .on_hover_text("dans sa propre fenêtre, à poser sur un second écran")
-                        .clicked()
-                    {
-                        detacher = true;
-                    }
-                    if ui::Bouton::new("Plein écran").icone(Icon::Screen).show(ui)
-                        .on_hover_text("Échap pour en sortir, F11 ou double-clic pour y revenir")
-                        .clicked()
-                    {
-                        plein_ecran = true;
-                    }
-                    ui.add_space(espace::M);
-                    // Le son du jeu du streamer, à son volume à soi —
-                    // mixé par le moteur vocal, il suit aussi le volume
-                    // général et la mise en sourdine.
-                    if self.regard.meme_machine {
-                        ui.label(
-                            Texte::Aide.riche(ui, "son du jeu coupé : le streamer est sur ce PC"),
-                        )
-                        .on_hover_text(
-                            "sa capture exclut son propre ki-chat, pas celui-ci : \
-                             rejouer son son ici le lui renverrait en boucle",
-                        );
-                    } else {
-                        let mut pct = self.regard.volume * 100.0;
-                        if ui
-                            .add(
-                                egui::Slider::new(&mut pct, 0.0..=200.0)
-                                    .text("son du jeu")
-                                    .suffix(" %")
-                                    .integer(),
-                            )
-                            .on_hover_text("le son du stream est ramené au niveau des voix : 100 %, c'est ce niveau ; ce curseur l'ajuste")
-                            .changed()
-                        {
-                            self.regard.volume = pct / 100.0;
-                            volume_change = true;
-                        }
-                    }
-                    if !etat.is_empty() {
-                        ui.label(Texte::Aide.riche(ui, &etat).monospace());
-                    }
-                });
-            });
-        if volume_change {
-            self.appliquer_volume_regard();
-        }
-        if detacher || plein_ecran {
-            self.regard.detache = true;
-            self.regard.plein_ecran = plein_ecran;
-        }
-        if quitter || !ouvert {
-            self.fermer_regard(true);
-        }
-    }
-
-    /// Le volume du son du jeu regardé, tel que le moteur le mixe.
-    pub(crate) fn appliquer_volume_regard(&self) {
-        if let Some(engine) = self.link.engine.lock().unwrap().as_ref() {
-            engine.set_aux_gain(if self.regard.meme_machine { 0.0 } else { self.regard.volume });
-        }
-    }
-
-    /// Le stream regardé dans sa propre fenêtre système (`regard_detache`) :
-    /// elle se dessine seule, au rythme du stream ; on lui dit ce qu'on
-    /// veut, elle nous dit ce qu'on lui a demandé.
-    pub(crate) fn regard_fenetre_detachee(&mut self, ctx: &egui::Context) {
-        let Some(r) = &self.regard.flux else { return };
-        r.detache.store(true, std::sync::atomic::Ordering::Relaxed);
-        let titre = format!("Écran de {}", r.streamer);
-        let place = self.regard.place_detachee;
-        let fenetre = self.regard
-            .fenetre
-            .get_or_insert_with(|| regard_detache::Fenetre::new(r, self.regard.texture.take(), place));
-        let demandes = fenetre.echanger(self.regard.plein_ecran, self.regard.volume, self.regard.meme_machine);
-        fenetre.montrer(ctx, &titre);
-        // Retenue à chaque image : la fenêtre peut disparaître de bien des
-        // façons (quitter, rattacher, fin du stream, fermeture de ki-chat).
-        if let Some(place) = fenetre.place() {
-            self.regard.place_detachee = Some(place);
-        }
-        if let Some(volume) = demandes.volume {
-            self.regard.volume = volume;
-            self.appliquer_volume_regard();
-        }
-        if demandes.basculer_plein {
-            self.regard.plein_ecran = !self.regard.plein_ecran;
-        }
-        if demandes.quitter {
-            self.fermer_regard(true);
-        } else if demandes.rattacher {
-            self.rattacher_regard(ctx);
-        }
-    }
-
-    /// Le stream revient dans la fenêtre principale, avec son image.
-    pub(crate) fn rattacher_regard(&mut self, ctx: &egui::Context) {
-        self.regard.detache = false;
-        self.regard.plein_ecran = false;
-        if let Some(fenetre) = self.regard.fenetre.take() {
-            self.regard.texture = fenetre.rendre_texture();
-        }
-        if let Some(r) = &self.regard.flux {
-            r.detache.store(false, std::sync::atomic::Ordering::Relaxed);
-        }
-        // Si elle est réduite dans la zone, le stream disparaîtrait de
-        // l'écran tout en continuant d'être décodé et mixé — on la rouvre
-        // avec lui.
-        if self.zone.reduite() {
-            self.rouvrir_depuis_zone(ctx);
-        }
     }
 
     /// Combien regardent le stream de `m`, s'il diffuse — selon la

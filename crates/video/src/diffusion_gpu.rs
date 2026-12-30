@@ -624,8 +624,9 @@ impl Chaine {
         self.dernier_pts = Some(pts_us);
 
         // Ce que cette image doit nourrir : la haute (sauf si personne ne la
-        // regarde), la basse (à sa cadence, si le serveur la veut), l'aperçu.
-        let haute = !p.qualites.as_ref().is_some_and(|q| q.haute_suspendue());
+        // regarde — ni n'en attend une vignette), la basse (à sa cadence, si
+        // le serveur la veut), l'aperçu.
+        let haute = !p.qualites.as_ref().is_some_and(|q| q.haute_suspendue() && !q.vignette_demandee());
         let basse = self.preparer_basse(p, pts_us);
         let apercu = self.apercu.as_ref().is_some_and(Apercu::due);
 

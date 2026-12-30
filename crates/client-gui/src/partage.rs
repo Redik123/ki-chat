@@ -822,6 +822,9 @@ pub struct Regard {
     /// Le stream est dans sa propre fenêtre (`regard_detache`) : c'est elle
     /// que le décodeur réveille à chaque image, plus la fenêtre principale.
     pub detache: Arc<AtomicBool>,
+    /// D'autres streams sont regardés en même temps : leurs images réveillent
+    /// la fenêtre ensemble, pas chacune à son tour.
+    pub plusieurs: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
     /// Le fil du son du jeu, s'il a pu démarrer.
@@ -830,8 +833,8 @@ pub struct Regard {
 
 impl Regard {
     /// Démarre le fil décodeur. `rx` reçoit les trames brutes que la couche
-    /// réseau aiguille (`set_video_feed`), `audio_rx` les datagrammes de son
-    /// du jeu (`set_game_audio_feed`), joués par le moteur vocal `engine`.
+    /// réseau aiguille (`brancher_flux`), `audio_rx` les datagrammes de son
+    /// du jeu, joués par le moteur vocal `engine`.
     pub fn demarrer(
         stream_id: u32,
         streamer: String,
@@ -847,13 +850,14 @@ impl Regard {
         let basse = Arc::new(AtomicBool::new(false));
         let saut = Arc::new(AtomicU64::new(0));
         let detache = Arc::new(AtomicBool::new(false));
+        let plusieurs = Arc::new(AtomicBool::new(false));
         // L'horloge du son : le fil du son y note où en est la lecture, le
         // fil de l'image retient chaque image jusqu'à cet instant-là.
         let horloge: Horloge = Arc::new(Mutex::new(None));
         let worker = {
             let (stop, image, images, horloge, basse, saut) =
                 (stop.clone(), image.clone(), images.clone(), horloge.clone(), basse.clone(), saut.clone());
-            let reveil = Reveil { ctx, detache: detache.clone() };
+            let reveil = Reveil { ctx, detache: detache.clone(), plusieurs: plusieurs.clone() };
             std::thread::Builder::new()
                 .name("video-regard".into())
                 .spawn(move || fil_decodeur(stream_id, key, rx, image, images, stop, reveil, horloge, basse, saut))
@@ -866,11 +870,17 @@ impl Regard {
                 .spawn(move || fil_audio(stream_id, key, audio_rx, engine, stop, horloge))
                 .ok()
         };
-        Self { stream_id, streamer, image, images, basse, saut, detache, stop, worker, audio_worker }
+        Self { stream_id, streamer, image, images, basse, saut, detache, plusieurs, stop, worker, audio_worker }
+    }
+
+    /// Ses fils s'arrêtent dès qu'ils le voient, sans qu'on les attende : à
+    /// dire à tous avant d'en arrêter plusieurs.
+    pub fn prevenir_arret(&self) {
+        self.stop.store(true, Ordering::Relaxed);
     }
 
     pub fn arreter(mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.prevenir_arret();
         if let Some(w) = self.worker.take() {
             let _ = w.join();
         }
@@ -909,7 +919,7 @@ fn fil_audio(
     horloge: Horloge,
 ) {
     let cipher = XChaCha20Poly1305::new(&key.into());
-    let mut lecteur = match ki_voice::jeu::Lecteur::new() {
+    let mut lecteur = match ki_voice::jeu::Lecteur::pour(stream_id) {
         Ok(l) => l,
         Err(e) => {
             ki_video::journal(format!("son du stream indisponible : {e:#}"));
@@ -943,7 +953,7 @@ fn fil_audio(
                     lecteur.jouer(h.seq, &opus, e);
                     // Ce qui sort de la carte son en ce moment : cette trame
                     // finit dans 20 ms, moins tout ce qui attend devant elle.
-                    let avance_us = e.aux_pending() as u64 * 1_000_000 / 48_000;
+                    let avance_us = e.aux_pending(stream_id) as u64 * 1_000_000 / 48_000;
                     let en_lecture = (h.pts_us + 20_000).saturating_sub(avance_us);
                     *horloge.lock().unwrap() = Some((en_lecture, std::time::Instant::now()));
                 }
@@ -1224,14 +1234,25 @@ fn image_egui(largeur: usize, hauteur: usize, rgba: Vec<u32>) -> Option<egui::Co
 struct Reveil {
     ctx: egui::Context,
     detache: Arc<AtomicBool>,
+    plusieurs: Arc<AtomicBool>,
 }
+
+/// À plusieurs streams, les images prêtes à moins de tant d'écart se peignent
+/// ensemble : quatre à 60 i/s redessineraient sinon l'interface 240 fois par
+/// seconde sur un écran qui le permet.
+const REVEIL_GROUPE: Duration = Duration::from_millis(12);
 
 impl Reveil {
     fn image_prete(&self) {
-        if self.detache.load(Ordering::Relaxed) {
-            self.ctx.request_repaint_of(crate::regard_detache::id());
+        let fenetre = if self.detache.load(Ordering::Relaxed) {
+            crate::regard_detache::id()
         } else {
-            self.ctx.request_repaint();
+            egui::ViewportId::ROOT
+        };
+        if self.plusieurs.load(Ordering::Relaxed) {
+            self.ctx.request_repaint_after_for(REVEIL_GROUPE, fenetre);
+        } else {
+            self.ctx.request_repaint_of(fenetre);
         }
     }
 }

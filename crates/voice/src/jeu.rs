@@ -458,6 +458,86 @@ impl Reserve {
     }
 }
 
+/// Les sons de jeu qui jouent ensemble : un par stream regardé, chacun sa file
+/// et son volume. Un volume à zéro lit quand même sa file : le son reste à
+/// l'heure de son image, et revient sans attendre.
+#[derive(Default)]
+pub(crate) struct Sources(Vec<Source>);
+
+struct Source {
+    id: u32,
+    /// Stéréo entrelacée.
+    file: std::collections::VecDeque<f32>,
+    volume: f32,
+    /// Le volume de la dernière trame mixée : on glisse de l'un à l'autre,
+    /// sans quoi couper un stream claque.
+    applique: f32,
+}
+
+impl Sources {
+    /// L'avance gardée au plus : 300 ms.
+    const AVANCE_MAX: usize = SAMPLE_RATE as usize * 3 / 10 * 2;
+
+    fn source(&mut self, id: u32) -> &mut Source {
+        let i = self.0.iter().position(|s| s.id == id).unwrap_or_else(|| {
+            let file = std::collections::VecDeque::with_capacity(Self::AVANCE_MAX * 2);
+            // La source 0, celle de qui n'en a qu'une, s'entend d'emblée. Les
+            // autres se taisent jusqu'à ce qu'on règle leur volume : un
+            // moteur relancé ne fait pas entendre ce qu'on avait coupé.
+            let volume = if id == 0 { 1.0 } else { 0.0 };
+            self.0.push(Source { id, file, volume, applique: volume });
+            self.0.len() - 1
+        });
+        &mut self.0[i]
+    }
+
+    pub(crate) fn pousser(&mut self, id: u32, pcm: &[f32]) {
+        let file = &mut self.source(id).file;
+        file.extend(pcm.iter().copied());
+        // Toujours par paires : jamais une gauche orpheline.
+        let trop = file.len().saturating_sub(Self::AVANCE_MAX);
+        file.drain(..trop - trop % 2);
+    }
+
+    pub(crate) fn sauter(&mut self, id: u32, trames: usize) {
+        sauter(&mut self.source(id).file, trames);
+    }
+
+    /// Les trames en attente.
+    pub(crate) fn en_attente(&self, id: u32) -> usize {
+        self.0.iter().find(|s| s.id == id).map_or(0, |s| s.file.len() / 2)
+    }
+
+    pub(crate) fn regler(&mut self, id: u32, volume: f32) {
+        let s = self.source(id);
+        s.volume = volume;
+        // Rien n'a encore joué : pas d'où glisser.
+        if s.file.is_empty() {
+            s.applique = volume;
+        }
+    }
+
+    pub(crate) fn retirer(&mut self, id: u32) {
+        self.0.retain(|s| s.id != id);
+    }
+
+    /// Ajoute une trame de chaque source à `gauche` et `droite`. Dans le
+    /// rappel de la carte son : aucune allocation.
+    pub(crate) fn mixer(&mut self, gauche: &mut [f32], droite: &mut [f32]) {
+        let n = gauche.len().min(droite.len()).max(1) as f32;
+        for s in &mut self.0 {
+            let (de, a) = (s.applique, s.volume);
+            s.applique = a;
+            for (i, (g, d)) in gauche.iter_mut().zip(droite.iter_mut()).enumerate() {
+                let (Some(sg), Some(sd)) = (s.file.pop_front(), s.file.pop_front()) else { break };
+                let volume = de + (a - de) * ((i + 1) as f32 / n);
+                *g += sg * volume;
+                *d += sd * volume;
+            }
+        }
+    }
+}
+
 /// Retire les `trames` plus anciennes d'une file stéréo entrelacée, en
 /// fondant sur 5 ms ce qu'on allait entendre dans ce qu'on entend.
 pub(crate) fn sauter(file: &mut std::collections::VecDeque<f32>, trames: usize) {
@@ -478,6 +558,8 @@ pub(crate) fn sauter(file: &mut std::collections::VecDeque<f32>, trames: usize) 
 /// Le lecteur du spectateur : Opus stéréo → la sortie du moteur, en
 /// stéréo — le jeu à gauche et à droite comme chez le streamer.
 pub struct Lecteur {
+    /// Sa place parmi les sons de jeu qui jouent ensemble.
+    source: u32,
     dec: Decoder,
     dernier: Option<u64>,
     pcm: Vec<f32>,
@@ -486,10 +568,18 @@ pub struct Lecteur {
 }
 
 impl Lecteur {
+    /// Pour qui ne regarde qu'un stream à la fois.
     pub fn new() -> anyhow::Result<Self> {
+        Self::pour(0)
+    }
+
+    /// Le lecteur d'un stream parmi d'autres : `source`, son numéro, est
+    /// celui de son volume ([`VoiceEngine::set_aux_gain`]).
+    pub fn pour(source: u32) -> anyhow::Result<Self> {
         let dec = Decoder::new(SAMPLE_RATE, Channels::Stereo)
             .map_err(|e| anyhow::anyhow!("décodeur Opus stéréo : {e}"))?;
         Ok(Self {
+            source,
             dec,
             dernier: None,
             // Jusqu'à 60 ms d'un coup, au cas où l'émetteur grouperait.
@@ -517,8 +607,8 @@ impl Lecteur {
             }
         }
         self.dernier = Some(seq);
-        if let Some(trames) = self.reserve.observer(engine.aux_pending()) {
-            engine.aux_sauter(trames);
+        if let Some(trames) = self.reserve.observer(engine.aux_pending(self.source)) {
+            engine.aux_sauter(self.source, trames);
         }
         if let Ok(n) = self.dec.decode_float(paquet, &mut self.pcm, false) {
             self.pousser(n, engine);
@@ -530,7 +620,7 @@ impl Lecteur {
     fn pousser(&mut self, n: usize, engine: &VoiceEngine) {
         let n = n.min(self.pcm.len() / 2);
         self.niveau.traiter(&mut self.pcm[..n * 2]);
-        engine.aux_push(&self.pcm[..n * 2]);
+        engine.aux_push(self.source, &self.pcm[..n * 2]);
     }
 }
 
@@ -541,6 +631,41 @@ mod tests {
     #[cfg(windows)]
     use std::sync::mpsc;
     use std::time::Duration;
+
+    /// Quatre streams à la fois : chacun son volume, et couper l'un n'arrête
+    /// ni sa file (son image s'y cale) ni les autres.
+    #[test]
+    fn chaque_stream_a_son_volume() {
+        let mut s = Sources::default();
+        for (id, volume, valeur) in [(1, 1.0, 0.1f32), (2, 0.5, 0.2), (3, 0.0, 0.4)] {
+            s.regler(id, volume);
+            s.pousser(id, &[valeur, -valeur].repeat(TRAME * 2));
+        }
+        let mixer = |s: &mut Sources| {
+            let (mut g, mut d) = (vec![0f32; TRAME], vec![0f32; TRAME]);
+            s.mixer(&mut g, &mut d);
+            (g, d)
+        };
+        let (g, d) = mixer(&mut s);
+        assert!(g.iter().all(|x| (x - 0.2).abs() < 1e-6) && d.iter().all(|x| (x + 0.2).abs() < 1e-6));
+        for id in 1..=3 {
+            assert_eq!(s.en_attente(id), TRAME, "stream {id}");
+        }
+        // Un autre à la place : le volume glisse sur la trame, sans marche.
+        s.regler(1, 0.0);
+        s.regler(3, 1.0);
+        let (g, _) = mixer(&mut s);
+        assert!((g[0] - 0.2).abs() < 0.001 && (g[TRAME - 1] - 0.5).abs() < 0.001, "{} → {}", g[0], g[TRAME - 1]);
+        assert!(g.array_windows().all(|[a, b]| (a - b).abs() < 0.001));
+        // Files vides : du silence ; retiré, il ne reste rien de lui.
+        assert!(mixer(&mut s).0.iter().all(|x| *x == 0.0));
+        s.pousser(1, &[1.0; 8]);
+        s.retirer(1);
+        assert_eq!(s.en_attente(1), 0);
+        // Un stream dont personne ne lit la file : 300 ms, par paires.
+        s.pousser(2, &vec![0.0; SAMPLE_RATE as usize * 2]);
+        assert_eq!(s.en_attente(2), SAMPLE_RATE as usize * 3 / 10);
+    }
 
     /// Un accroc du réseau a laissé 300 ms dans la file : dix secondes plus
     /// tard il en reste 60, et une file saine n'est jamais touchée.

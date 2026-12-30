@@ -792,15 +792,11 @@ impl KiApp {
             // visionnage est à un clic — c'est la porte d'entrée du S1b.
             if let Some(stream_id) = m.streaming {
                 if !is_me && m.voice.is_some() && m.voice == self.session.voice_channel {
-                    let deja = self.regard.flux.as_ref().map(|r| r.stream_id) == Some(stream_id);
+                    let deja = self.regard.suit(stream_id);
                     let libelle =
                         if deja { "Arrêter de regarder" } else { "Regarder son écran" };
                     if ui::Bouton::new(libelle).icone(Icon::Play).show(ui).clicked() {
-                        if deja {
-                            self.fermer_regard(true);
-                        } else {
-                            self.send(ClientMsg::Watch { stream_id, couches: true });
-                        }
+                        self.regarder(m);
                         ui.close();
                     }
                     ui.add_space(espace::XS);

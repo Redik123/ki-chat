@@ -112,6 +112,9 @@ flate2 = "1"
 # PNG — la même version que le script de build, rien de neuf dans l'arbre.
 [dev-dependencies]
 png = "0.18"
+# De quoi fabriquer une trame clé pour l'essai des vignettes de stream — la
+# version de ki-video.
+openh264 = { version = "0.9", features = ["source"] }
 
 # Icône, bloc de version et manifeste gravés dans l'exécutable (voir build.rs) ;
 # sur macOS, le même dessin rendu en PNG pour l'icône du paquet.

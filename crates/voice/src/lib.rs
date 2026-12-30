@@ -899,13 +899,11 @@ struct Shared {
     /// par le fil de capture — même famille que `loopback_buf`, mêmes
     /// précautions (verrou bref, encours borné).
     aec_far: Mutex<std::collections::VecDeque<f32>>,
-    /// Le son du jeu d'un stream que l'on regarde : mono 48 kHz déposé par
-    /// le lecteur (fil du spectateur), mixé par le rappel de sortie comme
-    /// les effets — avant le volume général et le limiteur, et dans le
-    /// signal « lointain » de l'annulateur d'écho.
-    aux_buf: Mutex<std::collections::VecDeque<f32>>,
-    /// Son volume (bits f32), réglé par le spectateur.
-    aux_gain: AtomicU32,
+    /// Le son du jeu des streams que l'on regarde, déposé par leurs lecteurs
+    /// (un fil par stream), mixé par le rappel de sortie comme les effets —
+    /// avant le volume général et le limiteur, et dans le signal
+    /// « lointain » de l'annulateur d'écho.
+    aux: Mutex<jeu::Sources>,
     /// Le son d'une vidéo lue dans ki-chat : mixé comme les effets, quand
     /// l'application nous désigne consommateur (voir `medias.rs`).
     medias: std::sync::Arc<medias::File>,
@@ -1025,8 +1023,7 @@ impl VoiceEngine {
             audio_reset: std::sync::atomic::AtomicU64::new(0),
             aec: AtomicBool::new(cfg.aec),
             aec_far: Mutex::new(std::collections::VecDeque::new()),
-            aux_buf: Mutex::new(std::collections::VecDeque::new()),
-            aux_gain: AtomicU32::new(1.0f32.to_bits()),
+            aux: Mutex::new(jeu::Sources::default()),
             medias: cfg.medias.clone().unwrap_or_default(),
             robinet_micro: Mutex::new(None),
             robinet_copains: Mutex::new(None),
@@ -1104,7 +1101,7 @@ impl VoiceEngine {
         Ok(Self { shared, threads })
     }
 
-    /// Le son du jeu d'un stream que l'on regarde : du mono 48 kHz, mixé
+    /// Le son du jeu d'un stream que l'on regarde (`source` : lequel), mixé
     /// dans la sortie au fil de l'eau. L'avance est bornée à 300 ms : les
     /// horloges audio des deux machines ne battent pas exactement pareil,
     /// et sans borne le retard grandirait sans fin — les échantillons les
@@ -1113,42 +1110,32 @@ impl VoiceEngine {
     /// `pcm` est **stéréo entrelacé** (gauche, droite) : le son du jeu
     /// arrive en stéréo et ressort en stéréo — la voix, elle, reste au
     /// milieu.
-    pub fn aux_push(&self, pcm: &[f32]) {
-        // 300 ms de trames stéréo.
-        const AVANCE_MAX: usize = (SAMPLE_RATE as usize) * 3 / 10 * 2;
-        let mut aux = self.shared.aux_buf.lock().unwrap();
-        aux.extend(pcm.iter().copied());
-        let trop = aux.len().saturating_sub(AVANCE_MAX);
-        // Toujours par paires : jamais une gauche orpheline.
-        let trop = trop - trop % 2;
-        if trop > 0 {
-            aux.drain(..trop);
-        }
+    pub fn aux_push(&self, source: u32, pcm: &[f32]) {
+        self.shared.aux.lock().unwrap().pousser(source, pcm);
     }
 
     /// Saute `trames` trames du son du jeu en attente, les plus anciennes :
     /// un retard à rattraper. Le raccord est fondu sur 5 ms — sans quoi il
     /// claque.
-    pub(crate) fn aux_sauter(&self, trames: usize) {
-        jeu::sauter(&mut self.shared.aux_buf.lock().unwrap(), trames);
+    pub(crate) fn aux_sauter(&self, source: u32, trames: usize) {
+        self.shared.aux.lock().unwrap().sauter(source, trames);
     }
 
     /// Échantillons de son du jeu en attente de lecture : c'est l'avance du
     /// son sur la sortie, ce dont le spectateur retarde l'image pour que
     /// les deux tombent ensemble.
-    pub fn aux_pending(&self) -> usize {
-        // En trames : la file est stéréo entrelacée.
-        self.shared.aux_buf.lock().unwrap().len() / 2
+    pub fn aux_pending(&self, source: u32) -> usize {
+        self.shared.aux.lock().unwrap().en_attente(source)
     }
 
-    /// Volume du son du jeu reçu (1.0 = 100 %).
-    pub fn set_aux_gain(&self, gain: f32) {
-        self.shared.aux_gain.store(gain.to_bits(), Ordering::Relaxed);
+    /// Volume du son du jeu d'un stream (1.0 = 100 %).
+    pub fn set_aux_gain(&self, source: u32, gain: f32) {
+        self.shared.aux.lock().unwrap().regler(source, gain);
     }
 
-    /// Plus de stream à écouter : ce qui restait à jouer est jeté.
-    pub fn aux_clear(&self) {
-        self.shared.aux_buf.lock().unwrap().clear();
+    /// Plus ce stream à écouter : ce qui restait à jouer est jeté.
+    pub fn aux_clear(&self, source: u32) {
+        self.shared.aux.lock().unwrap().retirer(source);
     }
 
     /// Branche (ou débranche) le robinet du micro traité : chaque trame de
@@ -4299,24 +4286,12 @@ fn output_writer(
                     }
                 }
             }
-            // Le son du jeu d'un stream que l'on regarde : même traitement
+            // Le son du jeu des streams que l'on regarde : même traitement
             // que les effets, avant le volume général et le limiteur — mais
             // en stéréo, chaque côté à sa place.
             let mut jeu_gauche = [0f32; FRAME_SAMPLES];
             let mut jeu_droite = [0f32; FRAME_SAMPLES];
-            {
-                let mut aux = sh_cb.aux_buf.lock().unwrap();
-                if !aux.is_empty() {
-                    let gain = load_f32(&sh_cb.aux_gain);
-                    for (g, d) in jeu_gauche.iter_mut().zip(jeu_droite.iter_mut()) {
-                        let (Some(sg), Some(sd)) = (aux.pop_front(), aux.pop_front()) else {
-                            break;
-                        };
-                        *g = sg * gain;
-                        *d = sd * gain;
-                    }
-                }
-            }
+            sh_cb.aux.lock().unwrap().mixer(&mut jeu_gauche, &mut jeu_droite);
             // Le son d'une vidéo de la visionneuse : même place que les
             // effets et le son du jeu — avant le volume général et le
             // limiteur, et vu par l'annulateur d'écho.

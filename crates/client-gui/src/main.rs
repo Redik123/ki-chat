@@ -60,6 +60,9 @@ mod porte_ui;
 mod boutique;
 mod ptt;
 mod regard_detache;
+mod regards;
+mod mosaique;
+mod vignettes;
 mod tactique_detache;
 mod valo_detache;
 mod reglages_audio;
@@ -649,8 +652,8 @@ struct KiApp {
     /// Contexte egui, pour les fils qui doivent réveiller le repeint
     /// (décodeur du partage d'écran, notamment).
     app_ctx: egui::Context,
-    /// Le stream que je regarde : son flux, son image, son volume, sa fenêtre.
-    regard: diffusion_ui::MonRegard,
+    /// Les streams que je regarde, et la fenêtre qui les montre.
+    regard: regards::MonRegard,
     /// Ma diffusion d'écran : ses réglages, le flux en cours, ce que le serveur en demande.
     diffusion: diffusion_ui::MaDiffusion,
     /// L'overlay « qui parle » par-dessus le jeu.
@@ -1061,21 +1064,7 @@ impl KiApp {
                 confirmer_arret: false,
             },
             overlay: overlay::Overlay::load(get),
-            regard: diffusion_ui::MonRegard {
-                flux: None,
-                texture: None,
-                cadence: partage::Cadence::new(),
-                volume: get("regard_volume", "1")
-                    .parse::<f32>()
-                    .ok()
-                    .filter(|v| v.is_finite())
-                    .map_or(1.0, |v| v.clamp(0.0, 2.0)),
-                meme_machine: false,
-                place_detachee: place::Place::lire(&get("fenetre_stream", "")),
-                detache: false,
-                plein_ecran: false,
-                fenetre: None,
-            },
+            regard: regards::MonRegard::charger(&get),
             medailles: medailles::Lecteur::new(),
             donnees_valo: valo_donnees::DonneesValo::default(),
             serveur_cartes: false,
@@ -3022,7 +3011,7 @@ impl KiApp {
         !self.zone.hors_de_vue()
             || self.overlay.actif
             || self.diffusion.live.is_some()
-            || self.regard.flux.is_some()
+            || self.regard.anime()
             || (self.loupedeck_etat.actif
                 && self.loupedeck.as_ref().is_some_and(|l| l.statut() == loupedeck::Statut::Pilote))
     }
@@ -4408,6 +4397,7 @@ impl KiApp {
         self.tenir_la_tactique(ctx);
         self.tenir_les_cartes(ctx);
         self.tick_jeux(ctx);
+        self.tick_streams(ctx);
     }
 
     /// Ce que l'image dessine. eframe ne l'appelle que si la fenêtre se
@@ -4718,10 +4708,7 @@ impl KiApp {
             secours::lever_diffusion();
             self.send(ClientMsg::StreamStop);
         }
-        let regard = self.regard.flux.take();
-        if let Some(r) = &regard {
-            self.send(ClientMsg::Unwatch { stream_id: r.stream_id });
-        }
+        let regards = self.quitter_les_flux();
         // Une aide à distance en cours : RustDesk s'arrête, ses réglages
         // sont remis, et le serveur l'apprend.
         if let Some(fin) = self.aide.a_la_fermeture() {
@@ -4741,7 +4728,7 @@ impl KiApp {
         if let Some(g) = diffusion {
             demontage.etape("diffusion", move || g.arreter());
         }
-        if let Some(r) = regard {
+        for r in regards {
             demontage.etape("visionnage", move || r.arreter());
         }
         if let Some(v) = self.veilleur_valorant.take() {

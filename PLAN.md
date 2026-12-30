@@ -336,8 +336,8 @@ Le travail existe sur des branches locales, ni versées ni poussées :
 ## Plus tard
 
 - **Le stream** : débit réglé à chaud, qualité choisie par le
-  spectateur (le client demande toujours les deux couches), plusieurs
-  streams à la fois, coût du trafic mesuré par stream.
+  spectateur (le client demande toujours les deux couches), coût du
+  trafic mesuré par stream.
 - **La console d'admin** : mesures gardées 13 mois, onglets Santé,
   Serveur et Usage, alertes dans un salon admin.
 - **Autres pistes** : recherche indexée, messages privés, fils,

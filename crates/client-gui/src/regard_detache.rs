@@ -1,5 +1,6 @@
-//! Le stream regardé dans sa propre fenêtre système, à poser sur un second
-//! écran ou à mettre en plein écran.
+//! Les streams regardés dans leur propre fenêtre système, à poser sur un
+//! second écran ou à mettre en plein écran. Un seul la remplit ; plusieurs y
+//! font leur mosaïque ([`crate::mosaique`]).
 //!
 //! Une fenêtre « différée » d'egui : elle a ses propres images, au rythme
 //! du stream, sans repeindre la fenêtre principale à chacune — celle-ci peut
@@ -19,17 +20,20 @@
 
 use ki_ui::typo::Texte;
 use ki_ui::jetons::{espace, texte};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Sense, Vec2};
 
 use crate::icons::Icon;
-use crate::partage::{self, Cadence};
+use crate::mosaique::{self, Geste, Tuile};
 use crate::place::{Place, Rendu};
+use crate::regards::{volume_du_jeu, Vue};
 use crate::theme::{self, TEXT_DIM};
 use crate::ui;
+
+/// La barre de commandes, en bas de l'image.
+const HAUTEUR_BARRE: f32 = 46.0;
 
 /// La fenêtre du stream détaché, pour qui veut la réveiller.
 pub fn id() -> egui::ViewportId {
@@ -42,7 +46,15 @@ pub struct Demandes {
     pub quitter: bool,
     pub rattacher: bool,
     pub basculer_plein: bool,
-    pub volume: Option<f32>,
+    pub gestes: Vec<Geste>,
+}
+
+/// Un stream à montrer, avec ce que l'application a décidé de son son.
+pub(crate) struct Montre {
+    pub(crate) vue: Vue,
+    pub(crate) volume: f32,
+    pub(crate) audible: bool,
+    pub(crate) meme_machine: bool,
 }
 
 /// La fenêtre détachée : vit tant que le stream est détaché.
@@ -56,15 +68,9 @@ pub struct Fenetre {
 struct Etat {
     // De l'application vers la fenêtre, à chaque image de l'application.
     plein_voulu: bool,
-    volume: f32,
-    meme_machine: bool,
+    montres: Vec<Montre>,
+    agrandi: Option<u32>,
     // À la fenêtre.
-    image: Arc<Mutex<Option<egui::ColorImage>>>,
-    images: Arc<AtomicU64>,
-    basse: Arc<AtomicBool>,
-    saut: Arc<AtomicU64>,
-    tex: Option<egui::TextureHandle>,
-    cadence: Cadence,
     /// Sa barre de titre a été passée en sombre — une fois par naissance
     /// de la fenêtre.
     barre_sombre: bool,
@@ -82,21 +88,13 @@ struct Etat {
 }
 
 impl Fenetre {
-    /// `tex` : l'image déjà affichée dans la fenêtre principale, reprise
-    /// telle quelle — pas d'écran d'attente au détachement. `place` : celle
-    /// qu'avait la fenêtre la dernière fois ; rendue si elle touche encore
-    /// un écran, sa taille seule sinon.
-    pub fn new(r: &partage::Regard, tex: Option<egui::TextureHandle>, place: Option<Place>) -> Self {
+    /// `place` : celle qu'avait la fenêtre la dernière fois ; rendue si elle
+    /// touche encore un écran, sa taille seule sinon.
+    pub fn new(place: Option<Place>) -> Self {
         let etat = Etat {
             plein_voulu: false,
-            volume: 1.0,
-            meme_machine: false,
-            image: r.image.clone(),
-            images: r.images.clone(),
-            basse: r.basse.clone(),
-            saut: r.saut.clone(),
-            tex,
-            cadence: Cadence::new(),
+            montres: Vec::new(),
+            agrandi: None,
             barre_sombre: false,
             souris: Instant::now(),
             place_a_rendre: place.map(|p| Rendu::depuis(p, p.sur_un_ecran())),
@@ -106,16 +104,10 @@ impl Fenetre {
         Self { etat: Arc::new(Mutex::new(etat)), icone: Arc::new(theme::app_icon()) }
     }
 
-    /// À chaque image de l'application : ce qu'elle veut, contre ce que la
-    /// fenêtre demande depuis la dernière fois.
-    pub fn echanger(&self, plein_voulu: bool, volume: f32, meme_machine: bool) -> Demandes {
-        let mut e = self.etat.lock().unwrap();
-        e.plein_voulu = plein_voulu;
-        e.meme_machine = meme_machine;
-        if e.demandes.volume.is_none() {
-            e.volume = volume;
-        }
-        std::mem::take(&mut e.demandes)
+    /// Ce que la fenêtre demande depuis la dernière fois. À suivre avant de
+    /// la montrer à nouveau : elle prendra alors ce qu'il en est résulté.
+    pub fn demandes(&self) -> Demandes {
+        std::mem::take(&mut self.etat.lock().unwrap().demandes)
     }
 
     /// La place de la fenêtre, à retenir pour la prochaine fois.
@@ -123,14 +115,25 @@ impl Fenetre {
         self.etat.lock().unwrap().place
     }
 
-    /// L'image du stream, rendue à la fenêtre principale au rattachement.
-    pub fn rendre_texture(&self) -> Option<egui::TextureHandle> {
-        self.etat.lock().unwrap().tex.take()
-    }
-
-    /// À chaque image de l'application, tant que le stream est détaché :
-    /// sans cet appel, egui ferme la fenêtre.
-    pub fn montrer(&self, ctx: &egui::Context, titre: &str) {
+    /// À chaque image de l'application, tant que les streams sont détachés :
+    /// ce qu'il faut montrer, et comment. Sans cet appel, egui ferme la
+    /// fenêtre.
+    pub fn montrer(
+        &self,
+        ctx: &egui::Context,
+        titre: &str,
+        montres: Vec<Montre>,
+        agrandi: Option<u32>,
+        plein_voulu: bool,
+    ) {
+        {
+            let mut e = self.etat.lock().unwrap();
+            let change = e.agrandi != agrandi || e.montres.len() != montres.len() || e.plein_voulu != plein_voulu;
+            (e.montres, e.agrandi, e.plein_voulu) = (montres, agrandi, plein_voulu);
+            if change {
+                ctx.request_repaint_of(id());
+            }
+        }
         let builder = egui::ViewportBuilder::default()
             .with_title(format!("{titre} — ki-chat"))
             .with_inner_size([1280.0, 720.0])
@@ -176,16 +179,20 @@ impl Etat {
 
     fn dessiner(&mut self, ui: &mut egui::Ui) {
         let ctx = &ui.ctx().clone();
-        if let Some(image) = self.image.lock().unwrap().take() {
-            crate::images::poser_trame(ctx, &mut self.tex, "regard", image);
-        }
-        self.cadence.relever(self.images.load(Ordering::Relaxed), 0);
-        let etat = ligne_etat(
-            self.tex.as_ref(),
-            self.cadence.fps,
-            self.basse.load(Ordering::Relaxed),
-            self.saut.load(Ordering::Relaxed),
-        );
+        let seul = self.montres.len() == 1;
+        let tuiles: Vec<Tuile> = self
+            .montres
+            .iter()
+            .map(|m| Tuile {
+                id: m.vue.id,
+                nom: m.vue.nom.clone(),
+                texture: m.vue.texture(ctx),
+                etat: m.vue.etat(!seul && self.agrandi != Some(m.vue.id)),
+                volume: m.volume,
+                audible: m.audible,
+                meme_machine: m.meme_machine,
+            })
+            .collect();
 
         if !self.barre_sombre {
             self.barre_sombre = true;
@@ -227,19 +234,24 @@ impl Etat {
                 if toile.double_clicked() {
                     d.basculer_plein = true;
                 }
-                match &self.tex {
-                    Some(tex) => {
+                match tuiles.as_slice() {
+                    [Tuile { texture: Some(tex), .. }] => {
                         let taille = tex.size_vec2();
-                        let echelle = (dispo.width() / taille.x).min(dispo.height() / taille.y);
-                        let rect = egui::Rect::from_center_size(dispo.center(), taille * echelle);
                         ui.painter().image(
                             tex.id(),
-                            rect,
+                            mosaique::caler(dispo, taille.x / taille.y),
                             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                             Color32::WHITE,
                         );
                     }
-                    None => {
+                    // Plusieurs : la place de la barre reste libre. Elle ne
+                    // couvre pas les commandes des images, et la mosaïque ne
+                    // bouge pas quand elle se montre.
+                    [_, _, ..] => {
+                        let zone = dispo.with_max_y(dispo.bottom() - HAUTEUR_BARRE);
+                        d.gestes = mosaique::dessiner(ui, zone, &tuiles, self.agrandi);
+                    }
+                    _ => {
                         ui.painter().text(
                             dispo.center(),
                             egui::Align2::CENTER_CENTER,
@@ -252,14 +264,15 @@ impl Etat {
                 if !barre_visible {
                     return;
                 }
-                let barre = egui::Rect::from_min_max(egui::pos2(dispo.left(), dispo.bottom() - 46.0), dispo.max);
+                let barre = egui::Rect::from_min_max(egui::pos2(dispo.left(), dispo.bottom() - HAUTEUR_BARRE), dispo.max);
                 ui.painter().rect_filled(barre, 0.0, theme::alpha(Color32::BLACK, 175));
                 let mut ligne = ui.new_child(
                     egui::UiBuilder::new()
                         .max_rect(barre.shrink2(Vec2::new(12.0, 7.0)))
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 );
-                if ui::Bouton::new("Quitter").icone(Icon::Close).show(&mut ligne).clicked() {
+                let quitter = if seul { "Quitter" } else { "Tout fermer" };
+                if ui::Bouton::new(quitter).icone(Icon::Close).show(&mut ligne).clicked() {
                     d.quitter = true;
                 }
                 if ui::Bouton::new("Rattacher").icone(Icon::ChevronLeft).show(&mut ligne)
@@ -270,46 +283,45 @@ impl Etat {
                 }
                 let mot = if plein { "Quitter le plein écran" } else { "Plein écran" };
                 if ui::Bouton::new(mot).icone(Icon::Screen).show(&mut ligne)
-                    .on_hover_text("F11, ou double-clic sur l'image")
+                    .on_hover_text(if seul { "F11, ou double-clic sur l'image" } else { "F11" })
                     .clicked()
                 {
                     d.basculer_plein = true;
                 }
+                // À plusieurs, chaque image a ses commandes.
+                let [t] = tuiles.as_slice() else { return };
                 ligne.add_space(espace::M);
-                if self.meme_machine {
-                    ligne.label(
-                        Texte::Aide.riche(ui, "son du jeu coupé : le streamer est sur ce PC"),
-                    );
-                } else {
-                    let mut pct = self.volume * 100.0;
-                    if ligne
-                        .add(egui::Slider::new(&mut pct, 0.0..=200.0).text("son du jeu").suffix(" %").integer())
-                        .on_hover_text(
-                            "le son du stream est ramené au niveau des voix : 100 %, c'est ce niveau ; \
-                             ce curseur l'ajuste",
-                        )
-                        .changed()
-                    {
-                        self.volume = pct / 100.0;
-                        d.volume = Some(self.volume);
-                    }
+                if let Some(volume) = volume_du_jeu(&mut ligne, t.volume, t.meme_machine) {
+                    d.gestes.push(Geste::Volume(t.id, volume));
                 }
-                if !etat.is_empty() {
-                    ligne.label(Texte::Aide.riche(ui, etat).monospace());
+                if !t.etat.is_empty() {
+                    ligne.label(Texte::Aide.riche(ui, &t.etat).monospace());
                 }
             });
 
+        // Prises en compte ici sans attendre l'application : un curseur ne
+        // revient pas en arrière sous la souris.
+        for geste in &d.gestes {
+            match *geste {
+                Geste::Agrandir(qui) => self.agrandi = qui,
+                Geste::Volume(id, volume) => {
+                    if let Some(m) = self.montres.iter_mut().find(|m| m.vue.id == id) {
+                        m.volume = volume;
+                    }
+                }
+                Geste::Fermer(_) | Geste::Son(..) => {}
+            }
+        }
+
         // Les demandes s'ajoutent à celles que l'application n'a pas encore
         // lues, et la réveillent : réduite, elle ne repeint pas d'elle-même.
-        let rien = !d.quitter && !d.rattacher && !d.basculer_plein && d.volume.is_none();
+        let rien = !d.quitter && !d.rattacher && !d.basculer_plein && d.gestes.is_empty();
         if !rien {
             let en_cours = &mut self.demandes;
             en_cours.quitter |= d.quitter;
             en_cours.rattacher |= d.rattacher;
             en_cours.basculer_plein ^= d.basculer_plein;
-            if d.volume.is_some() {
-                en_cours.volume = d.volume;
-            }
+            en_cours.gestes.append(&mut d.gestes);
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
     }

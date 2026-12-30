@@ -200,6 +200,7 @@ impl KiApp {
                 claude,
                 modules,
                 prives,
+                streams_multiples,
                 depannage,
                 protocole,
                 ..
@@ -262,6 +263,8 @@ impl KiApp {
                 if let Some(avec) = self.prives.sur_bienvenue(prives) {
                     self.send(ClientMsg::PriveHistorique { avec });
                 }
+                // Et pour les streams regardés à plusieurs, et leurs vignettes.
+                self.regard.sur_bienvenue(streams_multiples);
                 // Et pour les modules : un serveur qui en sert donne son
                 // catalogue à qui le demande.
                 if self.modules.sur_bienvenue(modules) {
@@ -780,9 +783,7 @@ impl KiApp {
                 }
                 // Si c'est ce qu'on regardait : rideau, sans Unwatch — le
                 // stream n'existe plus, il n'y a rien à quitter.
-                if self.regard.flux.as_ref().map(|r| r.stream_id) == Some(stream_id) {
-                    self.fermer_regard(false);
-                }
+                self.fermer_flux(stream_id, false);
                 // Et si c'est le nôtre (arrêté par le serveur : sortie du
                 // vocal, par exemple), la capture locale s'arrête aussi.
                 if self.diffusion.live.as_ref().map(|g| g.stream_id) == Some(stream_id) {
@@ -801,10 +802,10 @@ impl KiApp {
             // déplacement, accès perdu) : la fenêtre se ferme au lieu de
             // rester figée sur la dernière image.
             ServerMsg::WatchDenied { stream_id, reason }
-                if self.regard.flux.as_ref().map(|r| r.stream_id) == Some(stream_id) =>
+                if self.regard.suit(stream_id) =>
             {
                 ki_voice::journal(format!("visionnage interrompu (stream {stream_id}) : {reason}"));
-                self.fermer_regard(false);
+                self.fermer_flux(stream_id, false);
                 self.info = Some(format!("visionnage interrompu : {reason}"));
             }
             ServerMsg::WatchAccepted { stream_id, stream_key, meta } => {
@@ -827,9 +828,12 @@ impl KiApp {
                     }
                 }
             }
-            ServerMsg::StreamMetaChanged { .. } | ServerMsg::StreamVignette { .. } => {}
+            ServerMsg::StreamMetaChanged { .. } => {}
             ServerMsg::StreamViewers { stream_id, viewers } => {
                 self.diffusion.spectateurs.insert(stream_id, viewers);
+            }
+            ServerMsg::StreamVignette { stream_id, image, version } => {
+                self.regard.vignettes.recue(&self.app_ctx, stream_id, version, image);
             }
             ServerMsg::StreamBudget { stream_id, kbps, basse, montant } => {
                 if self.diffusion.live.as_ref().is_some_and(|g| g.stream_id == stream_id) {

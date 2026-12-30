@@ -373,8 +373,13 @@ impl KiApp {
                 let _ = d.reponse.send(Reponse::erreur("la table de cartes n'est pas détachée : pas de seconde fenêtre"));
                 return;
             }
+            Some("stream") if self.regard.a_sa_fenetre() => crate::regard_detache::id(),
+            Some("stream") => {
+                let _ = d.reponse.send(Reponse::erreur("aucun stream détaché : pas de seconde fenêtre"));
+                return;
+            }
             Some(autre) => {
-                let _ = d.reponse.send(Reponse::erreur(format!("fenêtre inconnue « {autre} » : principale, valorant, tactique ou cartes")));
+                let _ = d.reponse.send(Reponse::erreur(format!("fenêtre inconnue « {autre} » : principale, valorant, tactique, cartes ou stream")));
                 return;
             }
         };
