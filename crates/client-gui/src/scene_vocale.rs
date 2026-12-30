@@ -525,8 +525,8 @@ fn avatar(p: &Painter, centre: Pos2, r: f32, qui: &Personne, voix: Voix, fond: C
             p.text(centre, egui::Align2::CENTER_CENTER, signe, FontId::proportional(r * 0.95), qui.couleur);
         }
     }
-    let anneau = c::melanger(c::melanger(fond, qui.couleur, 0.45), c::SPEAK(), (voix.niveau * 3.0).min(1.0));
-    p.circle_stroke(centre, r, Stroke::new(1.5 + 1.5 * (voix.niveau * 3.0).min(1.0), anneau));
+    let anneau = c::melanger(c::melanger(fond, qui.couleur, 0.45), c::SPEAK(), (voix.niveau * 5.0).min(1.0));
+    p.circle_stroke(centre, r, Stroke::new(1.5 + 1.5 * (voix.niveau * 5.0).min(1.0), anneau));
 
     let (icone, coupure) = match (qui.sourd, qui.micro) {
         (Coupure::Non, Coupure::Non) => return,

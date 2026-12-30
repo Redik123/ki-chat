@@ -4601,7 +4601,8 @@ impl KiApp {
             } else if self.session.welcomed && self.prives.ouvert.is_some() {
                 self.prives.ouvert = None;
                 prendre_echap(ctx);
-            } else if self.session.welcomed && self.scene_au_centre() {
+            } else if self.session.welcomed && self.scene_au_centre() && !egui::Popup::is_any_open(ctx) {
+                // Un menu ouvert sur une tuile se ferme seul, sans elle.
                 self.fermer_la_scene();
                 prendre_echap(ctx);
             }
