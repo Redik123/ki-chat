@@ -141,21 +141,21 @@ pub const CLAIR: Palette = Palette {
     text: Couleur::rgb(0x17, 0x20, 0x2b),
     text_dim: Couleur::rgb(0x46, 0x56, 0x6a),
     text_faint: Couleur::rgb(0x59, 0x67, 0x79),
-    accent: Couleur::rgb(0x00, 0x78, 0x40),
-    speak: Couleur::rgb(0x00, 0x7a, 0x2f),
-    danger: Couleur::rgb(0xcb, 0x1f, 0x2b),
-    warn: Couleur::rgb(0xa7, 0x49, 0x00),
-    info: Couleur::rgb(0x00, 0x61, 0xd0),
-    invite: Couleur::rgb(0x7d, 0x60, 0x00),
+    accent: Couleur::rgb(0x00, 0x68, 0x38),
+    speak: Couleur::rgb(0x00, 0x68, 0x28),
+    danger: Couleur::rgb(0xac, 0x1a, 0x24),
+    warn: Couleur::rgb(0x94, 0x41, 0x00),
+    info: Couleur::rgb(0x00, 0x56, 0xb8),
+    invite: Couleur::rgb(0x71, 0x57, 0x00),
     pseudos: [
-        Couleur::rgb(0x18, 0x73, 0x4d),
-        Couleur::rgb(0x00, 0x5f, 0xd4),
-        Couleur::rgb(0xa3, 0x4d, 0x00),
-        Couleur::rgb(0xc7, 0x00, 0x63),
-        Couleur::rgb(0x79, 0x2c, 0xff),
-        Couleur::rgb(0x0c, 0x70, 0x78),
-        Couleur::rgb(0x76, 0x63, 0x00),
-        Couleur::rgb(0xc4, 0x1c, 0x1c),
+        Couleur::rgb(0x15, 0x67, 0x45),
+        Couleur::rgb(0x00, 0x54, 0xbc),
+        Couleur::rgb(0x90, 0x44, 0x00),
+        Couleur::rgb(0xaa, 0x00, 0x55),
+        Couleur::rgb(0x6a, 0x27, 0xe0),
+        Couleur::rgb(0x0b, 0x64, 0x6b),
+        Couleur::rgb(0x6a, 0x59, 0x00),
+        Couleur::rgb(0xad, 0x19, 0x19),
     ],
 };
 
@@ -178,7 +178,7 @@ pub const NOEL: Palette = Palette {
     text_faint: Couleur::rgb(0x87, 0x96, 0x8a),
     accent: Couleur::rgb(0xf0, 0xc7, 0x5e),
     speak: Couleur::rgb(0x2e, 0xe6, 0x8a),
-    danger: Couleur::rgb(0xff, 0x6f, 0x6f),
+    danger: Couleur::rgb(0xff, 0x7c, 0x7c),
     warn: Couleur::rgb(0xff, 0x9a, 0x52),
     info: Couleur::rgb(0x6d, 0xb3, 0xff),
     invite: Couleur::rgb(0xe9, 0xb1, 0x89),
@@ -203,7 +203,7 @@ pub const NOUVEL_AN: Palette = Palette {
     text_faint: Couleur::rgb(0x82, 0x8e, 0xae),
     accent: Couleur::rgb(0xf2, 0xc7, 0x5c),
     speak: Couleur::rgb(0x00, 0xe6, 0x76),
-    danger: Couleur::rgb(0xff, 0x6b, 0x6b),
+    danger: Couleur::rgb(0xff, 0x6f, 0x6f),
     warn: Couleur::rgb(0xff, 0x9a, 0x52),
     info: Couleur::rgb(0x6a, 0xae, 0xff),
     invite: Couleur::rgb(0xe9, 0xb1, 0x89),
@@ -314,13 +314,13 @@ impl Accent {
             (Accent::Vert, false) => couleur::ACCENT,
             (Accent::Vert, true) => CLAIR.accent,
             (Accent::Turquoise, false) => Couleur::rgb(0x22, 0xd3, 0xee),
-            (Accent::Turquoise, true) => Couleur::rgb(0x0a, 0x6e, 0x7e),
-            (Accent::Bleu, false) => Couleur::rgb(0x5b, 0x9d, 0xff),
-            (Accent::Bleu, true) => Couleur::rgb(0x1a, 0x5f, 0xd0),
-            (Accent::Violet, false) => Couleur::rgb(0xa7, 0x8b, 0xfa),
-            (Accent::Violet, true) => Couleur::rgb(0x6a, 0x3b, 0xe8),
+            (Accent::Turquoise, true) => Couleur::rgb(0x09, 0x63, 0x71),
+            (Accent::Bleu, false) => Couleur::rgb(0x60, 0xa0, 0xff),
+            (Accent::Bleu, true) => Couleur::rgb(0x17, 0x55, 0xba),
+            (Accent::Violet, false) => Couleur::rgb(0xa8, 0x8c, 0xfa),
+            (Accent::Violet, true) => Couleur::rgb(0x62, 0x36, 0xd5),
             (Accent::Rose, false) => Couleur::rgb(0xf4, 0x72, 0xb6),
-            (Accent::Rose, true) => Couleur::rgb(0xbe, 0x12, 0x6b),
+            (Accent::Rose, true) => Couleur::rgb(0xa8, 0x10, 0x5f),
         }
     }
 }
@@ -367,6 +367,49 @@ mod tests {
             // Le texte courant se lit encore sur une ligne survolée ou choisie.
             for fond in [p.bg_hover, p.bg_active, p.bg_ghost] {
                 assert!(p.text.contraste(fond) >= 7.0 && p.text_dim.contraste(fond) >= 4.5, "{nom} : {}", fond.en_css());
+            }
+        }
+    }
+
+    /// Les paires que l'on dessine vraiment, au-delà du texte sur un fond nu :
+    /// un ton écrit sur sa propre teinte (boutons teintés, bandeaux,
+    /// pastilles, à 44 sur 255 au survol), l'accent sous un libellé en
+    /// `BG_DEEP`, survolé et enfoncé compris, une initiale dans son avatar.
+    #[test]
+    fn les_paires_dessinees_se_lisent() {
+        let noir = Couleur::rgb(0, 0, 0);
+        for (nom, p) in toutes() {
+            for (quoi, c) in [("accent", p.accent), ("danger", p.danger), ("alerte", p.warn), ("info", p.info), ("parle", p.speak), ("invité", p.invite)] {
+                for fond in p.fonds() {
+                    let lu = c.contraste(fond.melanger(c, 44.0 / 255.0));
+                    assert!(lu >= 4.45, "{nom} : {quoi} sur sa teinte, sur {} : {lu:.2}", fond.en_css());
+                }
+                // Des étiquettes et des compteurs s'écrivent en `BG_DEEP` sur un ton plein.
+                assert!(p.bg_deep.contraste(c) >= 4.5, "{nom} : un compteur sur {quoi}");
+                assert!(c.contraste(p.bg_hover) >= 4.5, "{nom} : {quoi} sur une ligne survolée");
+            }
+            let vers = if p.clair { noir } else { Couleur::rgb(255, 255, 255) };
+            for (etat, fond) in [("survolé", p.accent.melanger(vers, 0.12)), ("enfoncé", p.accent.melanger(noir, 0.18))] {
+                assert!(p.bg_deep.contraste(fond) >= 4.5, "{nom} : le bouton principal {etat}");
+            }
+            for c in p.pseudos {
+                assert!(c.contraste(p.bg_raised.melanger(c, 0.22)) >= 4.0, "{nom} : une initiale dans son avatar");
+                assert!(c.contraste(p.bg_hover) >= 4.5 && c.contraste(p.bg_active) >= 4.4, "{nom} : le pseudo {} sur une ligne survolée ou choisie", c.en_css());
+            }
+        }
+    }
+
+    /// Une couleur de rôle est choisie par quelqu'un, sur un autre écran :
+    /// elle se lit sur tous les fonds de chaque thème, et la teinte reste.
+    #[test]
+    fn les_couleurs_de_role_se_lisent_dans_chaque_theme() {
+        for (nom, p) in toutes() {
+            for i in 0..216u32 {
+                let c = Couleur::rgb((i / 36 * 51) as u8, (i / 6 % 6 * 51) as u8, (i % 6 * 51) as u8);
+                let vue = c.lisible_sur(p.fond_exigeant(), 4.5);
+                for fond in p.fonds() {
+                    assert!(vue.contraste(fond) >= 4.5, "{nom} : le rôle {} vu {} sur {}", c.en_css(), vue.en_css(), fond.en_css());
+                }
             }
         }
     }
