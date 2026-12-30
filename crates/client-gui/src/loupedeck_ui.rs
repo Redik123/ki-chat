@@ -474,7 +474,7 @@ impl KiApp {
         if !self.session.welcomed {
             return if w == Widget::Rang { Tuile::Texte("hors ligne".into()) } else { Tuile::Vide };
         }
-        let (gris, blanc, vert, rouge) = (rgb(TEXT_FAINT), rgb(theme::TEXT), rgb(SPEAK), rgb(theme::DANGER));
+        let (gris, blanc, vert, rouge) = (rgb(TEXT_FAINT()), rgb(theme::TEXT()), rgb(SPEAK()), rgb(theme::DANGER()));
         let signe = |n: i32| match n.signum() {
             1 => vert,
             -1 => rouge,
@@ -890,10 +890,10 @@ impl KiApp {
         let titre = if b.texte.trim().is_empty() { titre } else { b.texte.clone() };
         let couleur = b.couleur.unwrap_or(b.action.couleur());
         let (couleur, allume) = match self.lumiere(&b.action) {
-            Lumiere::Eteinte => (rgb(TEXT_FAINT), false),
+            Lumiere::Eteinte => (rgb(TEXT_FAINT()), false),
             Lumiere::Veille => (couleur, false),
             Lumiere::Allumee => (couleur, true),
-            Lumiere::Alerte => (rgb(theme::DANGER), true),
+            Lumiere::Alerte => (rgb(theme::DANGER()), true),
         };
         Tuile::Bouton {
             icone: Some(b.icone.unwrap_or(b.action.icone())),
@@ -1051,8 +1051,13 @@ impl KiApp {
     }
 
     /// Ce que montre l'appareil quand il affiche la page `n` — pour lui, et
-    /// pour l'aperçu de la page Loupedeck.
+    /// pour l'aperçu de la page Loupedeck. Ses touches sont noires, quel que
+    /// soit le thème de ki-chat.
     pub(crate) fn affichage_page(&self, n: usize, voice: &VoiceSnapshot) -> Affichage {
+        ki_ui::theme::toujours_sombre(|| self.affichage_page_sombre(n, voice))
+    }
+
+    fn affichage_page_sombre(&self, n: usize, voice: &VoiceSnapshot) -> Affichage {
         let config = &self.loupedeck_etat.config;
         let mut a = Affichage {
             fond: config.fond,
@@ -1110,18 +1115,18 @@ impl KiApp {
     /// erreur au survol.
     pub(crate) fn statut_loupedeck(&self) -> (String, egui::Color32, Option<String>) {
         if !self.loupedeck_etat.actif {
-            return ("pilotage coupé".into(), TEXT_FAINT, None);
+            return ("pilotage coupé".into(), TEXT_FAINT(), None);
         }
         match self.loupedeck.as_ref().map(|l| l.statut()) {
-            Some(Statut::Pilote) => ("branché et piloté par ki-chat".into(), SPEAK, None),
+            Some(Statut::Pilote) => ("branché et piloté par ki-chat".into(), SPEAK(), None),
             Some(Statut::Occupe(e)) => (
                 "branché mais occupé : ferme le logiciel Loupedeck (ou Logi Options+), ki-chat le \
                  prendra tout seul"
                     .into(),
-                WARN,
+                WARN(),
                 Some(e),
             ),
-            _ => ("aucun Loupedeck branché".into(), TEXT_FAINT, None),
+            _ => ("aucun Loupedeck branché".into(), TEXT_FAINT(), None),
         }
     }
 }

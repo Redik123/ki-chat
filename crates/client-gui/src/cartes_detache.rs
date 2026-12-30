@@ -139,7 +139,7 @@ impl Etat {
         let deja = actions.len();
         let qui = |id: UserId| identites.get(&id).cloned().unwrap_or_else(Identite::inconnue);
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(theme::BG_BASE).inner_margin(marge::egale(espace::M)))
+            .frame(egui::Frame::NONE.fill(theme::BG_BASE()).inner_margin(marge::egale(espace::M)))
             .show(ui, |ui| table.contenu(ui, *moi, *en_vocal, &qui, actions));
         // L'application envoie les gestes au serveur, et c'est elle qui
         // rattache : réduite, elle ne tourne que si on la réveille.
@@ -154,7 +154,7 @@ mod tests {
     use super::*;
 
     fn identites(nom: &str) -> Identites {
-        Identites::from([(7, Identite { nom: nom.into(), couleur: theme::ACCENT, photo: None })])
+        Identites::from([(7, Identite { nom: nom.into(), couleur: theme::ACCENT(), photo: None })])
     }
 
     /// La fenêtre ne se réveille que si ce qu'elle lit a changé, et mes

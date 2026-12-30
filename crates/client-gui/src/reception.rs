@@ -7,7 +7,7 @@ use crate::{
     KiApp, NonLu, HISTORIQUE_PREMIERE_PAGE, MES_COMPTES_MAX,
 };
 use crate::fil::{clean_record, reaction_locale};
-use crate::membres::{couleur_de_membre, est_bot, PassageDePalier};
+use crate::membres::{couleur_de_membre, est_bot, PassageDePalier, TeinteDAuteur};
 use crate::ui::Ton;
 use crate::salons::VoicePrompt;
 use crate::theme::TEXT_DIM;
@@ -316,6 +316,7 @@ impl KiApp {
                 // ici laissait nom et logo invisibles jusqu'à ce qu'un admin
                 // les ré-enregistre, ce qui n'arrivait jamais.
                 self.server_info = safe_server_info(server);
+                self.session.theme_impose = self.server_info.theme_impose.clone();
                 self.cache_server_identity();
                 if !self.admin.ouverte {
                     self.admin.nom = self.server_info.name.clone();
@@ -655,14 +656,14 @@ impl KiApp {
                     .collect();
                 self.session.members = members;
                 self.annoncer_paliers(paliers);
-                // La couleur de chaque auteur est résolue **ici**, une fois
+                // Ce qui fait la couleur de chaque auteur est relevé **ici**, une fois
                 // par roster, et plus dans le fil à chaque message et à
                 // chaque image. Changer un rôle recolore donc toujours les
                 // anciens messages : le serveur rediffuse la liste.
                 self.author_colors = self.session
                     .members
                     .iter()
-                    .map(|m| (m.user_id, couleur_de_membre(m)))
+                    .map(|m| (m.user_id, TeinteDAuteur::de(m)))
                     .collect();
                 self.after_roster_change();
             }
@@ -674,7 +675,7 @@ impl KiApp {
                 let mut member = member;
                 member.username = safe_name(&member.username);
                 self.fetch_missing_avatars(std::slice::from_ref(&member));
-                self.author_colors.insert(member.user_id, couleur_de_membre(&member));
+                self.author_colors.insert(member.user_id, TeinteDAuteur::de(&member));
                 match self.session.members.iter_mut().find(|m| m.user_id == member.user_id) {
                     Some(place) => {
                         let palier = PassageDePalier::entre(place, &member);
@@ -902,7 +903,7 @@ impl KiApp {
             ServerMsg::TactiqueEtat { carte } => self.tactique.lock().unwrap().recevoir_etat(carte),
             ServerMsg::Tactique { evenement } => {
                 let membres = &self.session.members;
-                let couleur = |id: UserId| membres.iter().find(|m| m.user_id == id).map_or(TEXT_DIM, couleur_de_membre);
+                let couleur = |id: UserId| membres.iter().find(|m| m.user_id == id).map_or(TEXT_DIM(), couleur_de_membre);
                 self.tactique.lock().unwrap().recevoir(evenement, self.session.my_id.unwrap_or(0), &couleur);
             }
             ServerMsg::TactiqueRefus { message } => {
@@ -1089,6 +1090,7 @@ impl KiApp {
                 // Un admin vient de changer le nom ou le logo : tout le
                 // monde le reçoit et le carnet se met à jour.
                 self.server_info = safe_server_info(server);
+                self.session.theme_impose = self.server_info.theme_impose.clone();
                 self.cache_server_identity();
                 if !self.admin.ouverte {
                     self.admin.nom = self.server_info.name.clone();

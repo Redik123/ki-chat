@@ -142,7 +142,7 @@ impl PageValo {
             }
         };
         ui.horizontal(|ui| {
-            ui.label(RichText::new("VALORANT").font(police::moyenne(ui.ctx(), texte::TITRE_PAGE)).color(TEXT));
+            ui.label(RichText::new("VALORANT").font(police::moyenne(ui.ctx(), texte::TITRE_PAGE)).color(TEXT()));
             let n = cx.stats.len();
             if n > 0 && !serree {
                 let s = if n > 1 { "s" } else { "" };

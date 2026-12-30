@@ -73,7 +73,7 @@ impl PageValo {
             ui.label(
                 RichText::new(format!("VALORANT — {}", ouverte.username))
                     .font(police::moyenne(ui.ctx(), texte::TITRE_PAGE))
-                    .color(TEXT),
+                    .color(TEXT()),
             );
         });
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) && !ui.ctx().egui_wants_keyboard_input() {
@@ -90,10 +90,10 @@ impl PageValo {
         choix_du_membre(ui, Some((ouverte.user_id, &ouverte.username)), cx, demandes);
         match (ouverte.recue, &ouverte.fiche) {
             (false, _) => {
-                ui.label(RichText::new("demande au serveur…").color(TEXT_DIM));
+                ui.label(RichText::new("demande au serveur…").color(TEXT_DIM()));
             }
             (true, None) => {
-                ui.label(RichText::new("pas de compte Riot lié — ou pas encore de fiche.").color(TEXT_DIM));
+                ui.label(RichText::new("pas de compte Riot lié — ou pas encore de fiche.").color(TEXT_DIM()));
             }
             (true, Some(fiche)) => self.profil_corps(ui, ouverte.user_id, &ouverte.username, fiche, cx, demandes),
         }
@@ -340,12 +340,12 @@ fn ligne_de_membre(ui: &mut Ui, f: &FicheMembre, cx: &Contexte<'_>, devant: bool
         return reponse;
     }
     if devant || reponse.hovered() {
-        let fond = if devant { theme::alpha(ACCENT, 36) } else { theme::BG_HOVER };
+        let fond = if devant { theme::alpha(ACCENT(), 36) } else { theme::BG_HOVER() };
         ui.painter().rect_filled(rect, rayon::S, fond);
     }
     let mut dedans = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(espace::S, espace::XS))).layout(egui::Layout::left_to_right(egui::Align::Center)));
     classement::avatar(&mut dedans, &f.username, cx.photos.get(&f.user_id).map(|(_, t)| t), AVATAR_LISTE);
-    dedans.add(egui::Label::new(RichText::new(&f.username).color(if devant { TEXT } else { TEXT_DIM })).selectable(false).truncate());
+    dedans.add(egui::Label::new(RichText::new(&f.username).color(if devant { TEXT() } else { TEXT_DIM() })).selectable(false).truncate());
     let tier = f.fiche.rang.tier;
     if tier >= 3 {
         dedans.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -382,14 +382,14 @@ fn en_tete(ui: &mut Ui, vue: &Vue) {
                     if r.tier >= 3 {
                         let couleur = graphes::couleur_de_rang(r.tier);
                         ui.label(RichText::new(nom_de_rang(r.tier)).font(police::moyenne(ui.ctx(), texte::TITRE_PAGE)).color(couleur));
-                        ui.label(RichText::new(format!("· {} RR", r.rr)).color(TEXT_DIM).size(texte::TITRE));
+                        ui.label(RichText::new(format!("· {} RR", r.rr)).color(TEXT_DIM()).size(texte::TITRE));
                         if r.delta != 0 {
                             let (texte_, teinte) = signe(r.delta);
                             ui.label(RichText::new(texte_).font(police::moyenne(ui.ctx(), texte::CORPS)).color(teinte))
                                 .on_hover_text("au dernier match classé");
                         }
                     } else {
-                        ui.label(RichText::new("Non classé").font(police::moyenne(ui.ctx(), texte::TITRE_PAGE)).color(TEXT_FAINT));
+                        ui.label(RichText::new("Non classé").font(police::moyenne(ui.ctx(), texte::TITRE_PAGE)).color(TEXT_FAINT()));
                     }
                 });
                 if (3..24).contains(&r.tier) {
@@ -432,9 +432,9 @@ fn en_tete(ui: &mut Ui, vue: &Vue) {
                 }
                 if let Some(e) = estimation {
                     let (ou, teinte, phrase) = match e.position {
-                        PositionMmr::AuDessus => ("au-dessus du rang", SPEAK, "tu gagnes plus que tu ne perds"),
-                        PositionMmr::AuNiveau => ("au niveau du rang", TEXT_DIM, "tes gains et tes pertes se tiennent"),
-                        PositionMmr::EnDessous => ("en dessous du rang", DANGER, "tu perds plus que tu ne gagnes"),
+                        PositionMmr::AuDessus => ("au-dessus du rang", SPEAK(), "tu gagnes plus que tu ne perds"),
+                        PositionMmr::AuNiveau => ("au niveau du rang", TEXT_DIM(), "tes gains et tes pertes se tiennent"),
+                        PositionMmr::EnDessous => ("en dessous du rang", DANGER(), "tu perds plus que tu ne gagnes"),
                     };
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = espace::XS;
@@ -531,7 +531,7 @@ fn chiffres(ui: &mut Ui, vue: &Vue) {
         let moi = moi?;
         let (med, max) = vue.repere(f, moi)?;
         let echelle = max * 1.25;
-        let couleur = if moi >= med { SPEAK } else { DANGER };
+        let couleur = if moi >= med { SPEAK() } else { DANGER() };
         Some(((moi / echelle, Some(med / echelle), couleur), format!("médiane {}{unite}", dec(med, decimales))))
     };
     // Pourquoi une valeur manque, quand elle manque : des dégâts à zéro ne
@@ -674,9 +674,10 @@ fn chiffres(ui: &mut Ui, vue: &Vue) {
     }
 
     let aide = format!(
-        "{}, {} · la flèche compare les dix derniers matchs aux dix d'avant, le trait blanc est la médiane du groupe",
+        "{}, {} · la flèche compare les dix derniers matchs aux dix d'avant, le trait {} est la médiane du groupe",
         vue.periode.titre(),
-        if vue.classe { "compétitif" } else { "tous les modes" }
+        if vue.classe { "compétitif" } else { "tous les modes" },
+        if ki_ui::theme::est_clair() { "noir" } else { "blanc" }
     );
     ui::section(ui, Icon::Target, "Mes chiffres", Some(&aide), |ui| {
         if b.matchs == 0 {
@@ -752,16 +753,16 @@ fn bloc_forme(ui: &mut Ui, vue: &Vue) {
         };
         let estimation = vue.fiche.mmr_estime();
         let lignes = [
-            ("Série en cours", serie_texte, if serie > 0 { SPEAK } else if serie < 0 { DANGER } else { TEXT_DIM }),
-            (&*format!("{} derniers", resultats.len()), format!("{v} V – {d} D"), TEXT),
-            ("Gain moyen", estimation.as_ref().map_or(TIRET.to_string(), |e| format!("+{}", dec(e.gain_moyen, 1))), SPEAK),
-            ("Perte moyenne", estimation.as_ref().map_or(TIRET.to_string(), |e| format!("−{}", dec(e.perte_moyenne, 1))), DANGER),
+            ("Série en cours", serie_texte, if serie > 0 { SPEAK() } else if serie < 0 { DANGER() } else { TEXT_DIM() }),
+            (&*format!("{} derniers", resultats.len()), format!("{v} V – {d} D"), TEXT()),
+            ("Gain moyen", estimation.as_ref().map_or(TIRET.to_string(), |e| format!("+{}", dec(e.gain_moyen, 1))), SPEAK()),
+            ("Perte moyenne", estimation.as_ref().map_or(TIRET.to_string(), |e| format!("−{}", dec(e.perte_moyenne, 1))), DANGER()),
         ]
         .map(|(a, b, c)| (a.to_string(), b, c));
         ui.horizontal(|ui| {
             if v + d > 0 {
                 let part = v as f32 / (v + d) as f32;
-                let couleur = if part >= 0.5 { SPEAK } else { DANGER };
+                let couleur = if part >= 0.5 { SPEAK() } else { DANGER() };
                 graphes::anneau(ui, egui::Id::unique("profil_anneau"), part, 64.0, couleur, &format!("{:.0} %", part * 100.0))
                     .on_hover_text("la part des victoires sur ces classés");
                 ui.add_space(espace::L);
@@ -830,9 +831,9 @@ fn barre_du_bilan(ui: &mut Ui, b: &Bilan) {
 fn victoires_en_grand(ui: &mut Ui, b: &Bilan) {
     ui.horizontal(|ui| {
         let couleur = match b.victoires_pct() {
-            Some(p) if p >= 50.0 => SPEAK,
-            Some(_) => DANGER,
-            None => TEXT_FAINT,
+            Some(p) if p >= 50.0 => SPEAK(),
+            Some(_) => DANGER(),
+            None => TEXT_FAINT(),
         };
         ui.label(RichText::new(opt_pct(b.victoires_pct())).font(police::moyenne(ui.ctx(), texte::GRAND)).color(couleur));
         ui::hint(ui, "de victoires");
@@ -856,7 +857,7 @@ fn agents(ui: &mut Ui, vue: &Vue, n: Option<usize>) -> bool {
                 ui.horizontal(|ui| {
                     portrait_d_agent(ui, vue, nom);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(nom).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT));
+                        ui.label(RichText::new(nom).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT()));
                         ui::hint(ui, vue.catalogue.role(nom).unwrap_or(""));
                     });
                 });
@@ -885,7 +886,7 @@ fn portrait_d_agent(ui: &mut Ui, vue: &Vue, nom: &str) {
         }
         None => {
             let (rect, _) = ui.allocate_exact_size(Vec2::splat(PORTRAIT_AGENT), Sense::hover());
-            ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::M), theme::BG_ACTIVE);
+            ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::M), theme::BG_ACTIVE());
         }
     }
 }
@@ -910,7 +911,7 @@ fn maitrise(ui: &mut Ui, vue: &Vue) {
                     portrait_d_agent(ui, vue, &a.agent);
                     ui.vertical(|ui| {
                         let nom = if a.agent.is_empty() { "Agent" } else { a.agent.as_str() };
-                        ui.label(RichText::new(nom).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT));
+                        ui.label(RichText::new(nom).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT()));
                         ui::hint(ui, format!("niveau {}", a.niveau()));
                     });
                 });
@@ -947,7 +948,7 @@ fn premier(ui: &mut Ui, vue: &Vue, cx: &Contexte<'_>) {
     let aide = format!("{} · mise à jour {}", pluriel(u32::from(e.effectif), "joueur"), crate::formats::il_y_a(lu.maj));
     ui::section(ui, Icon::Membres, "Équipe Premier", Some(&aide), |ui| {
         let nom = if e.tag.is_empty() { e.nom.clone() } else { format!("{} #{}", e.nom, e.tag) };
-        ui.label(RichText::new(nom).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT));
+        ui.label(RichText::new(nom).font(police::moyenne(ui.ctx(), texte::TITRE)).color(TEXT()));
         let noms = Annuaire::new(cx.stats, cx.membres);
         let du_groupe: Vec<String> = e.du_groupe.iter().map(|id| noms.nom(*id)).collect();
         if !du_groupe.is_empty() {
@@ -1013,7 +1014,7 @@ fn cartes(ui: &mut Ui, vue: &Vue, n: Option<usize>) -> bool {
                         }
                     }
                     None => {
-                        ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::M), theme::BG_ACTIVE);
+                        ui.painter().rect_filled(rect, egui::CornerRadius::same(rayon::M), theme::BG_ACTIVE());
                     }
                 }
                 ui.painter().text(
@@ -1021,7 +1022,7 @@ fn cartes(ui: &mut Ui, vue: &Vue, n: Option<usize>) -> bool {
                     egui::Align2::LEFT_CENTER,
                     nom,
                     police::moyenne(ui.ctx(), texte::TITRE),
-                    if image.is_some() { Color32::WHITE } else { TEXT },
+                    if image.is_some() { Color32::WHITE } else { TEXT() },
                 );
                 ui.add_space(espace::S);
                 ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, pluriel(u32::from(b.matchs), "partie")));
@@ -1056,9 +1057,9 @@ fn medailles(ui: &mut Ui, vue: &Vue) {
         .map(|&m| {
             let compte = liste.iter().find(|c| c.medaille == m && c.fois > 0);
             let couleur = match compte {
-                None => TEXT_FAINT,
-                Some(_) if matches!(m, Medaille::Mvp | Medaille::Distinction) => theme::WARN,
-                Some(_) => TEXT,
+                None => TEXT_FAINT(),
+                Some(_) if matches!(m, Medaille::Mvp | Medaille::Distinction) => theme::WARN(),
+                Some(_) => TEXT(),
             };
             let fois = compte.map_or(0, |c| c.fois);
             let record = compte.map_or_else(|| "pas encore".to_string(), |c| format!("record : {}", m.valeur(c.meilleur)));
@@ -1136,7 +1137,7 @@ fn cellule_de_match(ui: &mut Ui, m: &MatchResume, colonne: ColonneMatch, vue: &V
             });
         }
         ColonneMatch::Mode => {
-            cellule(ui, &m.mode, TEXT_DIM);
+            cellule(ui, &m.mode, TEXT_DIM());
         }
         ColonneMatch::Agent => {
             agent_cellule(ui, &m.agent, vue.catalogue);
@@ -1149,33 +1150,33 @@ fn cellule_de_match(ui: &mut Ui, m: &MatchResume, colonne: ColonneMatch, vue: &V
             );
         }
         ColonneMatch::Kda => {
-            cellule(ui, format!("{} / {} / {}", m.kills, m.deaths, m.assists), TEXT)
+            cellule(ui, format!("{} / {} / {}", m.kills, m.deaths, m.assists), TEXT())
                 .on_hover_text(format!("éliminations / morts / assistances — {} points", milliers(m.score)));
         }
         ColonneMatch::Acs => {
-            cellule(ui, opt_entier(acs_de(m)), TEXT_DIM);
+            cellule(ui, opt_entier(acs_de(m)), TEXT_DIM());
         }
         ColonneMatch::Adr => {
-            cellule(ui, opt_entier(adr_de(m)), TEXT_DIM);
+            cellule(ui, opt_entier(adr_de(m)), TEXT_DIM());
         }
         ColonneMatch::Kast => {
-            cellule(ui, opt_pct(kast_de(m)), TEXT_DIM);
+            cellule(ui, opt_pct(kast_de(m)), TEXT_DIM());
         }
         ColonneMatch::PremiersSangs => {
             let fk = m
                 .manches_detail
                 .as_ref()
                 .map_or_else(|| TIRET.to_string(), |d| format!("{} / {}", d.premiers_sangs, d.premieres_morts));
-            cellule(ui, fk, TEXT_DIM).on_hover_text("premiers sangs / premières morts");
+            cellule(ui, fk, TEXT_DIM()).on_hover_text("premiers sangs / premières morts");
         }
         ColonneMatch::Note => {
-            let (note, couleur) = if m.perf > 0 { (m.perf.to_string(), TEXT_DIM) } else { (TIRET.to_string(), TEXT_FAINT) };
+            let (note, couleur) = if m.perf > 0 { (m.perf.to_string(), TEXT_DIM()) } else { (TIRET.to_string(), TEXT_FAINT()) };
             let mvp = match m.mvp {
                 ki_protocol::MVP_DU_MATCH => Some("MVP du match"),
                 ki_protocol::MVP_D_EQUIPE => Some("MVP de son équipe"),
                 _ => None,
             };
-            let reponse = cellule(ui, note, if mvp.is_some() { theme::WARN } else { couleur });
+            let reponse = cellule(ui, note, if mvp.is_some() { theme::WARN() } else { couleur });
             if let Some(mvp) = mvp {
                 reponse.on_hover_text(mvp);
             }
@@ -1203,7 +1204,7 @@ fn cellule_de_match(ui: &mut Ui, m: &MatchResume, colonne: ColonneMatch, vue: &V
                 }
             }
             None => {
-                cellule(ui, TIRET, TEXT_FAINT);
+                cellule(ui, TIRET, TEXT_FAINT());
             }
         },
     }

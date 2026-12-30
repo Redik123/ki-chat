@@ -7,7 +7,8 @@
 //! `BANC_CAPTURE=dossier` : le banc photographie chaque scène, à sa taille,
 //! dans un fichier à son nom, puis se ferme. Sans capture, Espace passe à la
 //! suivante. `BANC_SCENE=début` : seulement les scènes dont le nom commence
-//! ainsi. `KI_ESSAI_HORS_ECRAN=1` : la fenêtre reste loin de l'écran.
+//! ainsi ; `BANC_THEME=clair`, `noel` ou `nouvel-an` : un autre thème, noté
+//! au bout du nom des fichiers. `KI_ESSAI_HORS_ECRAN=1` : la fenêtre reste loin de l'écran.
 
 #[allow(dead_code)]
 #[path = "../src/formats.rs"]
@@ -60,6 +61,7 @@ struct Banc {
     images: u32,
     demandee: bool,
     capture: Option<std::path::PathBuf>,
+    theme: &'static str,
 }
 
 /// Vendredi 1er janvier 2027, 19 h.
@@ -186,6 +188,13 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             ki_ui::style::installer(&cc.egui_ctx);
+            let (theme, palette) = match std::env::var("BANC_THEME").as_deref() {
+                Ok("clair") => ("-clair", ki_ui::theme::CLAIR),
+                Ok("noel") => ("-noel", ki_ui::theme::NOEL),
+                Ok("nouvel-an") => ("-nouvel-an", ki_ui::theme::NOUVEL_AN),
+                _ => ("", ki_ui::theme::SOMBRE),
+            };
+            ki_ui::theme::poser(&cc.egui_ctx, &palette);
             let debut = std::env::var("BANC_SCENE").unwrap_or_default();
             let mut banc = Banc {
                 scenes: scenes().into_iter().filter(|s| s.nom.starts_with(&debut)).collect(),
@@ -193,6 +202,7 @@ fn main() -> eframe::Result {
                 images: 0,
                 demandee: false,
                 capture: std::env::var_os("BANC_CAPTURE").map(Into::into),
+                theme,
             };
             banc.poser(&cc.egui_ctx);
             Ok(Box::new(banc))
@@ -222,7 +232,7 @@ impl eframe::App for Banc {
         };
         let nom = scene.nom;
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(couleur::BG_BASE).inner_margin(marge::egale(espace::XL)))
+            .frame(egui::Frame::NONE.fill(couleur::BG_BASE()).inner_margin(marge::egale(espace::XL)))
             .show(ui, |ui| match &mut scene.quoi {
                 Quoi::Fil(cartes) => {
                     for (i, carte) in cartes.iter().enumerate() {
@@ -251,7 +261,7 @@ impl eframe::App for Banc {
         };
         let image = CAPTURE.lock().ok().and_then(|mut c| c.take());
         if let Some(image) = image {
-            let chemin = dossier.join(format!("{nom}.png"));
+            let chemin = dossier.join(format!("{nom}{}.png", self.theme));
             let fichier = std::fs::File::create(&chemin).expect("dossier de capture");
             let mut png = png::Encoder::new(std::io::BufWriter::new(fichier), image.width() as u32, image.height() as u32);
             png.set_color(png::ColorType::Rgba);

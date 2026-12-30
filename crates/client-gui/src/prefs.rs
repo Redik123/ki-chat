@@ -66,6 +66,7 @@ const NON_TRANSPORTES: &[&str] = &[
     "diag_crash_envoye",
     "zone_avertie",
     "nouveautes_vues",
+    "feu_tire",
     CLE_APPLI,
 ];
 

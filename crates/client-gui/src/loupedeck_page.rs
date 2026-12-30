@@ -64,7 +64,7 @@ fn couleur_ui(ui: &mut egui::Ui, couleur: &mut Option<[u8; 3]>, origine: [u8; 3]
         let (rect, rep) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
         ui.painter().rect_filled(rect, 4.0, Color32::from_rgb(n[0], n[1], n[2]));
         if c == n {
-            ui.painter().rect_stroke(rect.expand(2.0), 5.0, Stroke::new(1.5_f32, TEXT), StrokeKind::Outside);
+            ui.painter().rect_stroke(rect.expand(2.0), 5.0, Stroke::new(1.5_f32, TEXT()), StrokeKind::Outside);
         }
         if rep.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             *couleur = Some(n);
@@ -92,7 +92,7 @@ fn choix_action(
 ) {
     egui::ComboBox::from_id_salt(id)
         .width(260.0)
-        .selected_text(RichText::new(action.nom()).color(TEXT))
+        .selected_text(RichText::new(action.nom()).color(TEXT()))
         .show_ui(ui, |ui| {
             for genre in GENRES.iter() {
                 if !ptt && *genre == Action::Ptt {
@@ -116,7 +116,7 @@ fn choix_action(
         }
         egui::ComboBox::from_id_salt((id, "parametre"))
             .width(200.0)
-            .selected_text(RichText::new(valeur.as_str()).color(TEXT))
+            .selected_text(RichText::new(valeur.as_str()).color(TEXT()))
             .show_ui(ui, |ui| {
                 for nom in liste {
                     ui.selectable_value(valeur, nom.clone(), nom);
@@ -127,7 +127,7 @@ fn choix_action(
         Action::Page(n) => {
             egui::ComboBox::from_id_salt((id, "page"))
                 .width(200.0)
-                .selected_text(RichText::new(pages.get(*n).map_or("?", String::as_str)).color(TEXT))
+                .selected_text(RichText::new(pages.get(*n).map_or("?", String::as_str)).color(TEXT()))
                 .show_ui(ui, |ui| {
                     for (i, nom) in pages.iter().enumerate() {
                         ui.selectable_value(n, i, nom);
@@ -185,7 +185,7 @@ impl KiApp {
         if apercu.dernier.as_ref() == Some(&affichage) && !relance {
             return;
         }
-        let (pixels, complet) = apercu.peintre.ecran(&affichage);
+        let (pixels, complet) = ki_ui::theme::toujours_sombre(|| apercu.peintre.ecran(&affichage));
         let rgb: Vec<u8> = pixels.iter().flat_map(|v| depuis_565(*v)).collect();
         let image = egui::ColorImage::from_rgb([480, 270], &rgb);
         let options = egui::TextureOptions::LINEAR;
@@ -226,7 +226,7 @@ impl KiApp {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             self.onglets_ui(ui);
             ui.add_space(espace::S);
-            ui.vertical_centered(|ui| self.dessin_loupedeck(ui, echelle));
+            ui.vertical_centered(|ui| ki_ui::theme::ui_toujours_sombre(ui, |ui| self.dessin_loupedeck(ui, echelle)));
             ui.add_space(espace::M);
             self.reglage_selection_ui(ui);
             ui.add_space(espace::L);
@@ -301,7 +301,7 @@ impl KiApp {
         let (cadre, _) = ui.allocate_exact_size(APPAREIL * e, Sense::hover());
         let p = ui.painter_at(cadre);
         p.rect_filled(cadre, 16.0 * e, Color32::from_rgb(0x15, 0x18, 0x1d));
-        p.rect_stroke(cadre, 16.0 * e, Stroke::new(1.0_f32, theme::BORDER), StrokeKind::Inside);
+        p.rect_stroke(cadre, 16.0 * e, Stroke::new(1.0_f32, theme::BORDER()), StrokeKind::Inside);
 
         let zone = Rect::from_min_size(Pos2::new(cadre.center().x - ecran.x / 2.0, cadre.top() + 14.0 * e), ecran);
         let apercu = self.loupedeck_etat.apercu.as_ref();
@@ -345,11 +345,11 @@ impl KiApp {
         };
         if let Some(pos) = rep.hover_pos() {
             if let Some(r) = rect_de(case_sous(pos)) {
-                p.rect_stroke(r.shrink(2.0), 6.0, Stroke::new(1.0_f32, TEXT_DIM), StrokeKind::Inside);
+                p.rect_stroke(r.shrink(2.0), 6.0, Stroke::new(1.0_f32, TEXT_DIM()), StrokeKind::Inside);
             }
         }
         if let Some(r) = selection.and_then(rect_de) {
-            p.rect_stroke(r.shrink(1.0), 6.0, Stroke::new(2.5_f32, ACCENT), StrokeKind::Inside);
+            p.rect_stroke(r.shrink(1.0), 6.0, Stroke::new(2.5_f32, ACCENT()), StrokeKind::Inside);
         }
         if rep.clicked() {
             clic = rep.interact_pointer_pos().map(case_sous);
@@ -372,12 +372,12 @@ impl KiApp {
             p.circle_filled(centre, r, fond);
             p.line_segment(
                 [centre + Vec2::new(0.0, -r + 3.5 * e), centre + Vec2::new(0.0, -r + 9.5 * e)],
-                Stroke::new(2.0_f32, TEXT_DIM),
+                Stroke::new(2.0_f32, TEXT_DIM()),
             );
             if choisie {
-                p.circle_stroke(centre, r + 3.0 * e, Stroke::new(2.0_f32, ACCENT));
+                p.circle_stroke(centre, r + 3.0 * e, Stroke::new(2.0_f32, ACCENT()));
             }
-            let couleur = if choisie { ACCENT } else if *action == ActionMolette::Rien { TEXT_FAINT } else { TEXT_DIM };
+            let couleur = if choisie { ACCENT() } else if *action == ActionMolette::Rien { TEXT_FAINT() } else { TEXT_DIM() };
             p.text(centre + Vec2::new(0.0, r + 9.5 * e), egui::Align2::CENTER_CENTER, action.court(), FontId::proportional(10.0 * e), couleur);
             if rep.on_hover_text(action.nom()).clicked() {
                 clic = Some(Selection::Molette(i));
@@ -403,14 +403,14 @@ impl KiApp {
             // Comme sur l'appareil : un cercle sur le premier, des chiffres
             // sur les autres.
             if i == 0 {
-                p.circle_stroke(centre, 3.5 * e, Stroke::new(1.5_f32, TEXT_DIM));
+                p.circle_stroke(centre, 3.5 * e, Stroke::new(1.5_f32, TEXT_DIM()));
             } else {
-                p.text(centre, egui::Align2::CENTER_CENTER, i.to_string(), FontId::proportional(10.0 * e), TEXT_DIM);
+                p.text(centre, egui::Align2::CENTER_CENTER, i.to_string(), FontId::proportional(10.0 * e), TEXT_DIM());
             }
             if choisi {
-                p.circle_stroke(centre, r + 3.0 * e, Stroke::new(2.0_f32, ACCENT));
+                p.circle_stroke(centre, r + 3.0 * e, Stroke::new(2.0_f32, ACCENT()));
             }
-            let couleur = if choisi { ACCENT } else if *action == Action::Rien { TEXT_FAINT } else { TEXT_DIM };
+            let couleur = if choisi { ACCENT() } else if *action == Action::Rien { TEXT_FAINT() } else { TEXT_DIM() };
             let mut court = action.court(pages);
             if court.chars().count() > 9 {
                 court = court.chars().take(8).collect::<String>() + "…";
@@ -476,7 +476,7 @@ impl KiApp {
                 let actuel = &mut etat.config.molettes[i];
                 egui::ComboBox::from_id_salt("loupedeck_molette")
                     .width(260.0)
-                    .selected_text(RichText::new(actuel.nom()).color(TEXT))
+                    .selected_text(RichText::new(actuel.nom()).color(TEXT()))
                     .show_ui(ui, |ui| {
                         for a in ActionMolette::TOUTES {
                             ui.selectable_value(actuel, a, a.nom());
@@ -511,7 +511,7 @@ impl KiApp {
                         ui.add_space(espace::L);
                         ui.label(Texte::Libelle.riche(ui, "Icône"));
                         let icone = b.icone.unwrap_or(b.action.icone());
-                        if ui::Bouton::icone_seule(icone).cote(26.0).couleur(ACCENT).bulle("choisir l'icône").show(ui).clicked() {
+                        if ui::Bouton::icone_seule(icone).cote(26.0).couleur(ACCENT()).bulle("choisir l'icône").show(ui).clicked() {
                             etat.choix_icone = !etat.choix_icone;
                         }
                         if b.icone.is_some() && ui.small_button("d'origine").clicked() {
@@ -592,7 +592,7 @@ fn contenu_ui(ui: &mut egui::Ui, case: &mut Case, t: usize) {
         ui.label(Texte::Libelle.riche(ui, "Contenu"));
         egui::ComboBox::from_id_salt("loupedeck_contenu")
             .width(280.0)
-            .selected_text(RichText::new(nom(case)).color(TEXT))
+            .selected_text(RichText::new(nom(case)).color(TEXT()))
             .show_ui(ui, |ui| {
                 let mut choix = vec![
                     Case::Vide,

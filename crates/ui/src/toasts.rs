@@ -117,10 +117,10 @@ impl Toasts {
                         .scope(|ui| {
                             ui.set_opacity(opacite);
                             egui::Frame::NONE
-                                .fill(theme::BG_RAISED)
+                                .fill(theme::BG_RAISED())
                                 .stroke(Stroke::new(1.0_f32, theme::translucide(couleur, 110)))
                                 .corner_radius(CornerRadius::same(rayon::L))
-                                .shadow(ombre::MENU)
+                                .shadow(ombre::MENU())
                                 .inner_margin(marge::symetrique(espace::L, espace::M))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());

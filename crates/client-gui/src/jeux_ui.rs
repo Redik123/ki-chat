@@ -331,7 +331,7 @@ impl KiApp {
         let ctx = ui.ctx().clone();
         let vue = self.vue_des_jeux();
         let actions = egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(theme::BG_BASE).inner_margin(marge::egale(espace::XL)))
+            .frame(egui::Frame::NONE.fill(theme::BG_BASE()).inner_margin(marge::egale(espace::XL)))
             .show(ui, |ui| self.jeux.page.show(ui, &vue))
             .inner;
         for action in actions {
@@ -348,7 +348,7 @@ impl KiApp {
             // Barre tout en icônes : la phrase est au-dessus du fil.
             let icones = self.rupture < crate::mise_en_page::Rupture::Normale;
             let bouton = if icones {
-                ui::Bouton::icone_seule(Icon::Manette).couleur(theme::ACCENT)
+                ui::Bouton::icone_seule(Icon::Manette).couleur(theme::ACCENT())
             } else {
                 ui::Bouton::new("Rejoindre").icone(Icon::Manette).teinte(Ton::Accent)
             };
@@ -372,10 +372,10 @@ impl KiApp {
     pub(crate) fn bandeau_des_jeux(&mut self, ui: &mut egui::Ui) {
         let Some(phrase) = self.invitation_aux_jeux() else { return };
         egui::Panel::top("chat_jeux")
-            .frame(egui::Frame::NONE.fill(theme::BG_RAISED).inner_margin(marge::symetrique(espace::XL, espace::M)))
+            .frame(egui::Frame::NONE.fill(theme::BG_RAISED()).inner_margin(marge::symetrique(espace::XL, espace::M)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui::glyph(ui, Icon::Manette, 16.0, theme::ACCENT);
+                    ui::glyph(ui, Icon::Manette, 16.0, theme::ACCENT());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui::Bouton::new("Rejoindre").icone(Icon::Play).show(ui).clicked() {
                             self.repondre_a_l_invitation(&ui.ctx().clone());

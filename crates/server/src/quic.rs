@@ -2074,6 +2074,33 @@ fn handle_msg(
                 }
             });
         }
+        ClientMsg::AdminSetTheme { theme } => {
+            if !require(state, user_id, tx, ki_protocol::perm::ADMINISTRATOR) {
+                return;
+            }
+            if theme.as_deref().is_some_and(|t| !ki_protocol::THEMES_IMPOSABLES.contains(&t)) {
+                let _ = tx.send(ServerMsg::Error { message: "ce thème ne peut pas être mis à tout le monde".into() });
+                return;
+            }
+            let (state, tx) = (state.clone(), tx.clone());
+            let actor = username.to_string();
+            tokio::task::spawn_blocking(move || match state.meta.set_theme_impose(theme.clone()) {
+                Ok(()) => {
+                    state.audit.record("server.theme", &actor, "", theme.as_deref().unwrap_or("aucun"));
+                    state.broadcast_all(&ServerMsg::ServerInfo { server: state.meta.get() });
+                    let _ = tx.send(ServerMsg::Info {
+                        message: if theme.is_some() {
+                            "tout le monde a le nouveau thème".into()
+                        } else {
+                            "chacun retrouve son thème".into()
+                        },
+                    });
+                }
+                Err(e) => {
+                    let _ = tx.send(ServerMsg::Error { message: e.to_string() });
+                }
+            });
+        }
         ClientMsg::AdminSetAdresseWeb { adresse } => {
             if !require(state, user_id, tx, ki_protocol::perm::MANAGE_SERVER) {
                 return;
@@ -4408,6 +4435,53 @@ mod tests {
             let recu = conn.peer_identity().unwrap().downcast::<Vec<rustls::pki_types::CertificateDer>>().unwrap();
             assert_eq!(recu[0], attendu, "{nom}");
         }
+    }
+
+    /// Le thème de tout le monde : réservé aux administrateurs, parmi ceux
+    /// qu'on connaît, reçu aussitôt par les connectés et à l'arrivée par les
+    /// autres, puis retiré.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn le_theme_impose_va_a_tout_le_monde() {
+        let theme = |t: &str| ClientMsg::AdminSetTheme { theme: Some(t.into()) };
+        let recu = |m| match m {
+            ServerMsg::ServerInfo { server } => Some(server.theme_impose),
+            _ => None,
+        };
+        let refus = |m| match m {
+            ServerMsg::Error { message } => Some(message),
+            ServerMsg::ServerInfo { .. } => panic!("le refus a changé l'identité"),
+            _ => None,
+        };
+        let s = serveur("theme-impose");
+        let mut admin = Membre::entrer(s.addr, "kevin").await;
+        let mut nono = Membre::entrer(s.addr, "nono").await;
+
+        // Gérer le serveur ne suffit pas : il faut être administrateur.
+        s.state.users.lock().unwrap().get_mut(&nono.id).unwrap().perms = ki_protocol::perm::MANAGE_SERVER;
+        nono.dire(&theme("noel")).await;
+        assert!(nono.attendre(refus).await.contains("permission"));
+        for inconnu in ["paques", "sombre", "Noel", ""] {
+            admin.dire(&theme(inconnu)).await;
+            assert!(admin.attendre(refus).await.contains("thème"), "{inconnu}");
+        }
+        assert_eq!(s.state.meta.get().theme_impose, None);
+
+        for cle in ki_protocol::THEMES_IMPOSABLES {
+            admin.dire(&theme(cle)).await;
+            assert_eq!(admin.attendre(recu).await.as_deref(), Some(cle));
+            assert_eq!(nono.attendre(recu).await.as_deref(), Some(cle));
+        }
+        let tard = Membre::entrer(s.addr, "lulu").await;
+        let ServerMsg::Welcome { server, .. } = &tard.welcome else { panic!("{:?}", tard.welcome) };
+        assert_eq!(server.theme_impose.as_deref(), Some("nouvel-an"));
+
+        admin.dire(&ClientMsg::AdminSetTheme { theme: None }).await;
+        assert_eq!(nono.attendre(recu).await, None);
+        assert_eq!(s.state.meta.get().theme_impose, None);
+        let journal: Vec<_> =
+            s.state.audit.recent(50).into_iter().filter(|r| r.action == "server.theme").map(|r| r.detail).collect();
+        assert_eq!(journal.len(), 3, "{journal:?}");
+        assert!(journal.iter().any(|d| d == "aucun"), "{journal:?}");
     }
 
     /// Un protocole que le serveur ne parle pas, ou pas de protocole du tout :

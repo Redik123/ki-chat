@@ -157,13 +157,13 @@ impl Etat {
         let Etat { instantane, page, boutique, .. } = self;
         // Rien à lire encore : l'application n'a pas fini sa première image.
         let Some(instantane) = instantane.as_ref() else {
-            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE)).show(ui, |_| {});
+            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE())).show(ui, |_| {});
             return;
         };
         let avant = page.clone();
         let cx = instantane.contexte();
         let (ouvert, demandes) = egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(theme::BG_BASE).inner_margin(marge::egale(espace::XL)))
+            .frame(egui::Frame::NONE.fill(theme::BG_BASE()).inner_margin(marge::egale(espace::XL)))
             .show(ui, |ui| page.centre(ui, &cx, instantane.fiche.as_ref(), boutique))
             .inner;
         if *page != avant {

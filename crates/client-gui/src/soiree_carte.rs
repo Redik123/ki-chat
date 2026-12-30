@@ -84,11 +84,11 @@ pub const REPONSES: [(ReponseSoiree, &str); 3] =
 pub fn dessiner(ui: &mut Ui, carte: &Carte, maintenant: DateTime<Local>) -> Option<Geste> {
     let largeur = ui.available_width() - espace::L;
     let en_vie = carte.phase == PhaseSoiree::Prevue;
-    let bord = if en_vie { c::translucide(c::ACCENT, 110) } else { c::BORDER_SOFT };
+    let bord = if en_vie { c::translucide(c::ACCENT(), 110) } else { c::BORDER_SOFT() };
     let mut geste = None;
     ui.add_space(espace::XXS);
     egui::Frame::NONE
-        .fill(c::BG_RAISED)
+        .fill(c::BG_RAISED())
         .stroke(Stroke::new(1.0_f32, bord))
         .corner_radius(CornerRadius::same(rayon::XL))
         .inner_margin(marge::egale(espace::L))
@@ -167,20 +167,20 @@ fn calendrier(ui: &mut Ui, quand: DateTime<Local>, en_vie: bool) {
     let p = ui.painter();
     let feuille = Rect::from_min_max(pos2(rect.left(), rect.top() + 4.0), rect.max);
     let coins = CornerRadius::same(rayon::L);
-    p.rect_filled(feuille, coins, c::BG_ACTIVE);
+    p.rect_filled(feuille, coins, c::BG_ACTIVE());
     let bandeau = Rect::from_min_max(feuille.min, pos2(feuille.right(), feuille.top() + 20.0));
-    let (fond, encre) = if en_vie { (c::ACCENT, c::BG_DEEP) } else { (c::BORDER_STRONG, c::TEXT) };
+    let (fond, encre) = if en_vie { (c::ACCENT(), c::BG_DEEP()) } else { (c::BORDER_STRONG(), c::TEXT()) };
     p.rect_filled(bandeau, CornerRadius { sw: 0, se: 0, ..coins }, fond);
     let jour: String = dates::nom_du_jour(quand.date_naive()).chars().take(3).collect();
     let police = |taille| FontId::new(taille, ki_ui::typo::Texte::TitreSection.police(ui.ctx()).family);
     p.text(bandeau.center() + vec2(0.0, 1.0), Align2::CENTER_CENTER, jour.to_uppercase(), police(texte::PETIT), encre);
     let centre = pos2(rect.center().x, (bandeau.bottom() + feuille.bottom()) / 2.0);
-    let chiffre = if en_vie { c::TEXT } else { c::TEXT_DIM };
+    let chiffre = if en_vie { c::TEXT() } else { c::TEXT_DIM() };
     p.text(centre, Align2::CENTER_CENTER, quand.day().to_string(), police(texte::TITRE_PAGE), chiffre);
     // Les deux anneaux qui la tiennent.
     for x in [-13.0, 13.0] {
         let anneau = Rect::from_center_size(pos2(rect.center().x + x, feuille.top()), vec2(4.0, 9.0));
-        p.rect(anneau, CornerRadius::same(2), c::TEXT, Stroke::new(1.5_f32, c::BG_RAISED), StrokeKind::Outside);
+        p.rect(anneau, CornerRadius::same(2), c::TEXT(), Stroke::new(1.5_f32, c::BG_RAISED()), StrokeKind::Outside);
     }
     r.on_hover_text(crate::formats::date_complete(dates::millis(&quand)));
 }
@@ -227,18 +227,18 @@ fn case_de_reponse(ui: &mut Ui, i: usize, taille: egui::Vec2, qui: &[Personne], 
         return r.clicked();
     }
     let teinte = match reponse {
-        ReponseSoiree::Oui => c::ACCENT,
-        ReponseSoiree::PeutEtre => c::WARN,
-        _ => c::TEXT_DIM,
+        ReponseSoiree::Oui => c::ACCENT(),
+        ReponseSoiree::PeutEtre => c::WARN(),
+        _ => c::TEXT_DIM(),
     };
     let vive = r.hovered() || r.has_focus();
     let p = ui.painter().clone();
     let fond = match (mienne, vive) {
-        (true, _) => c::melanger(c::BG_BASE, teinte, 0.14),
-        (false, true) => c::BG_HOVER,
-        _ => c::BG_BASE,
+        (true, _) => c::melanger(c::BG_BASE(), teinte, 0.14),
+        (false, true) => c::BG_HOVER(),
+        _ => c::BG_BASE(),
     };
-    let bord = if mienne { c::translucide(teinte, 170) } else { c::BORDER };
+    let bord = if mienne { c::translucide(teinte, 170) } else { c::BORDER() };
     p.rect(rect, CornerRadius::same(rayon::L), fond, Stroke::new(1.0_f32, bord), StrokeKind::Inside);
 
     let y = rect.top() + 19.0;
@@ -249,7 +249,7 @@ fn case_de_reponse(ui: &mut Ui, i: usize, taille: egui::Vec2, qui: &[Personne], 
     } else {
         p.circle_stroke(rond, 7.5, Stroke::new(1.0_f32, c::translucide(teinte, 150)));
     }
-    let encre = if mienne { c::BG_DEEP } else { teinte };
+    let encre = if mienne { c::BG_DEEP() } else { teinte };
     match reponse {
         ReponseSoiree::Oui => icones::draw(&p, Rect::from_center_size(rond, vec2(11.0, 11.0)), Icon::Check, encre),
         ReponseSoiree::PeutEtre => {
@@ -257,7 +257,7 @@ fn case_de_reponse(ui: &mut Ui, i: usize, taille: egui::Vec2, qui: &[Personne], 
         }
         _ => icones::draw(&p, Rect::from_center_size(rond, vec2(9.0, 9.0)), Icon::Close, encre),
     }
-    let encre = if mienne || vive { c::TEXT } else { c::TEXT_DIM };
+    let encre = if mienne || vive { c::TEXT() } else { c::TEXT_DIM() };
     p.text(pos2(gauche + 24.0, y), Align2::LEFT_CENTER, mot, FontId::proportional(texte::CORPS), encre);
     if !qui.is_empty() {
         let droite = pos2(rect.right() - espace::L, y);
@@ -277,9 +277,9 @@ fn case_de_reponse(ui: &mut Ui, i: usize, taille: egui::Vec2, qui: &[Personne], 
     }
     if montres < qui.len() {
         let reste = ou(montres);
-        p.circle_filled(reste.center(), VISAGE / 2.0, c::BG_ACTIVE);
+        p.circle_filled(reste.center(), VISAGE / 2.0, c::BG_ACTIVE());
         let mot = format!("+{}", qui.len() - montres);
-        p.text(reste.center(), Align2::CENTER_CENTER, mot, FontId::proportional(texte::PETIT), c::TEXT);
+        p.text(reste.center(), Align2::CENTER_CENTER, mot, FontId::proportional(texte::PETIT), c::TEXT());
     }
     let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
     let r = if qui.is_empty() { r } else { r.on_hover_text(noms(qui)) };
@@ -319,7 +319,7 @@ fn dessiner_resume(ui: &mut Ui, r: &Resume) -> Option<Geste> {
     rubrique(ui, nombre, |ui| {
         for (personne, secondes) in r.presents.iter().take(PRESENTS_MONTRES) {
             jeton(ui, &personne.nom, Some(&dates::duree(u64::from(*secondes))), Sense::hover(), |p, rond| {
-                ui::paint_avatar(p, rond, &personne.nom, false, personne.photo.as_ref(), c::BG_BASE);
+                ui::paint_avatar(p, rond, &personne.nom, false, personne.photo.as_ref(), c::BG_BASE());
             });
         }
         if r.presents.len() > PRESENTS_MONTRES {
@@ -333,8 +333,8 @@ fn dessiner_resume(ui: &mut Ui, r: &Resume) -> Option<Geste> {
         rubrique(ui, titre, |ui| {
             for clip in &r.clips {
                 let reponse = jeton(ui, &clip.titre, Some(&clip.par), Sense::click(), |p, rond| {
-                    p.circle_filled(rond.center(), rond.width() / 2.0, c::translucide(c::ACCENT, 40));
-                    icones::draw(p, rond.shrink(6.0), Icon::Play, c::ACCENT);
+                    p.circle_filled(rond.center(), rond.width() / 2.0, c::translucide(c::ACCENT(), 40));
+                    icones::draw(p, rond.shrink(6.0), Icon::Play, c::ACCENT());
                 });
                 if reponse.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Regarder").clicked() {
                     geste = Some(Geste::Clip(clip.url.clone()));
@@ -346,9 +346,9 @@ fn dessiner_resume(ui: &mut Ui, r: &Resume) -> Option<Geste> {
         rubrique(ui, bilan(&r.parties), |ui| {
             for partie in &r.parties {
                 let teinte = match partie.gagne {
-                    Some(true) => c::SPEAK,
-                    Some(false) => c::DANGER,
-                    None => c::TEXT_DIM,
+                    Some(true) => c::SPEAK(),
+                    Some(false) => c::DANGER(),
+                    None => c::TEXT_DIM(),
                 };
                 let score = (partie.manches != (0, 0)).then(|| format!("{}-{}", partie.manches.0, partie.manches.1));
                 let r = jeton(ui, &partie.carte, score.as_deref(), Sense::hover(), |p, rond| {
@@ -380,23 +380,23 @@ fn jeton(ui: &mut Ui, nom: &str, precision: Option<&str>, sens: Sense, rond: imp
     const HAUT: f32 = 34.0;
     let place = ui.max_rect().width();
     let police = FontId::proportional(texte::COURANT);
-    let precision = precision.map(|t| ui.painter().layout_no_wrap(t.to_owned(), police.clone(), c::TEXT_DIM));
+    let precision = precision.map(|t| ui.painter().layout_no_wrap(t.to_owned(), police.clone(), c::TEXT_DIM()));
     let reserve = VISAGE + 3.0 * espace::M + precision.as_ref().map_or(0.0, |g| g.size().x + espace::S);
-    let mut tache = egui::text::LayoutJob::simple_singleline(nom.to_owned(), police, c::TEXT);
+    let mut tache = egui::text::LayoutJob::simple_singleline(nom.to_owned(), police, c::TEXT());
     tache.wrap = egui::text::TextWrapping::truncate_at_width((place - reserve).clamp(40.0, 280.0));
     let nom = ui.painter().layout_job(tache);
     let (rect, r) = ui.allocate_exact_size(vec2((reserve + nom.size().x).min(place), HAUT), sens);
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
-        let fond = if sens.senses_click() && r.hovered() { c::BG_HOVER } else { c::BG_BASE };
+        let fond = if sens.senses_click() && r.hovered() { c::BG_HOVER() } else { c::BG_BASE() };
         p.rect_filled(rect, CornerRadius::same(rayon::XL), fond);
         let place_du_rond = Rect::from_center_size(pos2(rect.left() + espace::XS + VISAGE / 2.0, rect.center().y), vec2(VISAGE, VISAGE));
         rond(p, place_du_rond);
         let x = place_du_rond.right() + espace::M;
         let fin = x + nom.size().x + espace::S;
-        p.galley(pos2(x, rect.center().y - nom.size().y / 2.0), nom, c::TEXT);
+        p.galley(pos2(x, rect.center().y - nom.size().y / 2.0), nom, c::TEXT());
         if let Some(g) = precision {
-            p.galley(pos2(fin, rect.center().y - g.size().y / 2.0), g, c::TEXT_DIM);
+            p.galley(pos2(fin, rect.center().y - g.size().y / 2.0), g, c::TEXT_DIM());
         }
     }
     r
@@ -565,11 +565,11 @@ pub fn phrase_du_rappel(jeu: &str, quand: u64, motif: MotifSoiree, maintenant: D
 /// pour le ranger.
 pub fn rappel(ui: &mut Ui, phrase: &str, salon: &str, annulee: bool) -> Option<bool> {
     let mut choix = None;
-    let teinte: Color32 = if annulee { c::BORDER_STRONG } else { c::translucide(c::ACCENT, 150) };
+    let teinte: Color32 = if annulee { c::BORDER_STRONG() } else { c::translucide(c::ACCENT(), 150) };
     egui::Frame::NONE
-        .fill(c::BG_RAISED)
+        .fill(c::BG_RAISED())
         .stroke(Stroke::new(1.0_f32, teinte))
-        .shadow(ki_ui::jetons::ombre::MENU)
+        .shadow(ki_ui::jetons::ombre::MENU())
         .corner_radius(CornerRadius::same(rayon::XL))
         .inner_margin(marge::egale(espace::L))
         .show(ui, |ui| {
@@ -577,7 +577,7 @@ pub fn rappel(ui: &mut Ui, phrase: &str, salon: &str, annulee: bool) -> Option<b
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = espace::L;
                 let (rond, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
-                let encre = if annulee { c::TEXT_DIM } else { c::ACCENT };
+                let encre = if annulee { c::TEXT_DIM() } else { c::ACCENT() };
                 ui.painter().circle_filled(rond.center(), 18.0, c::translucide(encre, 40));
                 icones::draw(ui.painter(), rond.shrink(8.0), Icon::Calendrier, encre);
                 ui.vertical(|ui| {

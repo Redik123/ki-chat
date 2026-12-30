@@ -258,9 +258,9 @@ impl Fichiers {
                     }
                 }
                 let (icone, couleur) = match f.genre.as_str() {
-                    "video" => (Icon::Film, theme::ACCENT),
-                    "image" => (Icon::Screen, theme::INFO),
-                    _ => (Icon::Paperclip, TEXT_DIM),
+                    "video" => (Icon::Film, theme::ACCENT()),
+                    "image" => (Icon::Screen, theme::INFO()),
+                    _ => (Icon::Paperclip, TEXT_DIM()),
                 };
                 ui::glyph(ui, icone, 16.0, couleur);
                 ui.vertical(|ui| {
@@ -276,7 +276,7 @@ impl Fichiers {
                     });
                     ui.horizontal_wrapped(|ui| {
                         let qui = if f.auteur.is_empty() {
-                            RichText::new("expéditeur inconnu").color(TEXT_FAINT)
+                            RichText::new("expéditeur inconnu").color(TEXT_FAINT())
                         } else {
                             RichText::new(nom_affiche(&f.auteur)).color(theme::color_for(&f.auteur))
                         };

@@ -87,17 +87,17 @@ impl KiApp {
             crate::changeur_ui::personnage_de(&self.audio.changeur).map_or("réglage perso", |i| PERSONNAGES[i].0).into()
         };
         let (jeux, ton_jeux) = if !self.audio.micro_jeux {
-            ("éteint", TEXT_DIM)
+            ("éteint", TEXT_DIM())
         } else if stats.micro_jeux_actif {
-            ("ta voix y part", SPEAK)
+            ("ta voix y part", SPEAK())
         } else if voice.engine_up {
-            ("en attente du câble", WARN)
+            ("en attente du câble", WARN())
         } else {
-            ("vocal inactif", TEXT_DIM)
+            ("vocal inactif", TEXT_DIM())
         };
 
         let etape = |cle, nom: &str, etat: String, ton, demi| Etape { cle, nom: nom.into(), etat, ton, demi };
-        let mut etapes = vec![etape(EtapeVoix::Egaliseur, "Égaliseur", nom_eq.into(), TEXT_DIM, 78.0)];
+        let mut etapes = vec![etape(EtapeVoix::Egaliseur, "Égaliseur", nom_eq.into(), TEXT_DIM(), 78.0)];
         if self.audio.mode_studio {
             let s = &self.audio.studio;
             let n = [
@@ -111,15 +111,15 @@ impl KiApp {
             .filter(|on| *on)
             .count();
             let etat = format!("{n} bloc{} allumé{}", if n > 1 { "s" } else { "" }, if n > 1 { "s" } else { "" });
-            etapes.push(etape(EtapeVoix::Chaine, "Chaîne studio", etat, TEXT_DIM, 72.0));
+            etapes.push(etape(EtapeVoix::Chaine, "Chaîne studio", etat, TEXT_DIM(), 72.0));
         }
-        etapes.push(etape(EtapeVoix::Changeur, "Changeur", nom_changeur, if changeur { SPEAK } else { TEXT_DIM }, 54.0));
+        etapes.push(etape(EtapeVoix::Changeur, "Changeur", nom_changeur, if changeur { SPEAK() } else { TEXT_DIM() }, 54.0));
         etapes.push(etape(EtapeVoix::Jeux, "Les jeux", jeux.into(), ton_jeux, 74.0));
 
         // Le dernier brin va aux jeux : il ne vit que si ta voix y part.
         let dernier = etapes.len() - 2;
         let brins: Vec<Brin> = (0..=dernier)
-            .map(|i| Brin::vers_la_droite(i, INFO, if i == dernier && !stats.micro_jeux_actif { 0.0 } else { niveau }))
+            .map(|i| Brin::vers_la_droite(i, INFO(), if i == dernier && !stats.micro_jeux_actif { 0.0 } else { niveau }))
             .collect();
         let mut choisie = self.vocal.voix_etape;
         let vers_les_jeux = self.audio.micro_jeux;
@@ -144,19 +144,19 @@ fn coin(r: f32) -> CornerRadius {
 /// Cinq tirettes, à la hauteur de la vraie courbe.
 fn dessiner_egaliseur(p: &egui::Painter, c: Pos2, s: f32, bandes: &[Bande]) {
     let boitier = Rect::from_center_size(c, Vec2::new(156.0, 112.0) * s);
-    p.rect(boitier, coin(14.0 * s), theme::BG_ACTIVE, Stroke::new(1.0_f32, theme::BORDER_STRONG), StrokeKind::Inside);
+    p.rect(boitier, coin(14.0 * s), theme::BG_ACTIVE(), Stroke::new(1.0_f32, theme::BORDER_STRONG()), StrokeKind::Inside);
     for (i, f) in [90.0, 300.0, 1_000.0, 3_500.0, 10_000.0].into_iter().enumerate() {
         let x = boitier.left() + (26.0 + 26.0 * i as f32) * s;
         let (haut, bas) = (boitier.top() + 18.0 * s, boitier.bottom() - 18.0 * s);
-        p.line_segment([Pos2::new(x, haut), Pos2::new(x, bas)], Stroke::new(4.0 * s, theme::BG_DEEP));
+        p.line_segment([Pos2::new(x, haut), Pos2::new(x, bas)], Stroke::new(4.0 * s, theme::BG_DEEP()));
         let db = egaliseur::reponse_db(bandes, f).clamp(-12.0, 12.0);
         let milieu = (haut + bas) * 0.5;
         let y = milieu - db / 12.0 * (bas - haut) * 0.5;
         if db.abs() > 0.5 {
-            p.line_segment([Pos2::new(x, milieu), Pos2::new(x, y)], Stroke::new(4.0 * s, ACCENT));
+            p.line_segment([Pos2::new(x, milieu), Pos2::new(x, y)], Stroke::new(4.0 * s, ACCENT()));
         }
         let bouton = Rect::from_center_size(Pos2::new(x, y), Vec2::new(18.0, 10.0) * s);
-        p.rect_filled(bouton, coin(3.0 * s), if db.abs() > 0.5 { TEXT } else { TEXT_DIM });
+        p.rect_filled(bouton, coin(3.0 * s), if db.abs() > 0.5 { TEXT() } else { TEXT_DIM() });
     }
 }
 
@@ -165,24 +165,24 @@ fn dessiner_egaliseur(p: &egui::Painter, c: Pos2, s: f32, bandes: &[Bande]) {
 fn dessiner_rack(p: &egui::Painter, c: Pos2, s: f32, stats: &VoiceStats, actif: bool) {
     let part = |db: f32, max: f32| if actif { (-db.min(0.0) / max).min(1.0) } else { 0.0 };
     let aiguilles = [
-        (if actif && stats.porte_ouverte { stats.porte_gain.clamp(0.0, 1.0) } else { 0.0 }, SPEAK),
-        (part(stats.reduction_deesser_db, 20.0), WARN),
-        (part(stats.reduction_compresseur_db, 24.0), ACCENT),
+        (if actif && stats.porte_ouverte { stats.porte_gain.clamp(0.0, 1.0) } else { 0.0 }, SPEAK()),
+        (part(stats.reduction_deesser_db, 20.0), WARN()),
+        (part(stats.reduction_compresseur_db, 24.0), ACCENT()),
     ];
     for (i, (v, couleur)) in aiguilles.into_iter().enumerate() {
         let boite = Rect::from_center_size(c + Vec2::new(0.0, (i as f32 - 1.0) * 38.0) * s, Vec2::new(144.0, 34.0) * s);
-        p.rect(boite, coin(6.0 * s), theme::BG_ACTIVE, Stroke::new(1.0_f32, theme::BORDER_STRONG), StrokeKind::Inside);
+        p.rect(boite, coin(6.0 * s), theme::BG_ACTIVE(), Stroke::new(1.0_f32, theme::BORDER_STRONG()), StrokeKind::Inside);
         let bouton = boite.left_center() + Vec2::new(20.0 * s, 0.0);
-        p.circle_filled(bouton, 9.0 * s, theme::BG_DEEP);
-        p.circle_filled(bouton, 7.0 * s, theme::BORDER_STRONG);
-        p.line_segment([bouton, bouton + Vec2::new(0.0, -6.0 * s)], Stroke::new(1.5 * s, TEXT_DIM));
+        p.circle_filled(bouton, 9.0 * s, theme::BG_DEEP());
+        p.circle_filled(bouton, 7.0 * s, theme::BORDER_STRONG());
+        p.line_segment([bouton, bouton + Vec2::new(0.0, -6.0 * s)], Stroke::new(1.5 * s, TEXT_DIM()));
         for k in 0..8 {
             let voyant = Rect::from_center_size(
                 boite.left_center() + Vec2::new((46.0 + 11.5 * k as f32) * s, 0.0),
                 Vec2::new(8.0, 12.0) * s,
             );
             let allume = v * 8.0 > k as f32 + 0.5;
-            p.rect_filled(voyant, coin(2.0 * s), if allume { couleur } else { theme::BG_DEEP });
+            p.rect_filled(voyant, coin(2.0 * s), if allume { couleur } else { theme::BG_DEEP() });
         }
     }
 }
@@ -202,7 +202,7 @@ fn dessiner_masque(p: &egui::Painter, c: Pos2, s: f32, allume: bool) {
                     pt(x + 8.5 * a.cos(), -14.0 + 5.0 * a.sin())
                 })
                 .collect();
-            p.add(Shape::convex_polygon(oeil, theme::BG_DEEP, Stroke::NONE));
+            p.add(Shape::convex_polygon(oeil, theme::BG_DEEP(), Stroke::NONE));
         }
         let bouche: Vec<Pos2> = (0..=16)
             .map(|i| {
@@ -210,14 +210,14 @@ fn dessiner_masque(p: &egui::Painter, c: Pos2, s: f32, allume: bool) {
                 pt(16.0 * t, 14.0 + sourire * (1.0 - t * t))
             })
             .collect();
-        p.add(Shape::line(bouche, Stroke::new(4.0 * s, theme::BG_DEEP)));
+        p.add(Shape::line(bouche, Stroke::new(4.0 * s, theme::BG_DEEP())));
     };
-    masque(c + Vec2::new(20.0, 8.0) * s, 0.22, theme::BG_HOVER, theme::BORDER_STRONG, -8.0);
+    masque(c + Vec2::new(20.0, 8.0) * s, 0.22, theme::BG_HOVER(), theme::BORDER_STRONG(), -8.0);
     let (fond, trait_) = if allume {
-        ui::glow(p, c, 84.0 * s, theme::alpha(ACCENT, 60));
-        (ACCENT, theme::alpha(Color32::WHITE, 60))
+        ui::glow(p, c, 84.0 * s, theme::alpha(ACCENT(), 60));
+        (ACCENT(), theme::alpha(Color32::WHITE, 60))
     } else {
-        (theme::BG_ACTIVE, theme::BORDER_STRONG)
+        (theme::BG_ACTIVE(), theme::BORDER_STRONG())
     };
     masque(c + Vec2::new(-14.0, -6.0) * s, -0.14, fond, trait_, 10.0);
 }
@@ -226,33 +226,33 @@ fn dessiner_masque(p: &egui::Painter, c: Pos2, s: f32, allume: bool) {
 fn dessiner_manette(p: &egui::Painter, c: Pos2, s: f32, allumee: bool) {
     let pt = |x: f32, y: f32| c + Vec2::new(x, y) * s;
     if allumee {
-        ui::glow(p, c, 92.0 * s, theme::alpha(ACCENT, 34));
+        ui::glow(p, c, 92.0 * s, theme::alpha(ACCENT(), 34));
     }
     // Les deux poignées, puis le corps qui les couvre.
     for cote in [-1.0f32, 1.0] {
         let poignee = [pt(cote * 74.0, -18.0), pt(cote * 82.0, 40.0), pt(cote * 56.0, 48.0), pt(cote * 26.0, 14.0), pt(cote * 36.0, -28.0)];
-        p.add(Shape::convex_polygon(coins_ronds(&poignee, 11.0 * s), theme::BG_ACTIVE, Stroke::NONE));
+        p.add(Shape::convex_polygon(coins_ronds(&poignee, 11.0 * s), theme::BG_ACTIVE(), Stroke::NONE));
     }
     let corps = Rect::from_center_size(pt(0.0, -8.0), Vec2::new(136.0, 58.0) * s);
-    p.rect_filled(corps, coin(27.0 * s), theme::BG_ACTIVE);
+    p.rect_filled(corps, coin(27.0 * s), theme::BG_ACTIVE());
     // La croix, les quatre boutons, les deux sticks.
     let croix = pt(-42.0, -14.0);
     for t in [Vec2::new(24.0, 8.0), Vec2::new(8.0, 24.0)] {
-        p.rect_filled(Rect::from_center_size(croix, t * s), coin(2.0 * s), theme::BG_DEEP);
+        p.rect_filled(Rect::from_center_size(croix, t * s), coin(2.0 * s), theme::BG_DEEP());
     }
     let boutons = pt(42.0, -14.0);
     for (i, d) in [Vec2::new(0.0, -10.0), Vec2::new(10.0, 0.0), Vec2::new(0.0, 10.0), Vec2::new(-10.0, 0.0)].into_iter().enumerate() {
         let couleur = match (allumee, i) {
-            (true, 2) => ACCENT,
-            (true, _) => TEXT_DIM,
-            _ => theme::BG_DEEP,
+            (true, 2) => ACCENT(),
+            (true, _) => TEXT_DIM(),
+            _ => theme::BG_DEEP(),
         };
         p.circle_filled(boutons + d * s, 4.5 * s, couleur);
     }
     for x in [-20.0, 20.0] {
-        p.circle_filled(pt(x, 8.0), 11.0 * s, theme::BG_DEEP);
-        p.circle_filled(pt(x, 7.0), 8.0 * s, theme::BORDER_STRONG);
+        p.circle_filled(pt(x, 8.0), 11.0 * s, theme::BG_DEEP());
+        p.circle_filled(pt(x, 7.0), 8.0 * s, theme::BORDER_STRONG());
     }
     let voyant = Rect::from_center_size(pt(0.0, -24.0), Vec2::new(22.0, 4.0) * s);
-    p.rect_filled(voyant, coin(2.0 * s), if allumee { ACCENT } else { TEXT_FAINT });
+    p.rect_filled(voyant, coin(2.0 * s), if allumee { ACCENT() } else { TEXT_FAINT() });
 }

@@ -96,6 +96,7 @@ mod tactique;
 mod tableau;
 mod throttle;
 mod valorant;
+mod voeux;
 mod ytdlp;
 
 use std::net::{IpAddr, SocketAddr};
@@ -263,6 +264,8 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(jeux::boucle(state.clone()));
     // Les soirées prévues : les rappels, qui est venu, et leur résumé.
     tokio::spawn(soirees::boucle(state.clone()));
+    // Bonne année, à minuit le 1er janvier.
+    tokio::spawn(voeux::boucle(state.clone()));
     // Le débit réseau du tableau de bord : un petit fichier du noyau relu
     // toutes les cinq secondes, rien sur le chemin des paquets.
     tokio::spawn(reseau::boucle(state.clone()));

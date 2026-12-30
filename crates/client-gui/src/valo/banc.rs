@@ -5,7 +5,7 @@
 //! catalogue, les icônes de rang — et non des copies : ce qu'il montre est
 //! ce que ki-chat dessine. Les images viennent du cache du catalogue sur
 //! le disque, s'il y en a ; sinon le texte tient leur place, comme hors
-//! ligne.
+//! ligne. `BANC_THEME=clair` les prend dans un autre thème.
 //!
 //! Chaque scène pose la page dans une colonne de la largeur donnée, sur
 //! une fenêtre assez haute pour la montrer entière.
@@ -29,7 +29,7 @@ pub(crate) fn demande() -> Option<PathBuf> {
 
 pub(crate) fn lancer(dossier: PathBuf) -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size(FENETRE).with_title("Banc VALORANT"),
+        viewport: ki_ui::banc::hors_ecran(egui::ViewportBuilder::default().with_inner_size(FENETRE).with_title("Banc VALORANT")),
         persist_window: false,
         ..Default::default()
     };
@@ -38,6 +38,7 @@ pub(crate) fn lancer(dossier: PathBuf) -> eframe::Result {
         options,
         Box::new(|cc| {
             theme::install(&cc.egui_ctx);
+            ki_ui::banc::poser_le_theme(&cc.egui_ctx);
             Ok(Box::new(Banc::new(dossier)))
         }),
     )
@@ -232,9 +233,9 @@ impl eframe::App for Banc {
         let ouverte = &self.ouvertes[scene.fiche];
         let page = &mut self.page;
         let boutique = &mut self.boutique;
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE())).show(ui, |ui| {
             let colonne = Rect::from_min_size(ui.max_rect().min, Vec2::new(scene.largeur, ui.max_rect().height()));
-            ui.painter().rect_filled(colonne, 0.0, theme::BG_BASE);
+            ui.painter().rect_filled(colonne, 0.0, theme::BG_BASE());
             let mut dedans = ui.new_child(egui::UiBuilder::new().max_rect(colonne.shrink(espace::XL)));
             match scene.quoi {
                 Quoi::Accueil { .. } => {
@@ -292,7 +293,7 @@ impl eframe::App for Banc {
 /// est dessiné (le bas vide de la fenêtre en moins).
 fn ecrire_png(chemin: &std::path::Path, image: &egui::ColorImage, largeur: usize) -> anyhow::Result<()> {
     let [w, h] = image.size;
-    let fond = theme::BG_BASE;
+    let fond = theme::BG_BASE();
     let vide = |y: usize| (0..largeur).all(|x| image.pixels[y * w + x] == fond);
     let hauteur = (0..h).rev().find(|&y| !vide(y)).map_or(h, |y| (y + 24).min(h));
     let mut rgba = Vec::with_capacity(largeur * hauteur * 4);

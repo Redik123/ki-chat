@@ -75,7 +75,7 @@ pub(super) fn esports_ui(ui: &mut Ui, matchs: &[MatchEsport]) {
             match col {
                 Col::Quand => {
                     let texte = if m.etat == "inProgress" {
-                        Texte::Aide.gras(ui, "en cours").color(SPEAK)
+                        Texte::Aide.gras(ui, "en cours").color(SPEAK())
                     } else {
                         Texte::Aide.riche_ton(ui, Ton::Discret, quand(m.date))
                     };
@@ -92,14 +92,14 @@ pub(super) fn esports_ui(ui: &mut Ui, matchs: &[MatchEsport]) {
                 }
                 Col::Ligue => {
                     let ligue = if m.region.is_empty() { m.ligue.clone() } else { format!("{} · {}", m.ligue, m.region) };
-                    ui.label(RichText::new(&ligue).color(TEXT_DIM)).on_hover_text(ligue);
+                    ui.label(RichText::new(&ligue).color(TEXT_DIM())).on_hover_text(ligue);
                 }
                 Col::Tournoi => {
                     ui.label(Texte::Aide.riche(ui, &m.tournoi)).on_hover_text(&m.tournoi);
                 }
                 Col::Format => {
                     if m.format.is_empty() {
-                        cellule(ui, TIRET, TEXT_FAINT);
+                        cellule(ui, TIRET, TEXT_FAINT());
                     } else {
                         ui.label(Texte::Aide.riche(ui, &m.format));
                     }
