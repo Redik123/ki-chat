@@ -528,6 +528,13 @@ pub enum ClientMsg {
     /// Les membres peuvent-ils ajouter des morceaux au bot musique ?
     /// Permission « gérer le serveur ».
     AdminSetMusique { membres_ajoutent: bool },
+    /// Met un thème à tout le monde (l'un de [`THEMES_IMPOSABLES`]), ou le
+    /// retire (`theme: None`) : chacun retrouve alors le sien. Permission
+    /// « administrateur ».
+    AdminSetTheme {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        theme: Option<String>,
+    },
     /// L'adresse web publique du serveur (`https://ts.baws.fun:8080`) : la
     /// base des liens des portes web et des QR codes de l'atelier. Le
     /// serveur ne sait pas sous quel nom on le joint — derrière Docker ou
@@ -1603,6 +1610,10 @@ pub const PORTE_TELECHARGEMENT: &str = "https://git.baws.fun/Drion/ki-chat/relea
 /// Longueur maximale de l'adresse web publique, en octets.
 pub const MAX_ADRESSE_WEB: usize = 200;
 
+/// Les thèmes qu'un administrateur peut mettre à tout le monde, par leur
+/// clé : celle de `Theme::cle`, dans `ki-ui-base`.
+pub const THEMES_IMPOSABLES: [&str; 2] = ["noel", "nouvel-an"];
+
 /// L'adresse web publique telle qu'un admin la tape, rendue canonique :
 /// `ts.baws.fun:8080` devient `https://ts.baws.fun:8080` — sans schéma, un
 /// navigateur tenterait `http://`, et la page, servie en TLS, ne
@@ -1986,6 +1997,10 @@ pub struct ServerInfo {
     /// et port, sans barre finale. Vide : jamais réglée.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub adresse_web: String,
+    /// Le thème mis à tout le monde ([`ClientMsg::AdminSetTheme`]), l'un de
+    /// [`THEMES_IMPOSABLES`]. `None` : chacun garde le sien.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme_impose: Option<String>,
 }
 
 /// Ce qu'un admin veut faire du logo du serveur.
@@ -7305,6 +7320,31 @@ mod tests {
         };
         assert_eq!(name.as_deref(), Some("Chez Kévin"));
         assert!(matches!(icon, IconChange::Keep));
+    }
+
+    /// Le thème de tout le monde est facultatif : un serveur ou un fichier
+    /// d'avant se lit sans lui, un client d'avant saute le champ.
+    #[test]
+    fn le_theme_de_tout_le_monde_est_facultatif() {
+        let info: ServerInfo = serde_json::from_str(r#"{"name":"BAWS"}"#).unwrap();
+        assert_eq!(info.theme_impose, None);
+        let json = serde_json::to_string(&info).unwrap();
+        assert!(!json.contains("theme_impose"), "sans thème, le champ ne voyage pas : {json}");
+
+        // L'identité telle que la lit un client d'avant.
+        #[derive(Deserialize)]
+        struct Avant {
+            name: String,
+        }
+        let info = ServerInfo { theme_impose: Some("noel".into()), ..info };
+        let json = serde_json::to_string(&info).unwrap();
+        assert_eq!(serde_json::from_str::<Avant>(&json).unwrap().name, "BAWS");
+        assert_eq!(serde_json::from_str::<ServerInfo>(&json).unwrap(), info);
+
+        let json = serde_json::to_string(&ClientMsg::AdminSetTheme { theme: None }).unwrap();
+        assert_eq!(json, r#"{"type":"admin_set_theme"}"#);
+        let ClientMsg::AdminSetTheme { theme } = serde_json::from_str(&json).unwrap() else { panic!("{json}") };
+        assert_eq!(theme, None);
     }
 
     /// L'adresse web publique : ce qu'un admin tape devient une adresse que
