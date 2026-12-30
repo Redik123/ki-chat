@@ -33,6 +33,8 @@ pub(crate) enum Onglet {
     Jeu,
     Clips,
     Sons,
+    /// Le thème, les animations, la taille.
+    Apparence,
     /// Les programmes du catalogue du serveur (RustDesk…).
     Modules,
     /// Les fonctions encore en essai, coupées d'origine.
@@ -45,10 +47,10 @@ impl Onglet {
     const FAMILLES: [(&'static str, &'static [Onglet]); 3] = [
         ("La voix", &[Onglet::Micro, Onglet::Casque, Onglet::MaVoix, Onglet::Reseau]),
         ("Partager", &[Onglet::Diffusion, Onglet::Clips]),
-        ("ki-chat", &[Onglet::Jeu, Onglet::Sons, Onglet::Modules, Onglet::Beta, Onglet::Aide]),
+        ("ki-chat", &[Onglet::Apparence, Onglet::Jeu, Onglet::Sons, Onglet::Modules, Onglet::Beta, Onglet::Aide]),
     ];
 
-    const TOUS: [Onglet; 11] = [
+    const TOUS: [Onglet; 12] = [
         Onglet::Micro,
         Onglet::Casque,
         Onglet::MaVoix,
@@ -57,6 +59,7 @@ impl Onglet {
         Onglet::Jeu,
         Onglet::Clips,
         Onglet::Sons,
+        Onglet::Apparence,
         Onglet::Modules,
         Onglet::Beta,
         Onglet::Aide,
@@ -73,6 +76,7 @@ impl Onglet {
             Onglet::Jeu => Icon::Target,
             Onglet::Clips => Icon::Film,
             Onglet::Sons => Icon::Volume,
+            Onglet::Apparence => Icon::Palette,
             Onglet::Modules => Icon::Download,
             Onglet::Beta => Icon::Star,
             Onglet::Aide => Icon::Info,
@@ -89,6 +93,7 @@ impl Onglet {
             Onglet::Jeu => "Jeu",
             Onglet::Clips => "Clips",
             Onglet::Sons => "Sons & notifications",
+            Onglet::Apparence => "Apparence",
             Onglet::Modules => "Modules",
             Onglet::Beta => "Bêta",
             Onglet::Aide => "Aide & diagnostics",
@@ -108,6 +113,7 @@ impl Onglet {
             Onglet::Jeu => "jeu",
             Onglet::Clips => "clips",
             Onglet::Sons => "sons",
+            Onglet::Apparence => "apparence",
             Onglet::Modules => "modules",
             Onglet::Beta => "beta",
             Onglet::Aide => "aide",
@@ -349,6 +355,9 @@ impl KiApp {
         }
         if onglet == Onglet::MaVoix {
             self.onglet_ma_voix(ui, voice, &mut apply, &mut restart);
+        }
+        if onglet == Onglet::Apparence {
+            self.onglet_apparence(ui);
         }
         if onglet == Onglet::Modules {
             self.onglet_modules(ui);
@@ -771,23 +780,6 @@ impl KiApp {
                 }
             }
 
-            // --- Affichage ---
-            ui.add_space(espace::L);
-            ui::group_title(ui, Icon::Screen, "Taille de l'interface");
-            let libelles: Vec<String> = crate::reglages::ECHELLES.iter().map(|e| format!("{e} %")).collect();
-            let choix: Vec<(u32, &str)> =
-                crate::reglages::ECHELLES.iter().copied().zip(libelles.iter().map(String::as_str)).collect();
-            ui::pastilles(ui, &mut self.reglages.echelle, &choix);
-            ui::hint(
-                ui,
-                "Ctrl + et Ctrl − la changent aussi d'un cran, Ctrl 0 revient à 100 %. \
-                 Sur un petit écran, les plus grandes tailles ne sont pas retenues : \
-                 la fenêtre n'y tiendrait plus",
-            );
-            ui.add_space(espace::L);
-            ui::group_title(ui, Icon::Gear, "Les réglages s'ouvrent");
-            ui::pastilles(ui, &mut self.reglages.en_page, &[(true, "en page"), (false, "dans une fenêtre")]);
-            ui::hint(ui, "en page, à la place du chat, comme la page VALORANT ; dans une fenêtre, posés par-dessus");
         }
         if onglet == Onglet::Reseau {
             // --- Réseau & qualité ---

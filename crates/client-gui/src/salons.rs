@@ -204,6 +204,8 @@ impl KiApp {
                     .inner_margin(marge::symetrique(espace::L, espace::L)),
             )
             .show(ui, |ui| {
+                let bandeau = ui.max_rect().expand(espace::L);
+                self.apparence.decor.fronton(ui.painter(), bandeau);
                 // Le logo et le nom du serveur priment : avec
                 // plusieurs serveurs enregistrés, c'est ce qui situe.
                 let mut deconnecter = false;
@@ -336,6 +338,9 @@ impl KiApp {
                     .inner_margin(marge::symetrique(espace::M, espace::XS)),
             )
             .show(ui, |ui| {
+                let colonne = ui.max_rect().expand2(Vec2::new(espace::M, espace::XS));
+                self.apparence.decor.fond(ui.painter(), colonne);
+                self.apparence.ligne_de_fete(ui);
                 egui::ScrollArea::vertical()
                     .auto_shrink(false)
                     .show(ui, |ui| {

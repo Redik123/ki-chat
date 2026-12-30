@@ -43,6 +43,9 @@ mod rustdesk;
 // L'aide à distance : la mécanique, puis ses fenêtres.
 mod aide;
 mod aide_ui;
+mod apparence;
+mod decor;
+mod fetes;
 mod loupedeck_config;
 mod loupedeck_page;
 mod loupedeck_ui;
@@ -771,6 +774,8 @@ struct KiApp {
     admin: admin_ui::Admin,
     /// L'onglet ouvert de la fenêtre de réglages, mémorisé.
     reglages_onglet: Onglet,
+    /// Le thème, ses décors, « Réduire les animations ».
+    apparence: apparence::Apparence,
     /// Salon vocal verrouillé dont on attend le mot de passe.
     voice_prompt: Option<VoicePrompt>,
     /// Les mots de passe des salons vocaux qu'on a posés ou tapés, le temps
@@ -1162,6 +1167,7 @@ impl KiApp {
             premiere_image: false,
             instantane_voix: None,
             reglages_onglet: Onglet::depuis(&get("reglages_onglet", "audio")),
+            apparence: apparence::Apparence::load(get),
             reponse_a: None,
             edition: None,
             menu_message: None,
@@ -4259,6 +4265,10 @@ impl KiApp {
         }
         self.window_focused = focused;
 
+        // Avant que rien ne se dessine : le thème choisi, ou celui que le
+        // serveur met pour tout le monde.
+        self.apparence.appliquer(ctx, focused, None);
+
         // Diagnostic partagé : si l'option est cochée, le journal technique
         // part vers le serveur à son rythme (une minute, et que du neuf).
         self.maybe_flush_diag();
@@ -4521,6 +4531,7 @@ impl KiApp {
         // Les images VALORANT arrivées depuis l'image d'avant deviennent des
         // textures ; rien ne se télécharge ici.
         self.catalogue.preparer(ctx);
+        self.apparence.animer(ctx);
         let voice = self.instantane_voix.take().unwrap_or_else(|| self.voice_snapshot());
 
         if self.session.welcomed {
@@ -4639,6 +4650,7 @@ impl KiApp {
             fenetre.montrer(ctx);
         }
 
+        self.apparence.decor.au_dessus(ctx);
         self.perf.fin_image();
     }
 
@@ -4679,6 +4691,7 @@ impl KiApp {
         // carnet de serveurs vit dans le même fichier.
         storage.set_string("window", String::new());
         self.reglages.save(storage);
+        self.apparence.save(storage);
         self.registre.save(storage);
         storage.set_string("visionneuse_volume", format!("{}", self.visionneuse.volume));
         self.audio.save(storage);

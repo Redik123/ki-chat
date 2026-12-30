@@ -868,6 +868,7 @@ impl KiApp {
         // C'est la technique déjà employée par le fil de discussion ;
         // la remise a lieu plus bas, avant de sortir de la fermeture.
         let members = std::mem::take(&mut self.session.members);
+        self.apparence.decor.fond(ui.painter(), ui.max_rect().expand2(Vec2::new(espace::M, espace::L)));
         // Trois listes : les membres en ligne, les invités web (à
         // part — pas des comptes), les hors-ligne.
         let (invites, comptes): (Vec<&Member>, Vec<&Member>) =
