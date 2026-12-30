@@ -285,7 +285,7 @@ impl<'a, C: Copy + PartialEq + Send + Sync + 'static> Tableau<'a, C> {
             } else if reponse.hovered() {
                 theme::BG_HOVER()
             } else if ligne % 2 == 1 {
-                theme::translucide(Color32::WHITE, 5)
+                crate::theme::voile(5)
             } else {
                 Color32::TRANSPARENT
             };

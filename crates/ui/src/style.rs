@@ -186,7 +186,7 @@ pub fn allure() -> egui::Visuals {
 
     // Boutons, combos, champs au repos.
     let w = &mut v.widgets.inactive;
-    w.bg_fill = BG_DEEP();
+    w.bg_fill = crate::theme::creux();
     w.weak_bg_fill = BG_RAISED();
     w.bg_stroke = Stroke::new(1.0_f32, BORDER());
     w.fg_stroke = Stroke::new(1.6_f32, TEXT_DIM());

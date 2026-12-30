@@ -232,13 +232,13 @@ impl<'a> Bouton<'a> {
             let pressed = response.is_pointer_button_down_on() && cliquable;
 
             let (bg, border, fg) = match self.variante {
-                // Bouton principal : fond plein qui s'éclaircit au survol.
+                // Bouton principal : fond plein, plus présent au survol.
                 Variante::Principal => {
                     let c = theme::ACCENT();
                     let base = if pressed {
                         theme::melanger(c, Color32::BLACK, 0.18)
                     } else if hovered {
-                        theme::melanger(c, Color32::WHITE, 0.12)
+                        crate::theme::appuyer(c, 0.12)
                     } else {
                         c
                     };
@@ -608,7 +608,7 @@ pub fn meter(ui: &mut Ui, level: f32, size: Vec2, color: Color32) -> Response {
 
 pub fn paint_meter(p: &Painter, rect: Rect, level: f32, color: Color32) {
     let radius = CornerRadius::same((rect.height() / 2.0).round().clamp(0.0, 255.0) as u8);
-    p.rect_filled(rect, radius, theme::BG_DEEP());
+    p.rect_filled(rect, radius, crate::theme::creux());
     let level = level.clamp(0.0, 1.0);
     if level > 0.001 {
         let w = (rect.width() * level).max(rect.height());
@@ -1041,6 +1041,10 @@ pub fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 
     // Filet clair sur l'arête haute : la carte accroche la lumière et se
     // détache du fond sans avoir à forcer la bordure.
+    // En clair, elle est déjà blanche : rien à accrocher.
+    if crate::theme::est_clair() {
+        return;
+    }
     let rect = response.rect;
     ui.painter().line_segment(
         [

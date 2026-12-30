@@ -41,16 +41,16 @@ pub mod couleur {
     /// Contrairement aux pseudos, on n'a ici que quelques vignettes côte à
     /// côte et elles doivent se distinguer au premier coup d'œil : une
     /// palette de huit couleurs donnerait une collision une fois sur huit.
-    /// Le hachage FNV-1a répartit sur tout le cercle chromatique.
+    /// Le hachage FNV-1a répartit sur tout le cercle chromatique. Sur un
+    /// thème clair, la même teinte, plus foncée.
     pub fn d_insigne(graine: &str) -> Color32 {
         let hash = graine
             .bytes()
             .fold(0xcbf2_9ce4_8422_2325_u64, |acc, b| (acc ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3));
         let teinte = (hash % 3600) as f32 / 3600.0;
-        egui::ecolor::Hsva::new(teinte, 0.60, 0.94, 1.0).into()
+        crate::theme::adapter(egui::ecolor::Hsva::new(teinte, 0.60, 0.94, 1.0).into())
     }
 
-    /// Mélange linéaire de deux couleurs (`t` = 0 → `a`, 1 → `b`).
     /// Cette couleur telle qu'elle se lira sur `fond` : inchangée si elle
     /// atteint le seuil de lisibilité (4,5:1), sinon éclaircie ou assombrie
     /// juste assez, teinte gardée. Pour ce qui vient d'ailleurs — la couleur
@@ -61,6 +61,7 @@ pub mod couleur {
         Color32::from_rgb(lue.r, lue.g, lue.b)
     }
 
+    /// Mélange linéaire de deux couleurs (`t` = 0 → `a`, 1 → `b`).
     pub fn melanger(a: Color32, b: Color32, t: f32) -> Color32 {
         let t = t.clamp(0.0, 1.0);
         let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;

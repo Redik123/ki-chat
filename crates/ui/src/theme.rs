@@ -183,6 +183,17 @@ pub fn voile(alpha: u8) -> Color32 {
     }
 }
 
+/// Le fond d'un rail fin — un curseur, un vumètre, une barre de progression :
+/// `BG_DEEP` sur un thème sombre ; sur un clair, où il se perdrait dans le
+/// blanc d'une carte, un gris qui se voit.
+pub fn creux() -> Color32 {
+    if est_clair() {
+        courantes::BG_ACTIVE()
+    } else {
+        courantes::BG_DEEP()
+    }
+}
+
 /// La même couleur, un peu plus présente (un survol) : éclaircie sur un
 /// thème sombre, foncée sur un clair.
 pub fn appuyer(couleur: Color32, t: f32) -> Color32 {

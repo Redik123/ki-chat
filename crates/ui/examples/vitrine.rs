@@ -6,7 +6,8 @@
 //!
 //! `VITRINE_CAPTURE=dossier` : la vitrine se photographie page par page
 //! (`vitrine-1.png`, `vitrine-2.png`…) puis se ferme — de quoi voir un
-//! changement sans ouvrir la fenêtre soi-même.
+//! changement sans ouvrir la fenêtre soi-même. `VITRINE_THEME=clair` (ou
+//! `clair/violet`, `noel`, `nouvel-an`) la montre dans un autre thème.
 
 use eframe::egui::{self, vec2, Color32, CornerRadius, RichText, Sense};
 use ki_ui::composants::{self as c, Bouton, Taille, Texte, Ton};
@@ -33,6 +34,11 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             ki_ui::style::installer(&cc.egui_ctx);
+            if let Ok(voulu) = std::env::var("VITRINE_THEME") {
+                let (theme, accent) = voulu.split_once('/').unwrap_or((&voulu, ""));
+                let palette = ki_ui::theme::Theme::depuis(theme).palette(ki_ui::theme::Accent::depuis(accent));
+                ki_ui::theme::poser(&cc.egui_ctx, &palette);
+            }
             let capture = std::env::var_os("VITRINE_CAPTURE").map(|d| Capture {
                 dossier: d.into(),
                 page: 0,
@@ -454,7 +460,7 @@ impl Vitrine {
                             .fill(couleur::BG_ACTIVE())
                             .corner_radius(CornerRadius::same(rayon::PILULE))
                             .inner_margin(egui::Margin::symmetric(10, 4))
-                            .show(ui, |ui| ui.label(RichText::new(mot).size(texte::PETIT).color(Color32::WHITE)));
+                            .show(ui, |ui| ui.label(RichText::new(mot).size(texte::PETIT).color(ki_ui::theme::voile(255))));
                     });
                 }
             });
