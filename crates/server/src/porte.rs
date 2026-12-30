@@ -2020,6 +2020,7 @@ fn texte_pour_la_page(line: &Line) -> String {
         // un invité web n'y entre pas, et son texte le dit.
         if let Some(champs) = message.as_object_mut() {
             champs.remove("partie");
+            champs.remove("soiree");
         }
         let html = message.get("text").and_then(|t| t.as_str()).map(|t| ki_protocol::rendu_html::html(t, &[], None));
         if let Some(html) = html {
@@ -2380,6 +2381,7 @@ mod tests {
             reactions: Vec::new(),
             edited: false,
             partie: None,
+            soiree: None,
         };
 
         let chat = lu(&ligne(&ServerMsg::Chat {
@@ -2390,6 +2392,7 @@ mod tests {
             reply_to: None,
             channel: 1,
             partie: None,
+            soiree: None,
         }));
         assert_eq!(chat["text"], "||la fin|| <script>alert(1)</script>", "le texte d'origine reste");
         assert_eq!(
@@ -2402,6 +2405,11 @@ mod tests {
         fiche.partie = Some(ki_protocol::CartePartie { id: 9, jeu: "essai".into(), nom: "Essai".into() });
         let historique = lu(&ligne(&ServerMsg::History { messages: vec![fiche, message("deux")] }));
         assert!(historique["messages"][0].get("partie").is_none());
+        // Une soirée non plus : qui vient ne regarde pas un invité.
+        let mut soiree = message("On joue ?");
+        soiree.soiree = Some(Box::new(ki_protocol::SoireePrevue { jeu: "Essai".into(), oui: vec![7], ..Default::default() }));
+        let page = lu(&ligne(&ServerMsg::History { messages: vec![soiree] }));
+        assert!(page["messages"][0].get("soiree").is_none() && page["messages"][0]["text"] == "On joue ?");
         assert_eq!(historique["messages"][0]["html"], "<div class=\"m-ligne\"><b>un</b></div>");
         assert_eq!(historique["messages"][1]["html"], "<div class=\"m-ligne\">deux</div>");
 

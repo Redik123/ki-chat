@@ -713,6 +713,7 @@ pub async fn supprimer(
                             message,
                         },
                     );
+                    crate::soirees::message_efface(&state, message);
                     effaces += 1;
                 }
             }
