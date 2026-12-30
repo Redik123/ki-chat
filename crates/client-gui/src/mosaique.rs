@@ -73,31 +73,50 @@ pub(crate) fn disposer(zone: Rect, ratios: &[f32], agrandi: Option<usize>) -> Ve
     }
 }
 
-/// En grille : autant de colonnes qu'il en faut pour que les images prennent
-/// le plus de place. La dernière rangée, si elle n'est pas pleine, est centrée.
+/// En grille : des rangées serrées, dont les images ont la même hauteur, avec
+/// autant de colonnes qu'il en faut pour qu'elles prennent le plus de place.
+/// Le tout au milieu de la zone.
 fn en_grille(zone: Rect, ratios: &[f32]) -> Vec<Rect> {
-    let n = ratios.len();
     let avec = |colonnes: usize| -> Vec<Rect> {
-        let rangees = n.div_ceil(colonnes);
-        let case = vec2(
-            (zone.width() - ECART * (colonnes - 1) as f32) / colonnes as f32,
-            (zone.height() - ECART * (rangees - 1) as f32) / rangees as f32,
-        )
-        .max(Vec2::ZERO);
-        ratios
-            .iter()
-            .enumerate()
-            .map(|(i, ratio)| {
-                let (colonne, rangee) = (i % colonnes, i / colonnes);
-                let vides = colonnes - (n - rangee * colonnes).min(colonnes);
-                let x = (colonne as f32 + vides as f32 / 2.0) * (case.x + ECART);
-                let y = rangee as f32 * (case.y + ECART);
-                caler(Rect::from_min_size(zone.min + vec2(x, y), case), *ratio)
-            })
-            .collect()
+        // La hauteur qui fait remplir la largeur à chaque rangée. Une rangée
+        // incomplète, ou une image toute en hauteur, ne dépasse guère les
+        // autres.
+        let pleines: Vec<f32> = ratios
+            .chunks(colonnes)
+            .map(|r| (zone.width() - ECART * (r.len() - 1) as f32).max(0.0) / r.iter().sum::<f32>())
+            .collect();
+        let max = 1.25 * pleines.iter().copied().fold(f32::INFINITY, f32::min);
+        let incomplete = !ratios.len().is_multiple_of(colonnes);
+        let mut hauteurs: Vec<f32> = pleines.iter().map(|h| h.min(max)).collect();
+        if let (true, [reste @ .., derniere]) = (incomplete, &mut hauteurs[..]) {
+            *derniere = reste.iter().copied().fold(*derniere, f32::min);
+        }
+        let ecarts = ECART * (hauteurs.len() - 1) as f32;
+        let echelle = ((zone.height() - ecarts).max(0.0) / hauteurs.iter().sum::<f32>()).min(1.0);
+        let total = hauteurs.iter().sum::<f32>() * echelle + ecarts;
+        let mut y = zone.center().y - total / 2.0;
+        let mut rects = Vec::with_capacity(ratios.len());
+        for (rangee, h) in ratios.chunks(colonnes).zip(hauteurs) {
+            let h = h * echelle;
+            let large = rangee.iter().sum::<f32>() * h + ECART * (rangee.len() - 1) as f32;
+            let mut x = zone.center().x - large / 2.0;
+            for ratio in rangee {
+                rects.push(Rect::from_min_size(pos2(x, y), vec2(ratio * h, h)));
+                x += ratio * h + ECART;
+            }
+            y += h + ECART;
+        }
+        rects
     };
-    let surface = |rects: &[Rect]| rects.iter().map(|r| r.area()).sum::<f32>();
-    (1..=n).map(avec).max_by(|a, b| surface(a).total_cmp(&surface(b))).unwrap_or_default()
+    // À surface presque égale, côte à côte plutôt que l'un sous l'autre.
+    let note = |rects: &[Rect], colonnes: usize| {
+        let rangees = ratios.len().div_ceil(colonnes);
+        rects.iter().map(|r| r.area()).sum::<f32>() * (1.0 - 0.06 * (rangees - 1) as f32)
+    };
+    (1..=ratios.len())
+        .map(|c| (avec(c), c))
+        .max_by(|(a, i), (b, j)| note(a, *i).total_cmp(&note(b, *j)))
+        .map_or(Vec::new(), |(rects, _)| rects)
 }
 
 /// Un stream agrandi, les autres en bande à droite ou dessous — là où il
@@ -356,10 +375,18 @@ mod tests {
         assert!((r[0].top() - r[1].top()).abs() < 0.5);
         let r = disposer(zone(500.0, 900.0), &[LARGE; 2], None);
         assert!((r[0].left() - r[1].left()).abs() < 0.5);
-        // Trois : le dernier au milieu de sa rangée.
-        let z = zone(1600.0, 900.0);
-        let r = disposer(z, &[LARGE; 3], None);
-        assert!((r[2].center().x - z.center().x).abs() < 0.5);
+        // Une place où les deux se valent : côte à côte.
+        let r = disposer(zone(868.0, 520.0), &[LARGE; 2], None);
+        assert!((r[0].top() - r[1].top()).abs() < 0.5);
+        // Trois : le dernier au milieu de sa rangée, et rien que l'écart
+        // entre les images, même si l'une est plus large.
+        for trois in [[LARGE; 3], [LARGE, LARGE, 21.0 / 9.0]] {
+            let z = zone(868.0, 520.0);
+            let r = disposer(z, &trois, None);
+            assert!((r[2].center().x - z.center().x).abs() < 0.5);
+            assert!((r[1].left() - r[0].right() - ECART).abs() < 0.5);
+            assert!((r[2].top() - r[0].bottom() - ECART).abs() < 0.5);
+        }
     }
 
     #[test]

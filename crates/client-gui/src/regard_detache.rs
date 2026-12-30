@@ -91,6 +91,8 @@ impl Fenetre {
     /// `place` : celle qu'avait la fenêtre la dernière fois ; rendue si elle
     /// touche encore un écran, sa taille seule sinon.
     pub fn new(place: Option<Place>) -> Self {
+        // Un essai hors de l'écran y reste.
+        let place = place.filter(|_| !crate::essai::hors_ecran());
         let etat = Etat {
             plein_voulu: false,
             montres: Vec::new(),
@@ -139,6 +141,8 @@ impl Fenetre {
             .with_inner_size([1280.0, 720.0])
             .with_min_inner_size([320.0, 180.0])
             .with_icon(self.icone.clone());
+        let builder =
+            if crate::essai::hors_ecran() { builder.with_position([-12000.0, -10000.0]).with_taskbar(false).with_active(false) } else { builder };
         let etat = self.etat.clone();
         ctx.show_viewport_deferred(id(), builder, move |ui, _classe| {
             // Une image sur du noir : la barre reste sombre, quel que soit
