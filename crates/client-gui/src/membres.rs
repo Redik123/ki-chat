@@ -249,7 +249,9 @@ pub(crate) fn member_row(ui: &mut egui::Ui, row: MemberRow<'_>) -> (egui::Respon
     let color = if member.online {
         couleur_de_membre(member)
     } else {
-        couleur_de_membre(member).gamma_multiply(0.45)
+        // Sur un fond clair, s'éteindre c'est pâlir : à moitié, on ne lisait
+        // plus le pseudo.
+        couleur_de_membre(member).gamma_multiply(if ki_ui::theme::est_clair() { 0.75 } else { 0.45 })
     };
     let font = egui::FontId::proportional(texte::CORPS);
     let galley = ui.fonts_mut(|f| f.layout_no_wrap(member.username.clone(), font, color));
