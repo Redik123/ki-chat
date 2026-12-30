@@ -12,6 +12,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod apercus_stream;
 mod appicon;
 mod admin_fichiers;
 mod atelier;
