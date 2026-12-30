@@ -9,7 +9,7 @@
 //! changement sans ouvrir la fenêtre soi-même. `BANC_THEME=clair` (ou
 //! `clair/violet`, `noel`, `nouvel-an`) la montre dans un autre thème.
 
-use eframe::egui::{self, vec2, Color32, CornerRadius, RichText, Sense};
+use eframe::egui::{self, vec2, CornerRadius, RichText, Sense};
 use ki_ui::composants::{self as c, Bouton, Taille, Texte, Ton};
 use ki_ui::flex::{Case, Flex, Repartit};
 use ki_ui::icones::{self, Icon};
