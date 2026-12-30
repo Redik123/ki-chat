@@ -430,7 +430,7 @@ fn courbe_de_voix(ui: &mut egui::Ui, brute: &[f32; NB_TIERS], envoyee: &[f32; NB
         police.clone(),
         TEXT_FAINT(),
     );
-    let grille = theme::alpha(Color32::WHITE, 14);
+    let grille = ki_ui::theme::voile(14);
     for (f, texte) in [(100.0, "100"), (1_000.0, "1k"), (10_000.0, "10k")] {
         p.line_segment([Pos2::new(x(f), rect.top()), Pos2::new(x(f), rect.bottom())], Stroke::new(1.0_f32, grille));
         p.text(Pos2::new(x(f) + 3.0, rect.bottom() - 3.0), egui::Align2::LEFT_BOTTOM, texte, police.clone(), TEXT_FAINT());
@@ -441,7 +441,7 @@ fn courbe_de_voix(ui: &mut egui::Ui, brute: &[f32; NB_TIERS], envoyee: &[f32; NB
     }
     p.line_segment(
         [Pos2::new(rect.left(), y(0.0)), Pos2::new(rect.right(), y(0.0))],
-        Stroke::new(1.0_f32, theme::alpha(Color32::WHITE, 50)),
+        Stroke::new(1.0_f32, ki_ui::theme::voile(50)),
     );
     p.text(Pos2::new(rect.right() - 4.0, y(0.0) - 1.0), egui::Align2::RIGHT_BOTTOM, "voix moyenne", police, TEXT_FAINT());
     let points = |ecarts: &[f32; NB_TIERS]| -> Vec<Pos2> {

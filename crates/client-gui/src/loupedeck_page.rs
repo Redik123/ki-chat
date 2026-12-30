@@ -185,7 +185,7 @@ impl KiApp {
         if apercu.dernier.as_ref() == Some(&affichage) && !relance {
             return;
         }
-        let (pixels, complet) = apercu.peintre.ecran(&affichage);
+        let (pixels, complet) = ki_ui::theme::toujours_sombre(|| apercu.peintre.ecran(&affichage));
         let rgb: Vec<u8> = pixels.iter().flat_map(|v| depuis_565(*v)).collect();
         let image = egui::ColorImage::from_rgb([480, 270], &rgb);
         let options = egui::TextureOptions::LINEAR;
@@ -226,7 +226,7 @@ impl KiApp {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             self.onglets_ui(ui);
             ui.add_space(espace::S);
-            ui.vertical_centered(|ui| self.dessin_loupedeck(ui, echelle));
+            ui.vertical_centered(|ui| ki_ui::theme::ui_toujours_sombre(ui, |ui| self.dessin_loupedeck(ui, echelle)));
             ui.add_space(espace::M);
             self.reglage_selection_ui(ui);
             ui.add_space(espace::L);

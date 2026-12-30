@@ -434,7 +434,7 @@ fn reglages_bande(ui: &mut egui::Ui, i: usize, b: &mut Bande, selection: &mut Op
 fn dessiner(ui: &egui::Ui, axes: &Axes, rect: Rect, bandes: &[Bande], etat: &EditeurEq) {
     let p = ui.painter_at(rect);
     p.rect_filled(rect, CornerRadius::same(rayon::XL), theme::BG_DEEP());
-    let grille = theme::alpha(Color32::WHITE, 14);
+    let grille = ki_ui::theme::voile(14);
     let police = egui::FontId::proportional(texte::MINUSCULE);
     for f in [50.0, 100.0, 200.0, 500.0, 1_000.0, 2_000.0, 5_000.0, 10_000.0] {
         let x = axes.x(f);
@@ -449,7 +449,7 @@ fn dessiner(ui: &egui::Ui, axes: &Axes, rect: Rect, bandes: &[Bande], etat: &Edi
     let zero = axes.y(0.0);
     p.line_segment(
         [Pos2::new(rect.left(), zero), Pos2::new(rect.right(), zero)],
-        Stroke::new(1.0_f32, theme::alpha(Color32::WHITE, 40)),
+        Stroke::new(1.0_f32, ki_ui::theme::voile(40)),
     );
 
     // Le spectre de la voix, en fond.
@@ -519,7 +519,7 @@ fn dessiner(ui: &egui::Ui, axes: &Axes, rect: Rect, bandes: &[Bande], etat: &Edi
             p.circle_stroke(c, r, Stroke::new(1.5_f32, couleur));
         }
         if choisi {
-            p.circle_stroke(c, r + 3.0, Stroke::new(1.5_f32, Color32::WHITE));
+            p.circle_stroke(c, r + 3.0, Stroke::new(1.5_f32, ki_ui::theme::voile(255)));
         }
         p.text(
             c,

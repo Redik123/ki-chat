@@ -2092,7 +2092,9 @@ impl KiApp {
             let cible = self.previews.pinned_url(&url).unwrap_or(url);
             self.visionneuse.lancer_telechargement(self.http_agent(), cible, ctx);
         }
-        for demande in self.visionneuse.ui(ctx, &mut self.previews) {
+        // Un écran noir par-dessus la fenêtre, quel que soit le thème.
+        let demandes = ki_ui::theme::contexte_toujours_sombre(ctx, || self.visionneuse.ui(ctx, &mut self.previews));
+        for demande in demandes {
             match demande {
                 visionneuse::Demande::Navigateur(url) => {
                     let url = self.previews.pinned_url(&url).unwrap_or(url);

@@ -1051,8 +1051,13 @@ impl KiApp {
     }
 
     /// Ce que montre l'appareil quand il affiche la page `n` — pour lui, et
-    /// pour l'aperçu de la page Loupedeck.
+    /// pour l'aperçu de la page Loupedeck. Ses touches sont noires, quel que
+    /// soit le thème de ki-chat.
     pub(crate) fn affichage_page(&self, n: usize, voice: &VoiceSnapshot) -> Affichage {
+        ki_ui::theme::toujours_sombre(|| self.affichage_page_sombre(n, voice))
+    }
+
+    fn affichage_page_sombre(&self, n: usize, voice: &VoiceSnapshot) -> Affichage {
         let config = &self.loupedeck_etat.config;
         let mut a = Affichage {
             fond: config.fond,

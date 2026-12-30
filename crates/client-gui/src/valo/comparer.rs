@@ -282,7 +282,7 @@ fn ligne_de_duel(ui: &mut Ui, d: &Duel) {
     // La part de chacun, de part et d'autre du milieu.
     let barre = Rect::from_min_max(Pos2::new(gauche, cy - 4.0), Pos2::new(droite.max(gauche + 1.0), cy + 4.0));
     let arrondi = egui::CornerRadius::same(rayon::S);
-    painter.rect_filled(barre, arrondi, theme::BG_DEEP());
+    painter.rect_filled(barre, arrondi, ki_ui::theme::creux());
     let parts = match (d.a, d.b) {
         (Some(a), Some(b)) if d.barre && a.is_finite() && b.is_finite() && a >= 0.0 && b >= 0.0 && a + b > 0.0 => Some(a / (a + b)),
         _ => None,
@@ -436,7 +436,7 @@ fn en_commun(ui: &mut Ui, a: &Vue, b: &Vue) {
                             egui::Align2::LEFT_CENTER,
                             nom,
                             police::moyenne(ui.ctx(), texte::TITRE),
-                            Color32::WHITE,
+                            if a.catalogue.bandeau(nom).is_some() { Color32::WHITE } else { ki_ui::theme::voile(255) },
                         );
                     } else {
                         ui.horizontal(|ui| {

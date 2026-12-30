@@ -438,7 +438,7 @@ fn boucle(p: Arc<Partage>, ctx: egui::Context) {
             a.generation = generation;
             a.a_redessiner = false;
             a.dessine = Instant::now();
-            if let Err(e) = a.dessiner(&aff) {
+            if let Err(e) = ki_ui::theme::toujours_sombre(|| a.dessiner(&aff)) {
                 tracing::warn!("loupedeck : dessin : {e:#}");
                 appareil = None;
                 p.relacher_ptt(&ctx);

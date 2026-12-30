@@ -28,6 +28,11 @@ const SERIES: [Color32; markup::SERIES_MAX] = [
     Color32::from_rgb(0x90, 0x85, 0xe9),
 ];
 
+/// La couleur de la série `s`, foncée ce qu'il faut sur un thème clair.
+fn serie_en_couleur(s: usize) -> Color32 {
+    ki_ui::theme::adapter(SERIES[s])
+}
+
 /// Ce qu'un graphique prend au plus de large, et la hauteur de son tracé.
 const LARGEUR_MAX: f32 = 560.0;
 const HAUTEUR: f32 = 180.0;
@@ -87,7 +92,7 @@ fn legende(ui: &mut egui::Ui, g: &Graphique) {
         for (s, serie) in g.series.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = espace::XS;
-                pastille(ui, g.genre, SERIES[s]);
+                pastille(ui, g.genre, serie_en_couleur(s));
                 ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, &serie.nom));
             });
         }
@@ -256,7 +261,7 @@ fn barres(p: &egui::Painter, g: &Graphique, echelle: Echelle, zone: Rect, case: 
             } else {
                 CornerRadius { nw: 0, ne: 0, sw: bout, se: bout }
             };
-            p.rect_filled(Rect::from_min_max(Pos2::new(x, haut), Pos2::new(x + barre, bas)), coins, SERIES[s]);
+            p.rect_filled(Rect::from_min_max(Pos2::new(x, haut), Pos2::new(x + barre, bas)), coins, serie_en_couleur(s));
         }
     }
 }
@@ -271,13 +276,13 @@ fn courbes(p: &egui::Painter, g: &Graphique, echelle: Echelle, zone: Rect, centr
     let avec_points = g.x.len() <= 24;
     for (s, serie) in g.series.iter().enumerate() {
         let points: Vec<Pos2> = serie.valeurs.iter().enumerate().map(|(i, v)| Pos2::new(centre(i), echelle.y(*v, zone))).collect();
-        p.add(egui::Shape::line(points.clone(), Stroke::new(2.0, SERIES[s])));
+        p.add(egui::Shape::line(points.clone(), Stroke::new(2.0, serie_en_couleur(s))));
         for (i, point) in points.iter().enumerate() {
             if avec_points || survol == Some(i) {
                 // Un anneau du fond autour du point : deux courbes qui se
                 // croisent gardent chacune le sien.
                 let rayon = if survol == Some(i) { 5.0 } else { 4.0 };
-                p.circle(*point, rayon, SERIES[s], Stroke::new(2.0, theme::BG_BASE()));
+                p.circle(*point, rayon, serie_en_couleur(s), Stroke::new(2.0, theme::BG_BASE()));
             }
         }
     }
@@ -289,7 +294,7 @@ fn bulle(ui: &mut egui::Ui, g: &Graphique, i: usize) {
     for (s, serie) in g.series.iter().enumerate() {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = espace::XS;
-            pastille(ui, g.genre, SERIES[s]);
+            pastille(ui, g.genre, serie_en_couleur(s));
             let valeur = markup::nombre_lisible(serie.valeurs[i]);
             let valeur = if g.unite.is_empty() { valeur } else { format!("{valeur} {}", g.unite) };
             if serie.nom.is_empty() {

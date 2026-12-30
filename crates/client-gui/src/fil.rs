@@ -660,17 +660,19 @@ pub(crate) fn video_card(ui: &mut egui::Ui, url: &str, previews: &mut images::Pr
         // Le bouton de lecture, au centre.
         let c = rect.center();
         let r = 22.0;
+        // Posé sur une image : de l'encre claire, quel que soit le thème.
+        let encre = ki_ui::theme::toujours_sombre(TEXT);
         let fond = if response.hovered() { theme::alpha(ACCENT(), 230) } else { Color32::from_black_alpha(150) };
         painter.circle_filled(c, r, fond);
-        painter.circle_stroke(c, r, egui::Stroke::new(1.0_f32, theme::alpha(TEXT(), 120)));
-        icons::draw(painter, egui::Rect::from_center_size(c + Vec2::new(2.0, 0.0), Vec2::splat(22.0)), Icon::Play, TEXT());
+        painter.circle_stroke(c, r, egui::Stroke::new(1.0_f32, theme::alpha(encre, 120)));
+        icons::draw(painter, egui::Rect::from_center_size(c + Vec2::new(2.0, 0.0), Vec2::splat(22.0)), Icon::Play, encre);
         if duree_s > 0.0 {
             let texte = visionneuse::mmss((duree_s * 1000.0) as u64);
-            let galley = painter.layout_no_wrap(texte, egui::FontId::proportional(texte::PETIT), TEXT());
+            let galley = painter.layout_no_wrap(texte, egui::FontId::proportional(texte::PETIT), encre);
             let pos = egui::pos2(rect.right() - 8.0 - galley.size().x, rect.bottom() - 8.0 - galley.size().y);
             let fond = egui::Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(5.0, 2.0));
             painter.rect_filled(fond, egui::CornerRadius::same(rayon::S), Color32::from_black_alpha(170));
-            painter.galley(pos, galley, TEXT());
+            painter.galley(pos, galley, encre);
         }
         if response.hovered() {
             painter.rect_stroke(

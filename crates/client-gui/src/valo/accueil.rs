@@ -328,16 +328,32 @@ fn en_cours<'a>(cx: &'a Contexte<'_>) -> Option<(Cow<'a, JeuStatut>, Vec<&'a Mem
 /// Le score de la soirée en grand sur le bandeau de la carte jouée, la
 /// partie en direct et le MVP.
 fn affiche(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire) {
-    let s = soiree_de(cx.soiree);
     let direct = en_cours(cx);
+    let carte = direct.as_ref().map(|(j, _)| j.carte.clone()).or_else(|| cx.soiree.first().map(|p| p.carte.clone())).unwrap_or_default();
+    let bandeau = cx.catalogue.bandeau(&carte).filter(|_| !carte.is_empty());
+    if bandeau.is_some() {
+        // Écrite sur l'image assombrie : sombre, quel que soit le thème.
+        ki_ui::theme::ui_toujours_sombre(ui, |ui| peindre_affiche(ui, cx, noms, direct, bandeau));
+    } else {
+        peindre_affiche(ui, cx, noms, direct, None);
+    }
+}
+
+fn peindre_affiche(
+    ui: &mut Ui,
+    cx: &Contexte<'_>,
+    noms: &Annuaire,
+    direct: Option<(Cow<'_, JeuStatut>, Vec<&Member>)>,
+    bandeau: Option<&egui::TextureHandle>,
+) {
+    let s = soiree_de(cx.soiree);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), HAUTEUR_AFFICHE), Sense::hover());
     if !ui.is_rect_visible(rect) {
         return;
     }
-    let carte = direct.as_ref().map(|(j, _)| j.carte.clone()).or_else(|| cx.soiree.first().map(|p| p.carte.clone())).unwrap_or_default();
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, egui::CornerRadius::same(rayon::XL), theme::BG_RAISED());
-    if let Some(bandeau) = cx.catalogue.bandeau(&carte).filter(|_| !carte.is_empty()) {
+    if let Some(bandeau) = bandeau {
         egui::Image::new(bandeau)
             .uv(graphes::uv_couvrant(bandeau.size_vec2(), rect.size()))
             .corner_radius(rayon::XL)
@@ -351,7 +367,7 @@ fn affiche(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire) {
 
     let dedans = rect.shrink(espace::XL);
     let gauche = dedans.left_top();
-    painter.text(gauche, egui::Align2::LEFT_TOP, titre_de_soiree(), FontId::proportional(texte::MINUSCULE), Color32::from_white_alpha(190));
+    painter.text(gauche, egui::Align2::LEFT_TOP, titre_de_soiree(), FontId::proportional(texte::MINUSCULE), ki_ui::theme::voile(190));
     if s.parties == 0 {
         painter.text(
             gauche + Vec2::new(0.0, 22.0),
@@ -395,7 +411,7 @@ fn affiche(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire) {
             egui::Align2::LEFT_TOP,
             "à nous tous",
             FontId::proportional(texte::PETIT),
-            Color32::from_white_alpha(190),
+            ki_ui::theme::voile(190),
         );
         let heures = s.duree_s / 3600;
         let minutes = (s.duree_s % 3600) / 60;
@@ -405,7 +421,7 @@ fn affiche(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire) {
             egui::Align2::LEFT_TOP,
             format!("{} · {temps} de jeu", pluriel(s.parties as u32, "partie")),
             FontId::proportional(texte::COURANT),
-            Color32::from_white_alpha(210),
+            ki_ui::theme::voile(210),
         );
     }
 
@@ -421,7 +437,7 @@ fn affiche(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire) {
         let r = painter.text(Pos2::new(droite.x, y), egui::Align2::RIGHT_TOP, texte_, police::moyenne(ui.ctx(), texte::CORPS), SPEAK());
         y = r.bottom() + espace::XXS;
         let qui = joueurs.iter().map(|m| m.username.as_str()).collect::<Vec<_>>().join(", ");
-        let r = painter.text(Pos2::new(droite.x, y), egui::Align2::RIGHT_TOP, qui, FontId::proportional(texte::PETIT), Color32::from_white_alpha(200));
+        let r = painter.text(Pos2::new(droite.x, y), egui::Align2::RIGHT_TOP, qui, FontId::proportional(texte::PETIT), ki_ui::theme::voile(200));
         y = r.bottom() + espace::M;
     }
     if let Some(mvp) = s.mvp {
@@ -430,7 +446,7 @@ fn affiche(ui: &mut Ui, cx: &Contexte<'_>, noms: &Annuaire) {
             egui::Align2::RIGHT_TOP,
             "MVP DE LA SOIRÉE",
             FontId::proportional(texte::MINUSCULE),
-            Color32::from_white_alpha(170),
+            ki_ui::theme::voile(170),
         );
         painter.text(
             Pos2::new(droite.x, r.bottom() + espace::XXS),

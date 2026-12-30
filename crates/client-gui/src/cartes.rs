@@ -473,10 +473,10 @@ impl Cartes {
         }
         self.peindre_effets(ui, &p, zone, milieu, moi, qui);
         if let Some(carte) = self.choix_couleur {
-            self.choisir_couleur(ui, &p, milieu, carte, actions);
+            ki_ui::theme::ui_toujours_sombre(ui, |ui| self.choisir_couleur(ui, &p, milieu, carte, actions));
         }
         if let Some(carte) = self.choix_cible {
-            self.choisir_cible(ui, &p, zone, t, moi, carte, qui, actions);
+            ki_ui::theme::ui_toujours_sombre(ui, |ui| self.choisir_cible(ui, &p, zone, t, moi, carte, qui, actions));
         }
     }
 
@@ -1011,7 +1011,7 @@ impl Cartes {
 
     /// Le joker posé attend sa couleur : quatre pastilles par-dessus la table.
     fn choisir_couleur(&mut self, ui: &mut egui::Ui, p: &Painter, rect: Rect, carte: Carte, actions: &mut Vec<ActionCartes>) {
-        p.rect_filled(rect, rayon::XL, Color32::from_black_alpha(170));
+        voile_de_table(p, rect, 170);
         let centre = rect.center();
         p.text(
             centre - vec2(0.0, 62.0),
@@ -1055,7 +1055,7 @@ impl Cartes {
         qui: &dyn Fn(UserId) -> Identite,
         actions: &mut Vec<ActionCartes>,
     ) {
-        p.rect_filled(rect, rayon::XL, Color32::from_black_alpha(190));
+        voile_de_table(p, rect, 190);
         // Le voile prend les clics : rien de ce qu'il couvre ne se joue.
         let _ = ui.interact(rect, ui.scope_id().with("voile_cible"), Sense::click());
         let autres: Vec<&JoueurCartes> = t.joueurs.iter().filter(|j| j.user_id != moi).collect();
@@ -1082,7 +1082,7 @@ impl Cartes {
                 let centre = pos2(zone.center().x, zone.top() + 30.0);
                 let r = if clic.hovered() { 26.0 } else { 24.0 };
                 ui::paint_avatar(p, Rect::from_center_size(centre, Vec2::splat(r * 2.0)), &id.nom, false, id.photo.as_ref(), c::BG_DEEP());
-                p.text(pos2(centre.x, zone.top() + 62.0), Align2::CENTER_TOP, abreger(&id.nom, 11), FontId::proportional(texte::COURANT), id.couleur);
+                p.text(pos2(centre.x, zone.top() + 62.0), Align2::CENTER_TOP, abreger(&id.nom, 11), FontId::proportional(texte::COURANT), c::lisible_sur(id.couleur, c::BG_RAISED()));
                 let n = u32::from(j.cartes);
                 p.text(
                     pos2(centre.x, zone.top() + 80.0),
@@ -1924,8 +1924,19 @@ pub fn peindre_carte(p: &Painter, rect: Rect, carte: Carte, voile: f32) {
     }
 }
 
-/// Le dos d'une carte, aux couleurs de ki-chat.
+/// Le voile noir d'une question posée par-dessus la table. Ce qu'on y écrit
+/// est toujours en clair : sur une table claire, il se fait plus épais.
+fn voile_de_table(p: &Painter, rect: Rect, alpha: u8) {
+    let clair = ki_ui::egui::Theme::Light == p.ctx().theme();
+    p.rect_filled(rect, rayon::XL, Color32::from_black_alpha(if clair { 225 } else { alpha }));
+}
+
+/// Le dos d'une carte, aux couleurs de ki-chat : le même dans tous les thèmes.
 pub fn peindre_dos(p: &Painter, rect: Rect) {
+    ki_ui::theme::toujours_sombre(|| dos_sombre(p, rect));
+}
+
+fn dos_sombre(p: &Painter, rect: Rect) {
     let r = coin(rect);
     p.rect_filled(rect.translate(vec2(0.0, rect.height() * 0.025)), r, Color32::from_black_alpha(80));
     p.rect_filled(rect, r, Color32::from_rgb(0x15, 0x1a, 0x21));

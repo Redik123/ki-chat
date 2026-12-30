@@ -749,7 +749,7 @@ pub fn barre_vd(ui: &mut Ui, v: u32, d: u32, nuls: u32, largeur: f32) -> Respons
     }
     let painter = ui.painter();
     let arrondi = CornerRadius::same(rayon::S);
-    painter.rect_filled(rect, arrondi, BG_DEEP());
+    painter.rect_filled(rect, arrondi, ki_ui::theme::creux());
     let total = v as u64 + d as u64 + nuls as u64;
     if total == 0 {
         return reponse;
@@ -766,7 +766,7 @@ pub fn barre_vd(ui: &mut Ui, v: u32, d: u32, nuls: u32, largeur: f32) -> Respons
     }
     // Les bouts arrondis par-dessus les morceaux carrés : une découpe
     // en creux de la couleur du rail, comme le vumètre.
-    painter.rect_stroke(rect, arrondi, Stroke::new(1.0_f32, BG_DEEP()), egui::StrokeKind::Inside);
+    painter.rect_stroke(rect, arrondi, Stroke::new(1.0_f32, ki_ui::theme::creux()), egui::StrokeKind::Inside);
     reponse
 }
 
@@ -984,9 +984,9 @@ pub fn cases_manches(ui: &mut Ui, deroule: &str) {
 // ---------------------------------------------------------------------
 
 /// La couleur d'un palier VALORANT, proche de celle du jeu : du gris du
-/// Fer au jaune du Radiant.
+/// Fer au jaune du Radiant. Foncée ce qu'il faut sur un thème clair.
 pub fn couleur_de_rang(tier: u8) -> Color32 {
-    match tier {
+    let couleur = match tier {
         3..=5 => Color32::from_rgb(0x8f, 0x8f, 0x8f),
         6..=8 => Color32::from_rgb(0xb5, 0x7f, 0x4a),
         9..=11 => Color32::from_rgb(0xc8, 0xd0, 0xd8),
@@ -996,8 +996,9 @@ pub fn couleur_de_rang(tier: u8) -> Color32 {
         21..=23 => Color32::from_rgb(0x4f, 0xc8, 0x6a),
         24..=26 => Color32::from_rgb(0xe0, 0x4a, 0x5a),
         27.. => Color32::from_rgb(0xff, 0xf2, 0x9a),
-        _ => TEXT_FAINT(),
-    }
+        _ => return TEXT_FAINT(),
+    };
+    ki_ui::theme::adapter(couleur)
 }
 
 /// Un rang sur une seule échelle : cent RR par palier — Diamant 2 à 57 RR

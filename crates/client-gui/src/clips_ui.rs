@@ -451,7 +451,7 @@ impl KiApp {
                                     painter,
                                     egui::Rect::from_center_size(centre + Vec2::new(2.0, 0.0), Vec2::splat(18.0)),
                                     Icon::Play,
-                                    TEXT(),
+                                    ki_ui::theme::toujours_sombre(TEXT),
                                 );
                                 if r.hovered() {
                                     painter.rect_stroke(
@@ -605,7 +605,8 @@ impl KiApp {
             self.session.channels.iter().filter(|ch| ch.kind == ChannelKind::Text).collect();
         textuels.sort_by_key(|ch| ch.position);
         let salons: Vec<(ChannelId, String)> = textuels.iter().map(|ch| (ch.id, ch.name.clone())).collect();
-        self.atelier.ui(ctx, &salons, self.session.current);
+        // Un écran noir par-dessus la fenêtre, quel que soit le thème.
+        ki_ui::theme::contexte_toujours_sombre(ctx, || self.atelier.ui(ctx, &salons, self.session.current));
     }
 
     /// La boîte « Partager le clip » : le salon, une légende, les voix des

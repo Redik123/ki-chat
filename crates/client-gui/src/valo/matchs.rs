@@ -276,7 +276,8 @@ pub(super) fn carte_de_partie(ui: &mut Ui, p: &Partie, cx: &Contexte<'_>, noms: 
     let zone = Rect::from_min_max(rect.min, Pos2::new(rect.left() + bandeau, rect.bottom()));
     let coins = egui::CornerRadius { nw: rayon::XL, sw: rayon::XL, ne: 0, se: 0 };
     let painter = ui.painter();
-    match cx.catalogue.bandeau(p.carte).filter(|_| !p.carte.is_empty()) {
+    let bandeau_de_carte = cx.catalogue.bandeau(p.carte).filter(|_| !p.carte.is_empty());
+    match bandeau_de_carte {
         Some(image) => {
             egui::Image::new(image).uv(graphes::uv_couvrant(image.size_vec2(), zone.size())).corner_radius(coins).paint_at(ui, zone);
             painter.rect_filled(zone, coins, Color32::from_black_alpha(80));
@@ -292,7 +293,7 @@ pub(super) fn carte_de_partie(ui: &mut Ui, p: &Partie, cx: &Contexte<'_>, noms: 
         egui::Align2::LEFT_BOTTOM,
         nom,
         police_nom,
-        Color32::WHITE,
+        if bandeau_de_carte.is_some() { Color32::WHITE } else { ki_ui::theme::voile(255) },
     );
     let lisere = Rect::from_min_max(Pos2::new(zone.right(), rect.top()), Pos2::new(zone.right() + LISERE, rect.bottom()));
     painter.rect_filled(lisere, 0.0, issue.teinte());

@@ -115,7 +115,7 @@ impl KiApp {
                     );
                     let painter = ui.painter();
                     let fine = egui::Rect::from_center_size(barre.center(), Vec2::new(barre.width(), 6.0));
-                    painter.rect_filled(fine, egui::CornerRadius::same(rayon::S), theme::BG_DEEP());
+                    painter.rect_filled(fine, egui::CornerRadius::same(rayon::S), ki_ui::theme::creux());
                     if duree > 0 {
                         let part = (position as f32 / duree as f32).clamp(0.0, 1.0);
                         let plein = egui::Rect::from_min_size(fine.min, Vec2::new(fine.width() * part, fine.height()));

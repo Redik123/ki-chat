@@ -748,20 +748,24 @@ impl Tactique {
         self.gestes(ui, &reponse, &mut vue, moi, ma_couleur, maintenant);
         self.zoom = vue.zoom;
         self.centre = vue.centre;
+        // Les minimaps sont dessinées pour un fond sombre : le plan le reste,
+        // quel que soit le thème.
         let p = ui.painter_at(zone);
-        p.rect_filled(zone, rayon::XL, c::melanger(c::BG_DEEP(), c::BG_RAISED(), 0.35));
-        match plan {
-            Some(plan) => self.dessiner(&p, &vue, plan, minimap, maintenant),
-            None => {
-                let attente = if plans.is_empty() {
-                    "le catalogue des cartes arrive…".to_string()
-                } else {
-                    format!("« {} » n'est pas dans ton catalogue : mets ki-chat à jour", self.carte)
-                };
-                p.text(zone.center(), Align2::CENTER_CENTER, attente, FontId::proportional(texte::COURANT), c::TEXT_FAINT());
+        ki_ui::theme::toujours_sombre(|| {
+            p.rect_filled(zone, rayon::XL, c::melanger(c::BG_DEEP(), c::BG_RAISED(), 0.35));
+            match plan {
+                Some(plan) => self.dessiner(&p, &vue, plan, minimap, maintenant),
+                None => {
+                    let attente = if plans.is_empty() {
+                        "le catalogue des cartes arrive…".to_string()
+                    } else {
+                        format!("« {} » n'est pas dans ton catalogue : mets ki-chat à jour", self.carte)
+                    };
+                    p.text(zone.center(), Align2::CENTER_CENTER, attente, FontId::proportional(texte::COURANT), c::TEXT_FAINT());
+                }
             }
-        }
-        p.rect_stroke(zone, rayon::XL, Stroke::new(1.0, c::BORDER()), StrokeKind::Inside);
+            p.rect_stroke(zone, rayon::XL, Stroke::new(1.0, c::BORDER()), StrokeKind::Inside);
+        });
         let morceau = self.reste_a_pousser(moi).then_some(MORCEAU);
         if let Some(dans) = self.prochain_repeint(maintenant).into_iter().chain(morceau).min() {
             ui.ctx().request_repaint_after(dans);
@@ -989,7 +993,7 @@ impl Tactique {
             if a <= 0.0 {
                 continue;
             }
-            let couleur = t.couleur.gamma_multiply(a);
+            let couleur = c::lisible_sur(t.couleur, c::BG_RAISED()).gamma_multiply(a);
             let points: Vec<Pos2> = t.points.iter().map(|&q| vue.vers_ecran(q)).collect();
             match t.outil {
                 Outil::Zone => {

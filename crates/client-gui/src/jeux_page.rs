@@ -278,7 +278,7 @@ pub fn peindre_image(ui: &Ui, rect: Rect, id: &str, nom: &str, image: Option<&eg
     ui::glow(&p, rect.center(), rond, c::translucide(teinte, 46));
     p.circle_stroke(rect.center(), rect.height() * 0.33, Stroke::new(1.0_f32, c::translucide(teinte, 70)));
     let police = police::moyenne(ui.ctx(), rect.height() * 0.26);
-    p.text(rect.center(), Align2::CENTER_CENTER, initiales(nom), police, c::melanger(teinte, Color32::WHITE, 0.25));
+    p.text(rect.center(), Align2::CENTER_CENTER, initiales(nom), police, ki_ui::theme::appuyer(teinte, 0.25));
 }
 
 /// La part d'une image qui remplit un cadre sans la déformer.
@@ -977,7 +977,7 @@ fn vignette(ui: &mut Ui, rect: Rect, case: &Case, ici: bool, actions: &mut Vec<A
     mention(&p, pos2(gauche + largeur - mot_large - 13.0 - espace::XS, bas), icone, &mot, couleur);
     if let Etat::EnCours { part, .. } = &case.etat {
         let barre = Rect::from_min_max(pos2(image.left(), image.bottom() - 4.0), image.max);
-        p.rect_filled(barre, 0, c::BG_DEEP());
+        p.rect_filled(barre, 0, ki_ui::theme::creux());
         let fait = barre.width() * part.unwrap_or(0.0).clamp(0.0, 1.0);
         p.rect_filled(Rect::from_min_size(barre.min, vec2(fait, barre.height())), 0, c::ACCENT());
     }
