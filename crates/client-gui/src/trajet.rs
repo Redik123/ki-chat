@@ -344,7 +344,7 @@ impl<'a> Reglette<'a> {
             let y = rect.center().y;
             let p = ui.painter();
             let piste = |a: f32, b: f32| Rect::from_min_max(Pos2::new(a, y - 2.0), Pos2::new(b, y + 2.0));
-            p.rect_filled(piste(gauche, gauche + course), CornerRadius::same(2), theme::BG_ACTIVE());
+            p.rect_filled(piste(gauche, gauche + course), CornerRadius::same(2), ki_ui::theme::neutre());
             let (a, b) = (x(self.origine), x(*v));
             p.rect_filled(piste(a.min(b), a.max(b)), CornerRadius::same(2), if active { ACCENT() } else { TEXT_FAINT() });
             if active && (r.hovered() || r.dragged() || r.has_focus()) {

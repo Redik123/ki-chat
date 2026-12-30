@@ -535,7 +535,9 @@ impl Cartes {
             let av = Rect::from_center_size(centre, Vec2::splat(r * 2.0));
             ui::paint_avatar(p, av, &id.nom, false, id.photo.as_ref(), c::BG_DEEP());
             if j.absent || j.bot {
-                p.circle_filled(centre, r, Color32::from_black_alpha(150));
+                // Parti, ou remplacé : sa place s'efface dans la table.
+                let voile = if ki_ui::theme::est_clair() { Color32::from_white_alpha(150) } else { Color32::from_black_alpha(150) };
+                p.circle_filled(centre, r, voile);
             }
             if j.user_id == t.hote {
                 icones::draw(p, Rect::from_center_size(av.right_top() + vec2(-3.0, 3.0), Vec2::splat(14.0)), Icon::Crown, c::WARN());

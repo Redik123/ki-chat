@@ -674,9 +674,10 @@ fn chiffres(ui: &mut Ui, vue: &Vue) {
     }
 
     let aide = format!(
-        "{}, {} · la flèche compare les dix derniers matchs aux dix d'avant, le trait blanc est la médiane du groupe",
+        "{}, {} · la flèche compare les dix derniers matchs aux dix d'avant, le trait {} est la médiane du groupe",
         vue.periode.titre(),
-        if vue.classe { "compétitif" } else { "tous les modes" }
+        if vue.classe { "compétitif" } else { "tous les modes" },
+        if ki_ui::theme::est_clair() { "noir" } else { "blanc" }
     );
     ui::section(ui, Icon::Target, "Mes chiffres", Some(&aide), |ui| {
         if b.matchs == 0 {

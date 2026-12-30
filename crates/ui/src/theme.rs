@@ -194,6 +194,19 @@ pub fn creux() -> Color32 {
     }
 }
 
+/// Le gris d'une jauge vide, d'un anneau, d'une case : `BG_ACTIVE`, sauf dans
+/// un thème qui le teinte. Le rouge de Noël, à côté d'un vert, s'y lirait
+/// comme une défaite.
+pub fn neutre() -> Color32 {
+    let c = courantes::BG_ACTIVE();
+    let (fort, faible) = (c.r().max(c.g()).max(c.b()), c.r().min(c.g()).min(c.b()));
+    if c.r() == fort && fort - faible > 40 {
+        courantes::BORDER()
+    } else {
+        c
+    }
+}
+
 /// La même couleur, un peu plus présente (un survol) : éclaircie sur un
 /// thème sombre, foncée sur un clair.
 pub fn appuyer(couleur: Color32, t: f32) -> Color32 {

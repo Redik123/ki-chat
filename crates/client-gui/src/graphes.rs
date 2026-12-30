@@ -26,7 +26,7 @@ use eframe::egui::{
 use ki_protocol::{nom_de_rang, PointRR};
 
 use crate::theme::{
-    self, BG_ACTIVE, BG_BASE, BG_DEEP, BORDER_SOFT, BORDER_STRONG, DANGER, SPEAK, TEXT, TEXT_DIM,
+    self, BG_BASE, BG_DEEP, BORDER_SOFT, BORDER_STRONG, DANGER, SPEAK, TEXT, TEXT_DIM,
     TEXT_FAINT, WARN,
 };
 use crate::ui;
@@ -811,7 +811,7 @@ pub(crate) fn teinte_de_case(valeur: u16, max: u16) -> Color32 {
         return BG_BASE();
     }
     let part = valeur as f32 / max.max(1) as f32;
-    theme::mix(theme::mix(BG_ACTIVE(), SPEAK(), 0.25), SPEAK(), part.clamp(0.0, 1.0))
+    theme::mix(theme::mix(ki_ui::theme::neutre(), SPEAK(), 0.25), SPEAK(), part.clamp(0.0, 1.0))
 }
 
 /// Ce qu'une heatmap de la semaine montre en plus de ses cases.
@@ -1032,7 +1032,7 @@ pub fn anneau(ui: &mut Ui, id: egui::Id, part: f32, diametre: f32, couleur: Colo
     let epaisseur = (diametre * 0.12).clamp(4.0, 12.0);
     let rayon_ = diametre / 2.0 - epaisseur / 2.0;
     let centre = rect.center();
-    painter.circle_stroke(centre, rayon_, Stroke::new(epaisseur, BG_ACTIVE()));
+    painter.circle_stroke(centre, rayon_, Stroke::new(epaisseur, ki_ui::theme::neutre()));
     if part > 0.0 {
         painter.add(Shape::line(arc(centre, rayon_, part), Stroke::new(epaisseur, couleur)));
     }

@@ -35,7 +35,7 @@ fn id() -> egui::Id {
 }
 
 fn sources() -> Sources {
-    let membre = |pseudo: &str, couleur, en_ligne, detail| Membre { pseudo: pseudo.into(), couleur, en_ligne, detail };
+    let membre = |pseudo: &str, couleur, en_ligne, detail| Membre { pseudo: pseudo.into(), couleur: ki_ui::theme::adapter(couleur), en_ligne, detail };
     Sources {
         membres: vec![
             membre("Jerem", egui::Color32::from_rgb(240, 110, 110), true, "en vocal"),
@@ -142,6 +142,12 @@ impl Banc {
 impl eframe::App for Banc {
     fn persist_egui_memory(&self) -> bool {
         false
+    }
+
+    /// Hors de l'écran, la fenêtre n'a jamais le clavier : sans lui, la liste
+    /// ne s'ouvrirait pas sur les images.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, entree: &mut egui::RawInput) {
+        entree.focused |= self.capture.is_some();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

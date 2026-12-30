@@ -1353,7 +1353,7 @@ impl<'a> Kpi<'a> {
         let dedans = rect.shrink(espace::L);
         if let Some((part, repere, couleur)) = self.jauge {
             let fond = Rect::from_min_max(egui::pos2(dedans.left(), dedans.bottom() - 4.0), dedans.right_bottom());
-            p.rect_filled(fond, CornerRadius::same(2), theme::BG_ACTIVE());
+            p.rect_filled(fond, CornerRadius::same(2), crate::theme::neutre());
             let part = if part.is_finite() { part.clamp(0.0, 1.0) } else { 0.0 };
             let plein = Rect::from_min_max(fond.min, egui::pos2(fond.left() + fond.width() * part, fond.bottom()));
             p.rect_filled(plein, CornerRadius::same(2), couleur);
