@@ -226,7 +226,7 @@ fn apercu(p: &Painter, r: Rect, t: Theme, palette: &Palette) {
         let y = r.top() + 24.0 + i as f32 * 12.0;
         if i == 1 {
             let ligne = Rect::from_min_size(pos2(gauche.left() + 3.0, y - 4.0), vec2(colonne - 6.0, 11.0));
-            p.rect_filled(ligne, CornerRadius::same(3), c(palette.bg_active));
+            p.rect_filled(ligne, CornerRadius::same(3), theme::mix(c(palette.bg_side), c(palette.accent), 0.14));
             trait_(ligne.left(), ligne.top() + 2.0, 1.5, 7.0, c(palette.accent));
         }
         let couleur = if i == 1 { palette.text } else { palette.text_faint };

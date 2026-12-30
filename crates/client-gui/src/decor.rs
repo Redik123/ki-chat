@@ -256,9 +256,9 @@ fn feu_d_artifice(p: &Painter, ecran: Rect, age: f32, annee: i32) {
             ki_ui::composants::glow(p, sommet, r * 0.7, theme::TEXT().gamma_multiply(0.5 * (1.0 - t / 0.18)));
         }
         let force = (1.0 - t / ECLAT).powf(1.4);
-        for i in 0..44_u32 {
+        for i in 0..56_u32 {
             let h = |k: u32| hasard(rang as u32 * 1009 + i * 13 + k);
-            let angle = TAU * (i as f32 + 0.6 * h(0)) / 44.0;
+            let angle = TAU * (i as f32 + 0.6 * h(0)) / 56.0;
             // Deux couronnes, l'une dans l'autre.
             let dedans = i % 3 == 0;
             let portee = r * if dedans { 0.55 } else { 0.86 + 0.2 * h(1) };
@@ -269,7 +269,7 @@ fn feu_d_artifice(p: &Painter, ecran: Rect, age: f32, annee: i32) {
             // Vers la fin, elles crépitent.
             let crepite = if t > 1.1 { 0.45 + 0.55 * (t * 26.0 + TAU * h(2)).sin().abs() } else { 1.0 };
             let couleur = if dedans { seconde } else { premiere }.gamma_multiply(force * crepite);
-            p.line_segment([place(t - 0.10), place(t)], Stroke::new(1.8_f32, couleur));
+            p.line_segment([place(t - 0.17), place(t)], Stroke::new(2.0_f32, couleur));
             p.circle_filled(place(t), 1.5, couleur);
         }
     }
