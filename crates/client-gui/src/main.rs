@@ -4267,7 +4267,7 @@ impl KiApp {
 
         // Avant que rien ne se dessine : le thème choisi, ou celui que le
         // serveur met pour tout le monde.
-        self.apparence.appliquer(ctx, focused, None);
+        self.apparence.appliquer(ctx, focused, self.session.theme_impose.as_deref());
 
         // Diagnostic partagé : si l'option est cochée, le journal technique
         // part vers le serveur à son rythme (une minute, et que du neuf).

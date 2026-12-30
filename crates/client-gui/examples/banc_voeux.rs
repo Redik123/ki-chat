@@ -18,7 +18,7 @@ struct Banc(u32);
 impl eframe::App for Banc {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(couleur::BG_BASE).inner_margin(marge::egale(espace::XL)))
+            .frame(egui::Frame::NONE.fill(couleur::BG_BASE()).inner_margin(marge::egale(espace::XL)))
             .show(ui, |ui| {
                 voeux_carte::dessiner(ui, 2027, u64::MAX, false);
                 ui.add_space(espace::L);

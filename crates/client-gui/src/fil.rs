@@ -308,7 +308,7 @@ pub(crate) fn message_block(
                         }
                     }
                     _ => match ki_protocol::voeux::annee(msg.user_id, &msg.username, &msg.text) {
-                        Some(annee) => voeux_carte::dessiner(ui, annee, crate::valo::maintenant_ms().saturating_sub(msg.ts), false),
+                        Some(annee) => voeux_carte::dessiner(ui, annee, crate::valo::maintenant_ms().saturating_sub(msg.ts), ki_ui::mouvement::reduit()),
                         None => message_body(ui, &msg.text, membres, moi, (msg.user_id, msg.ts)),
                     },
                 }
