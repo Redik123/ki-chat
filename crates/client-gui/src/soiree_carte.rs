@@ -9,7 +9,7 @@
 //! prépare et rend ce qu'on lui demande : le banc la montre dans tous ses
 //! états.
 
-use chrono::{DateTime, Datelike, Local};
+use chrono::{DateTime, Datelike, Local, Timelike};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, Ui};
 use ki_protocol::{MotifSoiree, PhaseSoiree, ReponseSoiree, SOIREE_JEU_MAX, SOIREE_MOT_MAX};
 use ki_ui::composants::{self as ui, Ton};
@@ -83,7 +83,7 @@ pub const REPONSES: [(ReponseSoiree, &str); 3] =
 
 /// Dessine la carte ; rend ce qu'un clic a demandé.
 pub fn dessiner(ui: &mut Ui, carte: &Carte, maintenant: DateTime<Local>) -> Option<Geste> {
-    let largeur = ui.available_width() - espace::L;
+    let largeur = ui.available_width() - espace::XL;
     let en_vie = carte.phase == PhaseSoiree::Prevue;
     let bord = if en_vie { c::translucide(c::ACCENT(), 110) } else { c::BORDER_SOFT() };
     let mut geste = None;
@@ -419,6 +419,9 @@ pub struct Formulaire {
     pub jour: u8,
     pub heure: String,
     pub mot: String,
+    /// L'heure d'une soirée qui existe, et comment le formulaire la montrait :
+    /// tant qu'on n'y touche pas, elle ne bouge pas, même déjà passée.
+    pub origine: Option<(u64, u8, String)>,
     /// Les jeux à proposer.
     pub jeux: Vec<String>,
     /// La soirée existe déjà : on la change, ou on l'annule.
@@ -444,20 +447,29 @@ impl Formulaire {
         let (h, m) = dates::proposee(&maintenant);
         let jeu = jeu.chars().take(SOIREE_JEU_MAX).collect();
         let heure = dates::heure(h, m);
-        Self { jeu, jour: 0, heure, mot: String::new(), jeux, existe: false, refus: None, envoye: false, confirmer: false }
+        Self { jeu, jour: 0, heure, mot: String::new(), origine: None, jeux, existe: false, refus: None, envoye: false, confirmer: false }
     }
 
     /// Repart d'une soirée qui existe.
     pub fn de(jeu: &str, mot: &str, quand: u64, jeux: Vec<String>, maintenant: DateTime<Local>) -> Self {
         let mut f = Self { mot: mot.into(), existe: true, ..Self::nouveau(jeu, jeux, maintenant) };
-        if let Some((jour, (h, m))) = dates::choix(&dates::ici(quand, &maintenant), &maintenant) {
-            (f.jour, f.heure) = (jour, dates::heure(h, m));
-        }
+        let t = dates::ici(quand, &maintenant);
+        // Commencée hier : aucun des jours proposés.
+        let passee = if t.date_naive() == maintenant.date_naive() { 0 } else { u8::MAX };
+        f.jour = dates::choix(&t, &maintenant).map_or(passee, |(jour, _)| jour);
+        f.heure = dates::heure(t.hour(), t.minute());
+        f.origine = Some((quand, f.jour, f.heure.clone()));
         f
     }
 
     /// L'instant choisi, ou ce qui ne va pas.
     fn quand(&self, maintenant: &DateTime<Local>) -> Result<DateTime<Local>, &'static str> {
+        if let Some((quand, _, _)) = self.origine.as_ref().filter(|(_, jour, heure)| (*jour, heure) == (self.jour, &self.heure)) {
+            return Ok(dates::ici(*quand, maintenant));
+        }
+        if self.jour == u8::MAX {
+            return Err("Choisis un jour");
+        }
         let hm = dates::lire_l_heure(&self.heure).ok_or("Écris l'heure comme « 21 h » ou « 21 h 30 »")?;
         let t = dates::instant(maintenant, self.jour, hm).ok_or("Cette heure n'existe pas ce jour-là")?;
         // Le temps de remplir la carte : le serveur en laisse autant.
@@ -662,6 +674,25 @@ mod tests {
         let f = Formulaire::de("Essai", "venez", dates::millis(&le(4, 20, 30)), vec![], maintenant);
         assert_eq!((f.jour, f.heure.as_str(), f.existe), (3, "20 h 30", true));
         assert_eq!(f.quand(&maintenant), Ok(le(4, 20, 30)));
+    }
+
+    /// Corriger le mot d'une soirée commencée ne la déplace pas.
+    #[test]
+    fn changer_le_mot_ne_deplace_pas_la_soiree() {
+        let debut = le(1, 21, 0);
+        let de = |maintenant| Formulaire::de("Essai", "", dates::millis(&debut), vec![], maintenant);
+        let mut f = de(le(1, 22, 15));
+        assert_eq!((f.jour, f.heure.as_str()), (0, "21 h"));
+        assert_eq!(f.quand(&le(1, 22, 15)), Ok(debut));
+        f.heure = "23 h".into();
+        assert_eq!(f.quand(&le(1, 22, 15)), Ok(le(1, 23, 0)), "on peut encore la décaler");
+        // Minuit passé, son jour n'est plus à choisir.
+        let mut f = de(le(2, 0, 30));
+        assert_eq!(f.quand(&le(2, 0, 30)), Ok(debut));
+        f.heure = "1 h".into();
+        assert!(f.quand(&le(2, 0, 30)).unwrap_err().contains("jour"));
+        f.jour = 0;
+        assert_eq!(f.quand(&le(2, 0, 30)), Ok(le(2, 1, 0)));
     }
 
     #[test]
