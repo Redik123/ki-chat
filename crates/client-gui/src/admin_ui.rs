@@ -1600,7 +1600,12 @@ impl KiApp {
                         self.admin.role = Some(RoleDraft {
                             id: Some(role.id),
                             name: role.name.clone(),
-                            color: theme::member_color(role.color, &role.name),
+                            // Celle du serveur, pas celle qu'on lit ici : foncée
+                            // pour un thème clair, elle serait enregistrée ainsi.
+                            color: role.color.map_or_else(
+                                || theme::color_for(&role.name),
+                                |rgb| egui::Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8),
+                            ),
                             colored: role.color.is_some(),
                             rank: role.rank,
                             rank_saved: Some(role.rank),

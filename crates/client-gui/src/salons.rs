@@ -283,7 +283,7 @@ impl KiApp {
                     } else if self.vocal.transmitting {
                         (SPEAK(), "en émission")
                     } else {
-                        (theme::BORDER(), "connecté")
+                        (theme::TEXT_FAINT(), "connecté")
                     };
                     let largeur = (ui.available_width() - 44.0).max(60.0);
                     let (bloc, reponse) =

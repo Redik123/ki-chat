@@ -151,6 +151,28 @@ pub(crate) fn couleur_de_membre(m: &Member) -> Color32 {
     }
 }
 
+/// De quoi retrouver la couleur de l'auteur d'un message : ce que dit le
+/// roster, pas la couleur peinte — elle dépend du thème, qui change à chaud.
+pub(crate) struct TeinteDAuteur {
+    invite: bool,
+    role: Option<u32>,
+    pseudo: String,
+}
+
+impl TeinteDAuteur {
+    pub(crate) fn de(m: &Member) -> Self {
+        Self { invite: est_invite_membre(m), role: m.color, pseudo: m.username.clone() }
+    }
+
+    pub(crate) fn couleur(&self) -> Color32 {
+        if self.invite {
+            theme::INVITE()
+        } else {
+            theme::member_color(self.role, &self.pseudo)
+        }
+    }
+}
+
 /// Un membre vu de la table de cartes : son pseudo, sa couleur, sa photo.
 pub(crate) fn identite_aux_cartes(m: &Member, photo: Option<&eframe::egui::TextureHandle>) -> crate::cartes::Identite {
     crate::cartes::Identite {

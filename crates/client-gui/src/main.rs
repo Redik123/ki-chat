@@ -747,14 +747,14 @@ struct KiApp {
     show_perf: bool,
     /// Coût de l'interface, mesuré en continu (P1).
     perf: perf::Perf,
-    /// Couleur de pseudo par auteur, reconstruite à chaque `Members`.
+    /// De quoi colorer le pseudo de chaque auteur, reconstruite à chaque `Members`.
     ///
     /// Le fil la cherchait par un `find` **linéaire** dans la liste des
     /// membres, pour chaque message et à chaque image : cinq cents messages
     /// et trente membres, c'était quinze mille comparaisons par image, trois
     /// cent mille par seconde, pour un résultat qui ne change qu'à la
     /// réception d'un roster.
-    author_colors: HashMap<UserId, egui::Color32>,
+    author_colors: HashMap<UserId, membres::TeinteDAuteur>,
     input_devices: Vec<String>,
     output_devices: Vec<String>,
     upload_status: std::sync::Arc<std::sync::Mutex<Option<String>>>,

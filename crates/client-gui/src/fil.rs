@@ -1540,7 +1540,7 @@ impl KiApp {
                         // ne dépend pas du roster.
                         theme::INVITE()
                     } else {
-                        author_colors.get(&msg.user_id).copied().unwrap_or_else(|| color_for(&msg.username))
+                        author_colors.get(&msg.user_id).map_or_else(|| color_for(&msg.username), |a| a.couleur())
                     };
 
                     if jour_change {
