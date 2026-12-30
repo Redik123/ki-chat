@@ -161,15 +161,15 @@ fn scenes() -> Vec<Scene> {
         ]
     };
     vec![
-        fil("carte-a-venir-large", [LARGE, 800.0], a_venir()),
-        fil("carte-a-venir-etroit", [ETROIT, 1250.0], a_venir()),
-        fil("carte-tres-large", [1500.0, 800.0], a_venir()),
-        fil("carte-passee-large", [LARGE, 960.0], passees()),
-        fil("carte-passee-etroit", [ETROIT, 1700.0], passees()),
-        formulaire("formulaire-vide", [510.0, 520.0], neuf),
-        formulaire("formulaire-rempli", [510.0, 520.0], rempli),
-        formulaire("formulaire-changer", [510.0, 560.0], change),
-        Scene { nom: "rappels", taille: [420.0, 540.0], quoi: Quoi::Rappels(rappels()) },
+        fil("carte-a-venir-large", [LARGE, 900.0], a_venir()),
+        fil("carte-a-venir-etroit", [ETROIT, 1470.0], a_venir()),
+        fil("carte-tres-large", [1500.0, 880.0], a_venir()),
+        fil("carte-passee-large", [LARGE, 1040.0], passees()),
+        fil("carte-passee-etroit", [ETROIT, 1440.0], passees()),
+        formulaire("formulaire-vide", [570.0, 440.0], neuf),
+        formulaire("formulaire-rempli", [570.0, 440.0], rempli),
+        formulaire("formulaire-changer", [570.0, 440.0], change),
+        Scene { nom: "rappels", taille: [420.0, 480.0], quoi: Quoi::Rappels(rappels()) },
     ]
 }
 
@@ -235,8 +235,10 @@ impl eframe::App for Banc {
             .frame(egui::Frame::NONE.fill(couleur::BG_BASE()).inner_margin(marge::egale(espace::XL)))
             .show(ui, |ui| match &mut scene.quoi {
                 Quoi::Fil(cartes) => {
+                    // Celles qui sont passées se lisent le lendemain.
+                    let vu = if nom.contains("passee") { le(2, 14, 0) } else { maintenant() };
                     for (i, carte) in cartes.iter().enumerate() {
-                        ui.push_id(i, |ui| soiree_carte::dessiner(ui, carte, maintenant()));
+                        ui.push_id(i, |ui| soiree_carte::dessiner(ui, carte, vu));
                         ui.add_space(espace::S);
                     }
                 }

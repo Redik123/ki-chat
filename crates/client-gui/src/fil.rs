@@ -1947,7 +1947,8 @@ mod tests {
             }
             h
         }
-        let filets: [(&str, fn(&mut egui::Ui)); 2] =
+        type Filet = fn(&mut egui::Ui);
+        let filets: [(&str, Filet); 2] =
             [("nouveaux messages", separateur_nouveaux), ("changement de jour", |ui| day_separator(ui, "Aujourd'hui"))];
         for (nom, filet) in filets {
             assert_eq!(hauteur(false, filet), hauteur(true, filet), "« {nom} »");

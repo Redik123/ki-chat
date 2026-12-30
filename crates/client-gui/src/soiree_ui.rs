@@ -305,7 +305,7 @@ impl KiApp {
         let titre = if o.message.is_some() { "Changer la soirée" } else { "Proposer une soirée" };
         let maintenant = Local::now();
         let sortie = Modale::new("soiree", titre)
-            .largeur(470.0)
+            .largeur(560.0)
             .show(ctx, |ui| carte::formulaire(ui, &mut o.formulaire, maintenant));
         let demande = if sortie.fermee { Some(Demande::Fermer) } else { sortie.inner };
         let (salon, message) = (o.salon, o.message);

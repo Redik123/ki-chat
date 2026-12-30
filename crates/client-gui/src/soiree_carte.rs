@@ -25,6 +25,7 @@ const EMPILEE: f32 = 430.0;
 /// En dessous, la feuille du calendrier laisse sa place au texte.
 const SANS_CALENDRIER: f32 = 250.0;
 const VISAGE: f32 = 26.0;
+const JOUR: u64 = 24 * 3600 * 1000;
 /// Au-delà, « + 8 ».
 const RANGS_DE_VISAGES: usize = 2;
 /// Un résumé se lit d'un coup d'œil ; le reste se compte.
@@ -145,8 +146,9 @@ fn entete(ui: &mut Ui, carte: &Carte, maintenant: DateTime<Local>) {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = espace::M;
                 ui.label(Texte::Corps.riche_ton(ui, if en_vie { Ton::Neutre } else { Ton::Discret }, ligne));
-                if en_vie {
-                    let dans = dates::dans(carte.quand, dates::millis(&maintenant));
+                // Au-delà d'un jour, la date le dit mieux.
+                let dans = dates::dans(carte.quand, dates::millis(&maintenant));
+                if en_vie && carte.quand < dates::millis(&maintenant) + JOUR {
                     ui.label(Texte::Corps.riche_ton(ui, Ton::Accent, dans));
                 }
             });
@@ -167,7 +169,7 @@ fn calendrier(ui: &mut Ui, quand: DateTime<Local>, en_vie: bool) {
     let p = ui.painter();
     let feuille = Rect::from_min_max(pos2(rect.left(), rect.top() + 4.0), rect.max);
     let coins = CornerRadius::same(rayon::L);
-    p.rect_filled(feuille, coins, c::BG_ACTIVE());
+    p.rect_filled(feuille, coins, if en_vie { c::BG_ACTIVE() } else { ki_ui::theme::neutre() });
     let bandeau = Rect::from_min_max(feuille.min, pos2(feuille.right(), feuille.top() + 20.0));
     let (fond, encre) = if en_vie { (c::ACCENT(), c::BG_DEEP()) } else { (c::BORDER_STRONG(), c::TEXT()) };
     p.rect_filled(bandeau, CornerRadius { sw: 0, se: 0, ..coins }, fond);
@@ -277,7 +279,7 @@ fn case_de_reponse(ui: &mut Ui, i: usize, taille: egui::Vec2, qui: &[Personne], 
     }
     if montres < qui.len() {
         let reste = ou(montres);
-        p.circle_filled(reste.center(), VISAGE / 2.0, c::BG_ACTIVE());
+        p.circle_filled(reste.center(), VISAGE / 2.0, ki_ui::theme::neutre());
         let mot = format!("+{}", qui.len() - montres);
         p.text(reste.center(), Align2::CENTER_CENTER, mot, FontId::proportional(texte::PETIT), c::TEXT());
     }
@@ -318,21 +320,21 @@ fn dessiner_resume(ui: &mut Ui, r: &Resume) -> Option<Geste> {
     };
     rubrique(ui, nombre, |ui| {
         for (personne, secondes) in r.presents.iter().take(PRESENTS_MONTRES) {
-            jeton(ui, &personne.nom, Some(&dates::duree(u64::from(*secondes))), Sense::hover(), |p, rond| {
+            jeton(ui, &personne.nom, Some(&dates::duree(u64::from(*secondes))), Sense::hover(), VISAGE, |p, rond| {
                 ui::paint_avatar(p, rond, &personne.nom, false, personne.photo.as_ref(), c::BG_BASE());
             });
         }
         if r.presents.len() > PRESENTS_MONTRES {
             let reste = &r.presents[PRESENTS_MONTRES..];
             let qui: Vec<Personne> = reste.iter().map(|(p, _)| p.clone()).collect();
-            jeton(ui, &format!("et {} autres", reste.len()), None, Sense::hover(), |_, _| {}).on_hover_text(noms(&qui));
+            jeton(ui, &format!("et {} autres", reste.len()), None, Sense::hover(), 0.0, |_, _| {}).on_hover_text(noms(&qui));
         }
     });
     if !r.clips.is_empty() {
         let titre = if r.clips.len() == 1 { "1 clip".into() } else { format!("{} clips", r.clips.len()) };
         rubrique(ui, titre, |ui| {
             for clip in &r.clips {
-                let reponse = jeton(ui, &clip.titre, Some(&clip.par), Sense::click(), |p, rond| {
+                let reponse = jeton(ui, &clip.titre, Some(&clip.par), Sense::click(), VISAGE, |p, rond| {
                     p.circle_filled(rond.center(), rond.width() / 2.0, c::translucide(c::ACCENT(), 40));
                     icones::draw(p, rond.shrink(6.0), Icon::Play, c::ACCENT());
                 });
@@ -351,7 +353,7 @@ fn dessiner_resume(ui: &mut Ui, r: &Resume) -> Option<Geste> {
                     None => c::TEXT_DIM(),
                 };
                 let score = (partie.manches != (0, 0)).then(|| format!("{}-{}", partie.manches.0, partie.manches.1));
-                let r = jeton(ui, &partie.carte, score.as_deref(), Sense::hover(), |p, rond| {
+                let r = jeton(ui, &partie.carte, score.as_deref(), Sense::hover(), 14.0, |p, rond| {
                     p.circle_filled(rond.center(), 4.0, teinte);
                 });
                 if !partie.joueurs.is_empty() {
@@ -374,14 +376,21 @@ fn bilan(parties: &[Partie]) -> String {
     }
 }
 
-/// Une pastille du résumé : un rond peint, un nom, une précision. Le nom se
-/// coupe s'il ne tient pas.
-fn jeton(ui: &mut Ui, nom: &str, precision: Option<&str>, sens: Sense, rond: impl FnOnce(&egui::Painter, Rect)) -> egui::Response {
+/// Une pastille du résumé : un rond peint (`large` points, 0 sans), un nom,
+/// une précision. Le nom se coupe s'il ne tient pas.
+fn jeton(
+    ui: &mut Ui,
+    nom: &str,
+    precision: Option<&str>,
+    sens: Sense,
+    large: f32,
+    rond: impl FnOnce(&egui::Painter, Rect),
+) -> egui::Response {
     const HAUT: f32 = 34.0;
     let place = ui.max_rect().width();
     let police = FontId::proportional(texte::COURANT);
     let precision = precision.map(|t| ui.painter().layout_no_wrap(t.to_owned(), police.clone(), c::TEXT_DIM()));
-    let reserve = VISAGE + 3.0 * espace::M + precision.as_ref().map_or(0.0, |g| g.size().x + espace::S);
+    let reserve = large + 3.0 * espace::M + precision.as_ref().map_or(0.0, |g| g.size().x + espace::S);
     let mut tache = egui::text::LayoutJob::simple_singleline(nom.to_owned(), police, c::TEXT());
     tache.wrap = egui::text::TextWrapping::truncate_at_width((place - reserve).clamp(40.0, 280.0));
     let nom = ui.painter().layout_job(tache);
@@ -390,7 +399,7 @@ fn jeton(ui: &mut Ui, nom: &str, precision: Option<&str>, sens: Sense, rond: imp
         let p = ui.painter();
         let fond = if sens.senses_click() && r.hovered() { c::BG_HOVER() } else { c::BG_BASE() };
         p.rect_filled(rect, CornerRadius::same(rayon::XL), fond);
-        let place_du_rond = Rect::from_center_size(pos2(rect.left() + espace::XS + VISAGE / 2.0, rect.center().y), vec2(VISAGE, VISAGE));
+        let place_du_rond = Rect::from_center_size(pos2(rect.left() + espace::XS + large / 2.0, rect.center().y), vec2(large, large));
         rond(p, place_du_rond);
         let x = place_du_rond.right() + espace::M;
         let fin = x + nom.size().x + espace::S;
@@ -507,8 +516,10 @@ pub fn formulaire(ui: &mut Ui, f: &mut Formulaire, maintenant: DateTime<Local>) 
     let quand = f.quand(&maintenant);
     match &quand {
         Ok(t) => {
-            let dans = dates::dans(dates::millis(t), dates::millis(&maintenant));
-            let dit = format!("{}, {dans}", dates::majuscule(&dates::quand(t, &maintenant)));
+            let mut dit = dates::majuscule(&dates::quand(t, &maintenant));
+            if dates::millis(t) < dates::millis(&maintenant) + JOUR {
+                dit = format!("{dit}, {}", dates::dans(dates::millis(t), dates::millis(&maintenant)));
+            }
             ui.label(Texte::Corps.riche_ton(ui, Ton::Accent, dit));
         }
         Err(e) => {
@@ -528,7 +539,13 @@ pub fn formulaire(ui: &mut Ui, f: &mut Formulaire, maintenant: DateTime<Local>) 
         ui.spacing_mut().item_spacing = vec2(espace::M, espace::S);
         let pret = quand.is_ok() && !f.jeu.trim().is_empty() && !f.envoye;
         let mot = if f.existe { "Enregistrer" } else { "Proposer" };
-        let envoyer = ui.add_enabled_ui(pret, |ui| ui::Bouton::new(mot).principal().en_charge(f.envoye).show(ui).clicked()).inner;
+        let envoyer = ui.add_enabled_ui(pret, |ui| {
+            let bouton = ui::Bouton::new(mot).en_charge(f.envoye);
+            // Éteint, le vert plein rend son mot illisible.
+            let bouton = if pret { bouton.principal() } else { bouton };
+            bouton.show(ui).clicked()
+        });
+        let envoyer = envoyer.inner;
         if let (true, Ok(t)) = (envoyer, &quand) {
             demande = Some(Demande::Envoyer { quand: dates::millis(t), decalage_min: dates::decalage(t) });
         }
