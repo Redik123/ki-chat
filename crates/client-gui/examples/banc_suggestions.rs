@@ -56,8 +56,12 @@ fn sources() -> Sources {
 }
 
 fn main() -> eframe::Result {
+    let mut fenetre = egui::ViewportBuilder::default().with_inner_size([720.0, 460.0]);
+    if std::env::var_os("BANC_CAPTURE").is_some() {
+        fenetre = ki_ui::banc::hors_ecran(fenetre);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([720.0, 460.0]),
+        viewport: fenetre,
         persist_window: false,
         ..Default::default()
     };
@@ -66,6 +70,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             ki_ui::style::installer(&cc.egui_ctx);
+            ki_ui::banc::poser_le_theme(&cc.egui_ctx);
             let capture = std::env::var_os("BANC_CAPTURE").map(std::path::PathBuf::from);
             let texte = if capture.is_some() { SCENES[0].to_string() } else { String::new() };
             Ok(Box::new(Banc {

@@ -5,7 +5,7 @@
 //! catalogue, les icônes de rang — et non des copies : ce qu'il montre est
 //! ce que ki-chat dessine. Les images viennent du cache du catalogue sur
 //! le disque, s'il y en a ; sinon le texte tient leur place, comme hors
-//! ligne.
+//! ligne. `BANC_THEME=clair` les prend dans un autre thème.
 //!
 //! Chaque scène pose la page dans une colonne de la largeur donnée, sur
 //! une fenêtre assez haute pour la montrer entière.
@@ -29,7 +29,7 @@ pub(crate) fn demande() -> Option<PathBuf> {
 
 pub(crate) fn lancer(dossier: PathBuf) -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size(FENETRE).with_title("Banc VALORANT"),
+        viewport: ki_ui::banc::hors_ecran(egui::ViewportBuilder::default().with_inner_size(FENETRE).with_title("Banc VALORANT")),
         persist_window: false,
         ..Default::default()
     };
@@ -38,6 +38,7 @@ pub(crate) fn lancer(dossier: PathBuf) -> eframe::Result {
         options,
         Box::new(|cc| {
             theme::install(&cc.egui_ctx);
+            ki_ui::banc::poser_le_theme(&cc.egui_ctx);
             Ok(Box::new(Banc::new(dossier)))
         }),
     )

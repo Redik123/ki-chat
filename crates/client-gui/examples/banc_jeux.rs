@@ -37,12 +37,16 @@ const LARGE: [f32; 2] = [1060.0, 760.0];
 const ETROIT: [f32; 2] = [430.0, 760.0];
 
 fn main() -> eframe::Result {
+    let mut fenetre = egui::ViewportBuilder::default()
+        .with_inner_size(LARGE)
+        .with_title("Banc des jeux")
+        // Jamais devant ce qu'on est en train de faire.
+        .with_active(false);
+    if std::env::var_os("BANC_CAPTURE").is_some() {
+        fenetre = ki_ui::banc::hors_ecran(fenetre);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size(LARGE)
-            .with_title("Banc des jeux")
-            // Jamais devant ce qu'on est en train de faire.
-            .with_active(false),
+        viewport: fenetre,
         persist_window: false,
         ..Default::default()
     };
@@ -51,6 +55,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             ki_ui::style::installer(&cc.egui_ctx);
+            ki_ui::banc::poser_le_theme(&cc.egui_ctx);
             let debut = std::env::var("BANC_SCENE").unwrap_or_default();
             let scenes: Vec<Scene> = scenes(&cc.egui_ctx).into_iter().filter(|s| s.nom.starts_with(&debut)).collect();
             let mut banc = Banc {

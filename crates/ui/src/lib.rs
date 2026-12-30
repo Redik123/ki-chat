@@ -33,10 +33,13 @@
 //!   chaud (Sombre, Clair, Noël, Nouvel an).
 //! - [`mouvement`] : « Réduire les animations » — [`mouvement::reduit`],
 //!   à demander avant tout ce qui bouge pour faire joli.
+//! - [`banc`] : ce qu'il faut aux bancs d'images pour se photographier dans
+//!   n'importe quel thème, sans gêner.
 //!
 //! egui reste dessous : tout ce qui n'a pas besoin de ki-ui continue de
 //! s'écrire en egui ordinaire, et ki-ui s'y mêle sans rien imposer.
 
+pub mod banc;
 pub mod composants;
 pub mod emoji;
 pub mod fenetre;

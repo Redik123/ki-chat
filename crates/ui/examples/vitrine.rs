@@ -6,7 +6,7 @@
 //!
 //! `VITRINE_CAPTURE=dossier` : la vitrine se photographie page par page
 //! (`vitrine-1.png`, `vitrine-2.png`…) puis se ferme — de quoi voir un
-//! changement sans ouvrir la fenêtre soi-même. `VITRINE_THEME=clair` (ou
+//! changement sans ouvrir la fenêtre soi-même. `BANC_THEME=clair` (ou
 //! `clair/violet`, `noel`, `nouvel-an`) la montre dans un autre thème.
 
 use eframe::egui::{self, vec2, Color32, CornerRadius, RichText, Sense};
@@ -23,7 +23,7 @@ fn main() -> eframe::Result {
     let mut fenetre = egui::ViewportBuilder::default().with_inner_size([1100.0, 860.0]).with_title("Vitrine ki-ui");
     if std::env::var_os("VITRINE_CAPTURE").is_some() {
         // Personne ne regarde : loin des écrans, sans prendre le clavier.
-        fenetre = fenetre.with_position([-12000.0, -12000.0]).with_taskbar(false).with_active(false);
+        fenetre = ki_ui::banc::hors_ecran(fenetre);
     }
     let options = eframe::NativeOptions {
         viewport: fenetre,
@@ -34,11 +34,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             ki_ui::style::installer(&cc.egui_ctx);
-            if let Ok(voulu) = std::env::var("VITRINE_THEME") {
-                let (theme, accent) = voulu.split_once('/').unwrap_or((&voulu, ""));
-                let palette = ki_ui::theme::Theme::depuis(theme).palette(ki_ui::theme::Accent::depuis(accent));
-                ki_ui::theme::poser(&cc.egui_ctx, &palette);
-            }
+            ki_ui::banc::poser_le_theme(&cc.egui_ctx);
             let capture = std::env::var_os("VITRINE_CAPTURE").map(|d| Capture {
                 dossier: d.into(),
                 page: 0,
