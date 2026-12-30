@@ -6,7 +6,7 @@
 //! `BANC_CAPTURE=dossier` : le banc photographie chaque scène, à sa taille,
 //! dans un fichier à son nom, loin des écrans, puis se ferme. Sans capture,
 //! Espace passe à la suivante. `BANC_SCENE=début` : seulement les scènes dont
-//! le nom commence ainsi.
+//! le nom commence ainsi. `BANC_THEME=clair` (`noel`, `nouvel-an`) : le thème.
 
 #[allow(dead_code)]
 #[path = "../src/scene_vocale.rs"]
@@ -29,7 +29,7 @@ fn main() -> eframe::Result {
     let mut fenetre = egui::ViewportBuilder::default().with_inner_size(LARGE).with_title("Banc de la scène").with_active(false);
     if capture.is_some() {
         // Personne ne la regarde : elle ne se pose devant rien.
-        fenetre = fenetre.with_position([-20_000.0, -20_000.0]).with_taskbar(false);
+        fenetre = ki_ui::banc::hors_ecran(fenetre);
     }
     let options = eframe::NativeOptions { viewport: fenetre, persist_window: false, ..Default::default() };
     eframe::run_native(
@@ -37,6 +37,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             ki_ui::style::installer(&cc.egui_ctx);
+            ki_ui::banc::poser_le_theme(&cc.egui_ctx);
             let debut = std::env::var("BANC_SCENE").unwrap_or_default();
             let scenes = scenes(&cc.egui_ctx).into_iter().filter(|s| s.nom.starts_with(&debut)).collect();
             let mut banc = Banc { scenes, n: 0, images: 0, demandee: false, capture, scene: Scene::default() };
@@ -126,10 +127,10 @@ fn scenes(ctx: &egui::Context) -> Vec<Cas> {
     let mut dix = cinq.clone();
     dix.extend([
         parle(personne(6, "Le Capitaine Hippolyte de la Tour"), 0.08),
-        Personne { genre: Genre::Invite, couleur: couleur::INVITE, ..personne(7, "Marc (web)") },
+        Personne { genre: Genre::Invite, couleur: couleur::INVITE(), ..personne(7, "Marc (web)") },
         Personne { sourd: Coupure::Moderateur, micro: Coupure::Moderateur, ..personne(8, "Inès") },
         Personne { jeu: valo("non classé · Icebox · party 2/5", Some((3, 11))), ..personne(9, "Paul") },
-        parle(Personne { genre: Genre::Bot, couleur: couleur::ACCENT, volume: 0.35, ..personne(10, "Musique") }, 0.18),
+        parle(Personne { genre: Genre::Bot, couleur: couleur::ACCENT(), volume: 0.35, ..personne(10, "Musique") }, 0.18),
     ]);
     let avec_streams = |mut qui: Vec<Personne>| {
         qui[1] = diffuse(qui[1].clone(), Some(&ecran), 3);
@@ -184,7 +185,8 @@ impl Banc {
     fn poser(&mut self, ctx: &egui::Context) {
         (self.images, self.demandee) = (0, false);
         let Some(cas) = self.scenes.get(self.n) else { return };
-        self.scene = Scene { anime: !cas.fige, ..Scene::default() };
+        self.scene = Scene::default();
+        self.scene.anime = !cas.fige;
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(cas.taille.into()));
     }
 }
@@ -222,7 +224,7 @@ impl eframe::App for Banc {
         }
         self.scene.suivre(&personnes, dt);
         let sortie = egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(couleur::BG_DEEP).inner_margin(marge::egale(espace::L)))
+            .frame(egui::Frame::NONE.fill(couleur::BG_DEEP()).inner_margin(marge::egale(espace::L)))
             .show(ui, |ui| {
                 if !cas.mosaique {
                     return self.scene.grille(ui, &personnes);
@@ -230,9 +232,9 @@ impl eframe::App for Banc {
                 let place = ui.available_rect_before_wrap();
                 let bas = place.bottom() - Scene::HAUTEUR_BANDE;
                 let haut = egui::Rect::from_min_max(place.min, egui::pos2(place.right(), bas - espace::L));
-                ui.painter().rect_filled(haut, 8.0, couleur::BG_RAISED);
-                ui::glow(ui.painter(), haut.center(), 200.0, couleur::translucide(couleur::INFO, 30));
-                ui.painter().text(haut.center(), egui::Align2::CENTER_CENTER, "la mosaïque des streams", egui::FontId::proportional(14.0), couleur::TEXT_DIM);
+                ui.painter().rect_filled(haut, 8.0, couleur::BG_RAISED());
+                ui::glow(ui.painter(), haut.center(), 200.0, couleur::translucide(couleur::INFO(), 30));
+                ui.painter().text(haut.center(), egui::Align2::CENTER_CENTER, "la mosaïque des streams", egui::FontId::proportional(14.0), couleur::TEXT_DIM());
                 let bande = egui::Rect::from_min_max(egui::pos2(place.left(), bas), place.max);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(bande), |ui| self.scene.bande(ui, &personnes)).inner
             })

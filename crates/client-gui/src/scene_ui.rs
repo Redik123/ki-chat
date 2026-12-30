@@ -63,7 +63,7 @@ impl KiApp {
         let bouton = if ui.available_width() >= 420.0 {
             ui::Bouton::new("Voir le vocal").icone(Icon::Volume).taille(ui::Taille::S).teinte(Ton::Accent).bulle(bulle)
         } else {
-            ui::Bouton::icone_seule(Icon::Volume).cote(24.0).couleur(theme::ACCENT).bulle(bulle)
+            ui::Bouton::icone_seule(Icon::Volume).cote(24.0).couleur(theme::ACCENT()).bulle(bulle)
         };
         if bouton.show(ui).clicked() {
             self.ouvrir_la_scene();
@@ -77,22 +77,22 @@ impl KiApp {
         self.fil_en_bas = false;
         let personnes = self.personnes_du_vocal(salon, voice);
         // Le seul endroit qui décide si la scène bouge.
-        self.scene.anime = ui.style().animation_time > 0.0;
+        self.scene.anime = !ki_ui::mouvement::reduit();
         let dt = ui.input(|i| i.unstable_dt);
         self.scene.suivre(&personnes, dt);
 
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BG_BASE())).show(ui, |ui| {
             egui::Panel::top("scene_tete")
-                .frame(egui::Frame::NONE.fill(theme::BG_BASE).inner_margin(marge::symetrique(espace::XL, espace::L)))
+                .frame(egui::Frame::NONE.fill(theme::BG_BASE()).inner_margin(marge::symetrique(espace::XL, espace::L)))
                 .show(ui, |ui| self.tete_de_la_scene(ui, salon, personnes.len()));
             // Le bot joue ici : ses commandes, comme au-dessus du fil.
             if self.musique.etat.salon == Some(salon) {
                 egui::Panel::top("scene_musique")
-                    .frame(egui::Frame::NONE.fill(theme::BG_RAISED).inner_margin(marge::symetrique(espace::XL, espace::M)))
+                    .frame(egui::Frame::NONE.fill(theme::BG_RAISED()).inner_margin(marge::symetrique(espace::XL, espace::M)))
                     .show(ui, |ui| self.bandeau_musique(ui));
             }
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(theme::BG_DEEP).inner_margin(marge::egale(espace::L)))
+                .frame(egui::Frame::NONE.fill(theme::BG_DEEP()).inner_margin(marge::egale(espace::L)))
                 .show(ui, |ui| self.corps_de_la_scene(ui, &personnes));
         });
     }
@@ -101,7 +101,7 @@ impl KiApp {
         let nom = self.session.channels.iter().find(|c| c.id == salon).map(|c| c.name.clone()).unwrap_or_default();
         ui.horizontal(|ui| {
             self.bouton_de_colonne(ui, Colonne::Salons);
-            ui::glyph(ui, Icon::Volume, 17.0, theme::ACCENT);
+            ui::glyph(ui, Icon::Volume, 17.0, theme::ACCENT());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 self.bouton_de_colonne(ui, Colonne::Membres);
                 // Ce qui s'écrit pendant ce temps : le nombre, sur le retour.
@@ -208,7 +208,7 @@ impl KiApp {
         Personne {
             id: m.user_id,
             nom: ki_protocol::safe_display(&m.username, 32),
-            couleur: if genre == Genre::Bot { theme::ACCENT } else { couleur_de_membre(m) },
+            couleur: if genre == Genre::Bot { theme::ACCENT() } else { couleur_de_membre(m) },
             photo: self.avatar_of(m.user_id).cloned(),
             genre,
             moi,

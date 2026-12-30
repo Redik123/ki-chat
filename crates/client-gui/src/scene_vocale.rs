@@ -302,7 +302,7 @@ impl Scene {
     }
 
     fn tuile(&self, ui: &mut Ui, rect: Rect, p: &Personne, seul: bool, sortie: &mut Sortie) {
-        let id = ui.id().with(("tuile", p.id));
+        let id = ui.scope_id().with(("tuile", p.id));
         let zone = ui.interact(rect, id, Sense::click());
         zone.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &p.nom));
         if !ui.is_rect_visible(rect) {
@@ -313,7 +313,7 @@ impl Scene {
         // La souris est sur la tuile, ou sur l'un de ses boutons.
         let survol = ui.rect_contains_pointer(rect);
         let coins = CornerRadius::same(rayon::XL);
-        ui.painter().rect_filled(rect, coins, if survol { c::BG_RAISED } else { c::BG_BASE });
+        ui.painter().rect_filled(rect, coins, if survol { c::BG_RAISED() } else { c::BG_BASE() });
 
         let avatar = match &p.stream {
             Some(s) if rect.width() >= TUILE_ECRAN.x && rect.height() >= TUILE_ECRAN.y => {
@@ -323,7 +323,7 @@ impl Scene {
         };
 
         // Le bord s'éclaire avec la voix.
-        let bord = c::melanger(c::BORDER_SOFT, c::SPEAK, 0.55 * voix.niveau);
+        let bord = c::melanger(c::BORDER_SOFT(), c::SPEAK(), 0.55 * voix.niveau);
         ui.painter().rect_stroke(rect, coins, Stroke::new(1.0_f32, bord), StrokeKind::Inside);
         let zone = match sortie.dessus.take().filter(|r| r.secondary_clicked()) {
             Some(r) => zone.union(r),
@@ -366,7 +366,7 @@ fn tuile_simple(ui: &mut Ui, rect: Rect, p: &Personne, voix: Voix, survol: bool,
     if seul && grande {
         silhouettes(&peintre, centre, r, rect);
     }
-    avatar(&peintre, centre, r, p, voix, if survol { c::BG_RAISED } else { c::BG_BASE });
+    avatar(&peintre, centre, r, p, voix, if survol { c::BG_RAISED() } else { c::BG_BASE() });
 
     let y = centre.y + r + ecart;
     let nom_y = y + corps * 0.6;
@@ -380,13 +380,13 @@ fn tuile_simple(ui: &mut Ui, rect: Rect, p: &Personne, voix: Voix, survol: bool,
             en_direct(ui, &peintre, rect.min + vec2(espace::M, espace::M), s.spectateurs);
         } else {
             let ou = Rect::from_min_size(rect.min + vec2(espace::M, espace::M), Vec2::splat(16.0));
-            icones::draw(&peintre, ou, Icon::Screen, c::DANGER);
+            icones::draw(&peintre, ou, Icon::Screen, c::DANGER());
         }
         if !p.moi {
             let coin = Rect::from_min_size(pos2(rect.right() - 30.0 - espace::XS, rect.top() + espace::XS), Vec2::splat(30.0));
             let bulle = if s.regarde { "Arrêter de regarder" } else { "Regarder son écran" };
             let bouton = ui::Bouton::icone_seule(if s.regarde { Icon::Close } else { Icon::Play });
-            let bouton = bouton.cote(28.0).couleur(c::ACCENT).bulle(bulle);
+            let bouton = bouton.cote(28.0).couleur(c::ACCENT()).bulle(bulle);
             if ui.scope_builder(egui::UiBuilder::new().max_rect(coin), |ui| bouton.show(ui)).inner.clicked() {
                 sortie.actions.push(Action::Regarder(p.id));
             }
@@ -419,7 +419,7 @@ fn tuile_qui_diffuse(
 
     // --- L'écran ---
     let coins = CornerRadius::same(rayon::L);
-    peintre.rect_filled(ecran, coins, c::BG_DEEP);
+    peintre.rect_filled(ecran, coins, c::BG_DEEP());
     match &s.apercu {
         Some(image) => {
             // Un écran plus large ou plus haut que 16/9 se montre entier.
@@ -430,13 +430,13 @@ fn tuile_qui_diffuse(
         }
         None => ecran_sans_image(&peintre, ecran, p.couleur),
     }
-    peintre.rect_stroke(ecran, coins, Stroke::new(1.0_f32, c::BORDER), StrokeKind::Inside);
+    peintre.rect_stroke(ecran, coins, Stroke::new(1.0_f32, c::BORDER()), StrokeKind::Inside);
     en_direct(ui, &peintre, ecran.min + vec2(espace::M, espace::M), s.spectateurs);
     if p.moi {
         let y = ecran.bottom() - espace::L - texte::COURANT * 0.5;
         if s.apercu.is_none() {
-            let g = une_ligne(ui, "tu diffuses ton écran", FontId::proportional(texte::COURANT), c::TEXT_DIM, ecran.width() - 2.0 * marge);
-            peintre.galley(pos2(ecran.center().x - g.size().x * 0.5, y - g.size().y * 0.5), g, c::TEXT_DIM);
+            let g = une_ligne(ui, "tu diffuses ton écran", FontId::proportional(texte::COURANT), c::TEXT_DIM(), ecran.width() - 2.0 * marge);
+            peintre.galley(pos2(ecran.center().x - g.size().x * 0.5, y - g.size().y * 0.5), g, c::TEXT_DIM());
         }
     } else {
         // Sur une image, le bouton se range dans le coin : on doit la voir.
@@ -459,7 +459,7 @@ fn tuile_qui_diffuse(
     // --- Qui ---
     let r = 16.0;
     let centre = pos2(ecran.left() + r * 1.45, ecran.bottom() + marge + LIGNE * 0.5);
-    avatar(&peintre, centre, r, p, voix, if survol { c::BG_RAISED } else { c::BG_BASE });
+    avatar(&peintre, centre, r, p, voix, if survol { c::BG_RAISED() } else { c::BG_BASE() });
     let gauche = centre.x + r * 1.45 + espace::S;
     let largeur = ecran.right() - gauche - espace::XS;
     nom_a_gauche(ui, &peintre, pos2(gauche, centre.y - 9.0), p, texte::CORPS, largeur);
@@ -494,8 +494,8 @@ fn avatar(p: &Painter, centre: Pos2, r: f32, qui: &Personne, voix: Voix, fond: C
     ui::glow(p, centre, r * 2.7, c::translucide(qui.couleur, (16.0 + 26.0 * voix.niveau) as u8));
     if voix.niveau > 0.0 {
         let ampleur = r * ONDE * voix.niveau;
-        onde(p, centre, r, ampleur, voix.phase, c::translucide(c::SPEAK, 70));
-        onde(p, centre, r, ampleur * 0.62, 2.1 - voix.phase, c::translucide(c::SPEAK, 130));
+        onde(p, centre, r, ampleur, voix.phase, c::translucide(c::SPEAK(), 70));
+        onde(p, centre, r, ampleur * 0.62, 2.1 - voix.phase, c::translucide(c::SPEAK(), 130));
     }
 
     match (&qui.photo, qui.genre) {
@@ -503,7 +503,7 @@ fn avatar(p: &Painter, centre: Pos2, r: f32, qui: &Personne, voix: Voix, fond: C
             image_arrondie(p, Rect::from_center_size(centre, Vec2::splat(2.0 * r)), r.round() as u8, photo);
         }
         (_, genre) => {
-            p.circle_filled(centre, r, c::melanger(c::BG_RAISED, qui.couleur, 0.24));
+            p.circle_filled(centre, r, c::melanger(c::BG_RAISED(), qui.couleur, 0.24));
             let signe = match genre {
                 Genre::Bot => "♪".to_string(),
                 _ => qui.nom.chars().find(|c| c.is_alphanumeric()).map_or("?".into(), |c| c.to_uppercase().to_string()),
@@ -511,7 +511,7 @@ fn avatar(p: &Painter, centre: Pos2, r: f32, qui: &Personne, voix: Voix, fond: C
             p.text(centre, egui::Align2::CENTER_CENTER, signe, FontId::proportional(r * 0.95), qui.couleur);
         }
     }
-    let anneau = c::melanger(c::melanger(fond, qui.couleur, 0.45), c::SPEAK, (voix.niveau * 3.0).min(1.0));
+    let anneau = c::melanger(c::melanger(fond, qui.couleur, 0.45), c::SPEAK(), (voix.niveau * 3.0).min(1.0));
     p.circle_stroke(centre, r, Stroke::new(1.5 + 1.5 * (voix.niveau * 3.0).min(1.0), anneau));
 
     let (icone, coupure) = match (qui.sourd, qui.micro) {
@@ -519,11 +519,11 @@ fn avatar(p: &Painter, centre: Pos2, r: f32, qui: &Personne, voix: Voix, fond: C
         (Coupure::Non, micro) => (Icon::MicOff, micro),
         (sourd, _) => (Icon::HeadphonesOff, sourd),
     };
-    let teinte = if coupure == Coupure::Moderateur { c::WARN } else { c::DANGER };
+    let teinte = if coupure == Coupure::Moderateur { c::WARN() } else { c::DANGER() };
     let rp = (r * 0.3).clamp(8.0, 16.0);
     let ou = centre + Vec2::splat(r * 0.74);
     p.circle_filled(ou, rp + 2.5, fond);
-    p.circle_filled(ou, rp, c::melanger(c::BG_DEEP, teinte, 0.18));
+    p.circle_filled(ou, rp, c::melanger(c::BG_DEEP(), teinte, 0.18));
     icones::draw(p, Rect::from_center_size(ou, Vec2::splat(rp * 1.2)), icone, teinte);
 }
 
@@ -557,7 +557,7 @@ fn silhouettes(p: &Painter, centre: Pos2, r: f32, rect: Rect) {
         }
         for cote in [-1.0, 1.0] {
             let c0 = centre + vec2(cote * x, r * 0.12 * i);
-            let filet = c::melanger(c::BG_BASE, c::BORDER_STRONG, 0.75 / i);
+            let filet = c::melanger(c::BG_BASE(), c::BORDER_STRONG(), 0.75 / i);
             p.circle_stroke(c0, rs, Stroke::new(1.5_f32, filet));
             icones::draw(p, Rect::from_center_size(c0, Vec2::splat(rs * 0.95)), Icon::User, filet);
         }
@@ -570,7 +570,7 @@ fn ecran_sans_image(p: &Painter, rect: Rect, couleur: Color32) {
     ui::glow(&p, rect.center() - vec2(0.0, rect.height() * 0.1), rect.width() * 0.55, c::translucide(couleur, 34));
     let cote = (rect.height() * 0.34).clamp(28.0, 84.0);
     let ou = Rect::from_center_size(rect.center() - vec2(0.0, rect.height() * 0.1), Vec2::splat(cote));
-    icones::draw(&p, ou, Icon::Screen, c::melanger(c::BG_RAISED, couleur, 0.6));
+    icones::draw(&p, ou, Icon::Screen, c::melanger(c::BG_RAISED(), couleur, 0.6));
 }
 
 /// « EN DIRECT », et combien regardent.
@@ -579,10 +579,10 @@ fn en_direct(ui: &Ui, p: &Painter, coin: Pos2, spectateurs: usize) {
         0 => "EN DIRECT".to_string(),
         n => format!("EN DIRECT · {n}"),
     };
-    let g = une_ligne(ui, &mot, police::moyenne(ui.ctx(), texte::MINUSCULE), c::BG_DEEP, f32::INFINITY);
+    let g = une_ligne(ui, &mot, police::moyenne(ui.ctx(), texte::MINUSCULE), c::BG_DEEP(), f32::INFINITY);
     let cadre = Rect::from_min_size(coin, g.size() + vec2(2.0 * espace::S, espace::XS));
-    p.rect_filled(cadre, CornerRadius::same(rayon::S), c::DANGER);
-    p.galley(cadre.center() - g.size() * 0.5, g, c::BG_DEEP);
+    p.rect_filled(cadre, CornerRadius::same(rayon::S), c::DANGER());
+    p.galley(cadre.center() - g.size() * 0.5, g, c::BG_DEEP());
 }
 
 /// Ce qui suit le nom : « INVITÉ », « BOT », ou un téléphone.
@@ -612,13 +612,13 @@ fn poser_le_nom(p: &Painter, gauche: Pos2, qui: &Personne, g: Arc<Galley>) {
     p.galley(pos2(gauche.x, gauche.y - g.size().y * 0.5), g, qui.couleur);
     match qui.genre {
         Genre::Invite => {
-            ui::peindre_etiquette(p, apres, "INVITÉ", c::INVITE);
+            ui::peindre_etiquette(p, apres, "INVITÉ", c::INVITE());
         }
         Genre::Bot => {
-            ui::peindre_etiquette(p, apres, "BOT", c::ACCENT);
+            ui::peindre_etiquette(p, apres, "BOT", c::ACCENT());
         }
         Genre::Membre if qui.mobile => {
-            icones::draw(p, Rect::from_min_size(apres - vec2(0.0, 7.0), Vec2::splat(14.0)), Icon::Telephone, c::TEXT_DIM);
+            icones::draw(p, Rect::from_min_size(apres - vec2(0.0, 7.0), Vec2::splat(14.0)), Icon::Telephone, c::TEXT_DIM());
         }
         Genre::Membre => {}
     }
@@ -642,11 +642,11 @@ impl<'a> Detail<'a> {
             return Detail::Jeu(jeu);
         }
         match (p.sourd, p.micro) {
-            (Coupure::Moderateur, _) => Detail::Mot("rendu sourd par un modérateur", c::WARN),
-            (_, Coupure::Moderateur) => Detail::Mot("micro coupé par un modérateur", c::WARN),
-            (Coupure::Soi, _) => Detail::Mot("n'écoute pas", c::TEXT_FAINT),
-            (_, Coupure::Soi) => Detail::Mot("micro coupé", c::TEXT_FAINT),
-            _ if seul => Detail::Mot("personne d'autre ici pour l'instant", c::TEXT_FAINT),
+            (Coupure::Moderateur, _) => Detail::Mot("rendu sourd par un modérateur", c::WARN()),
+            (_, Coupure::Moderateur) => Detail::Mot("micro coupé par un modérateur", c::WARN()),
+            (Coupure::Soi, _) => Detail::Mot("n'écoute pas", c::TEXT_FAINT()),
+            (_, Coupure::Soi) => Detail::Mot("micro coupé", c::TEXT_FAINT()),
+            _ if seul => Detail::Mot("personne d'autre ici pour l'instant", c::TEXT_FAINT()),
             _ => Detail::Rien,
         }
     }
@@ -655,14 +655,14 @@ impl<'a> Detail<'a> {
         let (texte, couleur, score) = match self {
             Detail::Rien => return,
             Detail::Mot(mot, couleur) => (*mot, *couleur, None),
-            Detail::Jeu(jeu) => (jeu.ligne.as_str(), c::TEXT_DIM, jeu.score),
+            Detail::Jeu(jeu) => (jeu.ligne.as_str(), c::TEXT_DIM(), jeu.score),
         };
         // Le score d'abord : une ligne trop longue se coupe avant lui.
         let score = score.map(|(nous, eux)| {
             let teinte = match nous.cmp(&eux) {
-                std::cmp::Ordering::Greater => c::ACCENT,
-                std::cmp::Ordering::Less => c::DANGER,
-                std::cmp::Ordering::Equal => c::TEXT,
+                std::cmp::Ordering::Greater => c::ACCENT(),
+                std::cmp::Ordering::Less => c::DANGER(),
+                std::cmp::Ordering::Equal => c::TEXT(),
             };
             (une_ligne(ui, &format!("{nous} – {eux}"), police::moyenne(ui.ctx(), taille), teinte, largeur), teinte)
         });
@@ -688,21 +688,21 @@ fn volume(ui: &mut Ui, rect: Rect, p: &Personne, survol: bool, au_repos: bool, s
         return false;
     }
     const BOUTON: f32 = 6.0;
-    let id = ui.id().with(("volume", p.id));
+    let id = ui.scope_id().with(("volume", p.id));
     // Le clavier y arrive aussi, et un glisser peut sortir de la tuile.
     let tenu = ui.ctx().is_being_dragged(id) || ui.memory(|m| m.has_focus(id));
     let dit = format!("{:.0} %", p.volume * 100.0);
     let change = (p.volume - 1.0).abs() > 0.004;
-    let teinte = if change { c::TEXT } else { c::TEXT_DIM };
+    let teinte = if change { c::TEXT() } else { c::TEXT_DIM() };
     let icone = |centre: Pos2, couleur| icones::draw(ui.painter(), Rect::from_center_size(centre, Vec2::splat(14.0)), Icon::Volume, couleur);
     if !(survol || tenu) {
         // La piste reste joignable au clavier sans se montrer.
         ui.interact(rect, id, Sense::click_and_drag());
         if change && au_repos {
-            let g = une_ligne(ui, &dit, FontId::proportional(texte::PETIT), c::TEXT_DIM, rect.width());
+            let g = une_ligne(ui, &dit, FontId::proportional(texte::PETIT), c::TEXT_DIM(), rect.width());
             let gauche = rect.center().x - (g.size().x + 18.0) * 0.5;
-            icone(pos2(gauche + 7.0, rect.center().y), c::TEXT_FAINT);
-            ui.painter().galley(pos2(gauche + 18.0, rect.center().y - g.size().y * 0.5), g, c::TEXT_DIM);
+            icone(pos2(gauche + 7.0, rect.center().y), c::TEXT_FAINT());
+            ui.painter().galley(pos2(gauche + 18.0, rect.center().y - g.size().y * 0.5), g, c::TEXT_DIM());
         }
         return false;
     }
@@ -733,14 +733,14 @@ fn volume(ui: &mut Ui, rect: Rect, p: &Personne, survol: bool, au_repos: bool, s
     let x = |v: f32| gauche + (v / VOLUME_MAX).clamp(0.0, 1.0) * course;
     let piste = |a: f32, b: f32| Rect::from_min_max(pos2(a, y - 2.0), pos2(b, y + 2.0));
     let peintre = ui.painter();
-    peintre.rect_filled(piste(gauche, droite), CornerRadius::same(2), c::BG_ACTIVE);
-    peintre.rect_filled(piste(gauche, x(v)), CornerRadius::same(2), c::ACCENT);
+    peintre.rect_filled(piste(gauche, droite), CornerRadius::same(2), ki_ui::theme::creux());
+    peintre.rect_filled(piste(gauche, x(v)), CornerRadius::same(2), c::ACCENT());
     // Le repère des 100 %, où la piste accroche.
-    peintre.rect_filled(Rect::from_center_size(pos2(x(1.0), y), vec2(2.0, 8.0)), CornerRadius::ZERO, c::BORDER_STRONG);
+    peintre.rect_filled(Rect::from_center_size(pos2(x(1.0), y), vec2(2.0, 8.0)), CornerRadius::ZERO, c::BORDER_STRONG());
     if r.hovered() || tenu {
-        peintre.circle_filled(pos2(x(v), y), BOUTON + 4.0, c::translucide(c::ACCENT, 50));
+        peintre.circle_filled(pos2(x(v), y), BOUTON + 4.0, c::translucide(c::ACCENT(), 50));
     }
-    peintre.circle_filled(pos2(x(v), y), BOUTON, c::TEXT);
+    peintre.circle_filled(pos2(x(v), y), BOUTON, c::TEXT());
     peintre.galley(pos2(rect.right() - g.size().x, y - g.size().y * 0.5), g, teinte);
     let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("son volume, pour toi seul — double-clic : 100 %");
     sortie.dessus = Some(r);
@@ -766,7 +766,7 @@ mod tests {
         Personne {
             id,
             nom: format!("joueur {id}"),
-            couleur: c::INFO,
+            couleur: c::INFO(),
             photo: None,
             genre: Genre::Membre,
             moi: id == 1,
