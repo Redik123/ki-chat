@@ -77,7 +77,7 @@ pub(crate) enum RowAction {
 /// Logo + nom + accroche, centrés au pixel près, posés sur un halo.
 pub(crate) fn brand(ui: &mut egui::Ui) {
     let galley = ui.fonts_mut(|f| {
-        f.layout_no_wrap("ki-chat".into(), egui::FontId::proportional(38.0), ACCENT)
+        f.layout_no_wrap("ki-chat".into(), egui::FontId::proportional(38.0), ACCENT())
     });
     let mark = 56.0;
     let total = mark + 16.0 + galley.size().x;
@@ -90,7 +90,7 @@ pub(crate) fn brand(ui: &mut egui::Ui) {
         ui.painter(),
         rect.center(),
         300.0,
-        theme::alpha(ACCENT, 30),
+        theme::alpha(ACCENT(), 30),
     );
 
     icons::logo(
@@ -99,12 +99,12 @@ pub(crate) fn brand(ui: &mut egui::Ui) {
             egui::pos2(left, rect.center().y - mark / 2.0),
             Vec2::splat(mark),
         ),
-        ACCENT,
-        theme::BG_DEEP,
+        ACCENT(),
+        theme::BG_DEEP(),
     );
     let baseline = rect.center().y - galley.size().y / 2.0;
     ui.painter()
-        .galley(egui::pos2(left + mark + 15.0, baseline), galley, ACCENT);
+        .galley(egui::pos2(left + mark + 15.0, baseline), galley, ACCENT());
 
     ui.add_space(espace::S);
     ui.label(
@@ -143,17 +143,17 @@ pub(crate) fn server_row(
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let bg = if selected {
-            theme::mix(theme::BG_DEEP, ACCENT, 0.12)
+            theme::mix(theme::BG_DEEP(), ACCENT(), 0.12)
         } else if response.hovered() {
-            theme::mix(theme::BG_DEEP, theme::BG_HOVER, 0.75)
+            theme::mix(theme::BG_DEEP(), theme::BG_HOVER(), 0.75)
         } else {
-            theme::BG_DEEP
+            theme::BG_DEEP()
         };
         painter.rect(
             rect,
             egui::CornerRadius::same(rayon::XL),
             bg,
-            egui::Stroke::new(1.0_f32, if selected { ACCENT } else { theme::BORDER_SOFT }),
+            egui::Stroke::new(1.0_f32, if selected { ACCENT() } else { theme::BORDER_SOFT() }),
             egui::StrokeKind::Inside,
         );
         if selected {
@@ -161,7 +161,7 @@ pub(crate) fn server_row(
                 egui::pos2(rect.left() + 4.0, rect.center().y - 11.0),
                 Vec2::new(3.0, 22.0),
             );
-            painter.rect_filled(bar, egui::CornerRadius::same(rayon::S), ACCENT);
+            painter.rect_filled(bar, egui::CornerRadius::same(rayon::S), ACCENT());
         }
 
         let badge = egui::Rect::from_min_size(
@@ -174,7 +174,7 @@ pub(crate) fn server_row(
         // répéter en dessous.
         let text_left = badge.right() + 11.0;
         let named = server.has_label();
-        let title_color = if selected { ACCENT } else { TEXT };
+        let title_color = if selected { ACCENT() } else { TEXT() };
         if named {
             painter.text(
                 egui::pos2(text_left, rect.center().y - 8.0),
@@ -193,7 +193,7 @@ pub(crate) fn server_row(
                 egui::Align2::LEFT_CENTER,
                 address,
                 egui::FontId::proportional(texte::PETIT),
-                TEXT_FAINT,
+                TEXT_FAINT(),
             );
         } else {
             painter.text(
@@ -214,9 +214,9 @@ pub(crate) fn server_row(
                 let (bars, color) = quality(ping_ms);
                 (format!("{ping_ms} ms"), color, Some(bars), true)
             }
-            servers::Reach::Offline => ("injoignable".to_string(), DANGER, Some(0), false),
-            servers::Reach::Probing => ("test…".to_string(), TEXT_FAINT, None, false),
-            servers::Reach::Unknown => ("non testé".to_string(), TEXT_FAINT, None, false),
+            servers::Reach::Offline => ("injoignable".to_string(), DANGER(), Some(0), false),
+            servers::Reach::Probing => ("test…".to_string(), TEXT_FAINT(), None, false),
+            servers::Reach::Unknown => ("non testé".to_string(), TEXT_FAINT(), None, false),
         };
         let font = if numeric {
             egui::FontId::monospace(texte::PETIT)
@@ -233,7 +233,7 @@ pub(crate) fn server_row(
             Vec2::splat(14.0),
         );
         match bars {
-            Some(lit) => icons::signal(painter, marker, lit, color, theme::BORDER),
+            Some(lit) => icons::signal(painter, marker, lit, color, theme::BORDER()),
             None => ui::spinner(painter, marker.center(), 5.0, ui.input(|i| i.time), color),
         }
 
@@ -243,13 +243,13 @@ pub(crate) fn server_row(
         if response.hovered() || edit.hovered() || selected {
             if edit.hovered() {
                 let bg = if edit.is_pointer_button_down_on() {
-                    theme::BG_ACTIVE
+                    theme::BG_ACTIVE()
                 } else {
-                    theme::BG_HOVER
+                    theme::BG_HOVER()
                 };
                 painter.rect_filled(edit_rect, egui::CornerRadius::same(rayon::L), bg);
             }
-            let fg = if edit.hovered() { TEXT } else { TEXT_FAINT };
+            let fg = if edit.hovered() { TEXT() } else { TEXT_FAINT() };
             icons::draw(painter, edit_rect.shrink(EDIT * 0.24), Icon::Pencil, fg);
         }
     }
@@ -267,10 +267,10 @@ pub(crate) fn server_row(
 /// Nombre de barres allumées et couleur, pour un ping donné.
 pub(crate) fn quality(ping_ms: u32) -> (u8, Color32) {
     match ping_ms {
-        0..=29 => (4, SPEAK),
-        30..=79 => (3, ACCENT),
-        80..=149 => (2, WARN),
-        _ => (1, TEXT_DIM),
+        0..=29 => (4, SPEAK()),
+        30..=79 => (3, ACCENT()),
+        80..=149 => (2, WARN()),
+        _ => (1, TEXT_DIM()),
     }
 }
 
@@ -307,7 +307,7 @@ impl KiApp {
         let mut go = false;
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(theme::BG_DEEP))
+            .frame(egui::Frame::NONE.fill(theme::BG_DEEP()))
             .show(ui, |ui| {
                 const CARD: f32 = 420.0;
                 ui.vertical_centered(|ui| {
@@ -412,7 +412,7 @@ impl KiApp {
                     ui.add_space(espace::XL);
                     ui.label(
                         RichText::new(concat!("ki-chat ", env!("CARGO_PKG_VERSION")))
-                            .color(TEXT_FAINT)
+                            .color(TEXT_FAINT())
                             .size(texte::PETIT),
                     );
                 });
@@ -433,7 +433,7 @@ impl KiApp {
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui::Bouton::icone_seule(Icon::Plus).cote(26.0).couleur(ACCENT).bulle("Ajouter un serveur").show(ui)
+                if ui::Bouton::icone_seule(Icon::Plus).cote(26.0).couleur(ACCENT()).bulle("Ajouter un serveur").show(ui)
                     .clicked()
                 {
                     self.lanceur.draft = Some(ServerDraft::new());
@@ -452,7 +452,7 @@ impl KiApp {
             let mut add = false;
             ui.add_space(espace::M);
             ui.vertical_centered(|ui| {
-                ui::glyph(ui, Icon::Server, 30.0, theme::BORDER);
+                ui::glyph(ui, Icon::Server, 30.0, theme::BORDER());
                 ui.add_space(espace::M);
                 ui.label(
                     Texte::Corps.riche_ton(ui, Ton::Discret, "Aucun serveur enregistré"),
@@ -562,7 +562,7 @@ impl KiApp {
                 f.layout_no_wrap(
                     "ENREGISTRÉ".into(),
                     egui::FontId::proportional(texte::MINUSCULE),
-                    theme::alpha(ACCENT, 190),
+                    theme::alpha(ACCENT(), 190),
                 )
             });
             let rect = field.rect;
@@ -572,7 +572,7 @@ impl KiApp {
                     rect.center().y - galley.size().y / 2.0,
                 ),
                 galley,
-                ACCENT,
+                ACCENT(),
             );
         }
         ui.add_space(espace::L);

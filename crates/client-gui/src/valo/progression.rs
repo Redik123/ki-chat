@@ -178,9 +178,9 @@ fn mmr_par_acte(fiche: &FicheValorant) -> BTreeMap<&str, EstimationMmr> {
 /// rang affiché.
 fn position_de(e: &EstimationMmr) -> (&'static str, Color32) {
     match e.position {
-        PositionMmr::AuDessus => ("au-dessus", SPEAK),
-        PositionMmr::AuNiveau => ("au niveau", TEXT_DIM),
-        PositionMmr::EnDessous => ("en dessous", DANGER),
+        PositionMmr::AuDessus => ("au-dessus", SPEAK()),
+        PositionMmr::AuNiveau => ("au niveau", TEXT_DIM()),
+        PositionMmr::EnDessous => ("en dessous", DANGER()),
     }
 }
 
@@ -255,7 +255,7 @@ fn les_actes_en_detail(ui: &mut Ui, vue: &Vue) {
             let s = lignes[i];
             match colonne {
                 Col::Acte => {
-                    cellule(ui, &s.saison, TEXT_DIM);
+                    cellule(ui, &s.saison, TEXT_DIM());
                 }
                 Col::Fin => {
                     ui.spacing_mut().item_spacing.x = espace::XS;
@@ -264,12 +264,12 @@ fn les_actes_en_detail(ui: &mut Ui, vue: &Vue) {
                     }
                     ui.label(RichText::new(nom_de_rang(s.tier_fin)).color(graphes::couleur_de_rang(s.tier_fin)).size(texte::PETIT));
                     if s.tier_fin >= 3 {
-                        cellule(ui, format!("{} RR", s.rr_fin), TEXT_DIM);
+                        cellule(ui, format!("{} RR", s.rr_fin), TEXT_DIM());
                     }
                 }
                 Col::Victoires => {
                     let pct = (s.parties > 0).then(|| f32::from(s.victoires) * 100.0 / f32::from(s.parties));
-                    cellule(ui, format!("{} / {} · {}", s.victoires, s.parties, opt_pct(pct)), TEXT);
+                    cellule(ui, format!("{} / {} · {}", s.victoires, s.parties, opt_pct(pct)), TEXT());
                 }
                 Col::Mmr => match mmr.get(s.saison.as_str()) {
                     Some(e) => {
@@ -278,7 +278,7 @@ fn les_actes_en_detail(ui: &mut Ui, vue: &Vue) {
                             .on_hover_text(format!("sur {} de l'acte", pluriel(u32::from(e.points), "classé")));
                     }
                     None => {
-                        cellule(ui, TIRET, TEXT_FAINT).on_hover_text("trois victoires et trois défaites classées de l'acte au moins");
+                        cellule(ui, TIRET, TEXT_FAINT()).on_hover_text("trois victoires et trois défaites classées de l'acte au moins");
                     }
                 },
             }
@@ -296,8 +296,8 @@ fn mmr_aujourd_hui(ui: &mut Ui, vue: &Vue) {
         let (ou, teinte) = position_de(&e);
         let tuiles = [
             TuileDeChiffre("Position", ou.to_string(), "du rang affiché".to_string(), Some(teinte)),
-            TuileDeChiffre("Par victoire", format!("+{}", opt_entier(Some(e.gain_moyen))), pluriel(u32::from(e.victoires), "victoire"), Some(SPEAK)),
-            TuileDeChiffre("Par défaite", format!("−{}", opt_entier(Some(e.perte_moyenne))), pluriel(u32::from(e.defaites), "défaite"), Some(DANGER)),
+            TuileDeChiffre("Par victoire", format!("+{}", opt_entier(Some(e.gain_moyen))), pluriel(u32::from(e.victoires), "victoire"), Some(SPEAK())),
+            TuileDeChiffre("Par défaite", format!("−{}", opt_entier(Some(e.perte_moyenne))), pluriel(u32::from(e.defaites), "défaite"), Some(DANGER())),
             TuileDeChiffre("Écart", format!("{:+}", (e.gain_moyen - e.perte_moyenne).round() as i32), "gain moins perte, en RR".to_string(), None),
         ];
         let reponse = ui.scope(|ui| tuiles_ui(ui, &tuiles)).response;
@@ -320,7 +320,7 @@ fn mon_temps_de_jeu(ui: &mut Ui, journal: &Journal<'_>, demandes: &mut Vec<Deman
             }
             let Some(jours) = journal.jours else {
                 demandes.push(Demande::MonJournal);
-                ui.label(RichText::new("demande au serveur…").color(TEXT_DIM));
+                ui.label(RichText::new("demande au serveur…").color(TEXT_DIM()));
                 return;
             };
             if jours.is_empty() {
@@ -353,7 +353,7 @@ fn temps_de_jeu_ui(ui: &mut Ui, t: &TempsDeJeu) {
 
     // Les semaines en barres, un mode par couleur ; au-delà des quatre
     // plus joués, les autres ensemble.
-    let couleur = |k: usize| if k < MODES_EN_COULEUR { theme::SERIES[k] } else { TEXT_FAINT };
+    let couleur = |k: usize| if k < MODES_EN_COULEUR { theme::SERIES()[k] } else { TEXT_FAINT() };
     let barres: Vec<graphes::BarreEmpilee> = t
         .semaines
         .iter()
@@ -386,7 +386,7 @@ fn temps_de_jeu_ui(ui: &mut Ui, t: &TempsDeJeu) {
             legende(ui, couleur(k), &nom_du_mode(file), *secondes);
         }
         if autres > 0 {
-            legende(ui, TEXT_FAINT, "les autres modes", autres);
+            legende(ui, TEXT_FAINT(), "les autres modes", autres);
         }
     });
 
@@ -400,8 +400,8 @@ fn temps_de_jeu_ui(ui: &mut Ui, t: &TempsDeJeu) {
             ui.allocate_ui_with_layout(Vec2::new(150.0, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.label(Texte::Libelle.riche_ton(ui, Ton::Neutre, nom_du_compte(compte)));
             });
-            graphes::jauge(ui, *secondes as f32 / total as f32, None, 160.0, ACCENT);
-            ui.label(RichText::new(heures_minutes(*secondes)).font(police::moyenne(ui.ctx(), texte::COURANT)).color(TEXT));
+            graphes::jauge(ui, *secondes as f32 / total as f32, None, 160.0, ACCENT());
+            ui.label(RichText::new(heures_minutes(*secondes)).font(police::moyenne(ui.ctx(), texte::COURANT)).color(TEXT()));
             ui::hint(ui, pluriel(*parties, "partie"));
         });
     }

@@ -223,8 +223,7 @@ Le travail existe sur des branches locales, ni versées ni poussées :
 
 - **Les pages « Audio » et « Voix et effets » refaites**, avec un
   assistant de premier réglage.
-- **Apparence** : typographie, thème clair et thème à fort contraste,
-  couleur d'accent, densité, « Réduire les animations ».
+- **Apparence** : typographie, thème à fort contraste, densité.
 - **Le demi-écran, la fin** : voir à 480 points les fenêtres
   d'administration, des cartes, de la carte tactique et de Claude ; les
   jetons `PAGE_ETROITE` et `PAGE_REFERENCE` (`ui-base`) ne servent nulle

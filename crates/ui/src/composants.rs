@@ -232,17 +232,23 @@ impl<'a> Bouton<'a> {
             let pressed = response.is_pointer_button_down_on() && cliquable;
 
             let (bg, border, fg) = match self.variante {
-                // Bouton principal : fond plein qui s'éclaircit au survol.
+                // Bouton principal : fond plein, plus présent au survol.
+                // Grisé dans un thème clair, son encre blanche se perdait dans
+                // le vert délavé : il prend une teinte et l'encre d'accent.
+                Variante::Principal if !enabled && crate::theme::est_clair() => {
+                    let c = theme::ACCENT();
+                    (theme::translucide(c, 70), Stroke::NONE, theme::melanger(c, theme::TEXT_DIM(), 0.5))
+                }
                 Variante::Principal => {
-                    let c = theme::ACCENT;
+                    let c = theme::ACCENT();
                     let base = if pressed {
                         theme::melanger(c, Color32::BLACK, 0.18)
                     } else if hovered {
-                        theme::melanger(c, Color32::WHITE, 0.12)
+                        crate::theme::appuyer(c, 0.12)
                     } else {
                         c
                     };
-                    (base, Stroke::NONE, theme::BG_DEEP)
+                    (base, Stroke::NONE, theme::BG_DEEP())
                 }
                 Variante::Teinte(ton) => {
                     let c = ton.couleur();
@@ -260,18 +266,24 @@ impl<'a> Bouton<'a> {
                 }
                 Variante::Surface => {
                     let bg = if pressed {
-                        theme::BG_ACTIVE
+                        theme::BG_ACTIVE()
                     } else if hovered {
-                        theme::BG_HOVER
+                        theme::BG_HOVER()
                     } else {
-                        theme::BG_RAISED
+                        theme::BG_RAISED()
                     };
-                    let edge = if hovered { theme::melanger(theme::BORDER, theme::ACCENT, 0.3) } else { theme::BORDER };
-                    (bg, Stroke::new(1.0_f32, edge), if hovered { theme::TEXT } else { theme::TEXT_DIM })
+                    let edge = if hovered { theme::melanger(theme::BORDER(), theme::ACCENT(), 0.3) } else { theme::BORDER() };
+                    (bg, Stroke::new(1.0_f32, edge), if hovered { theme::TEXT() } else { theme::TEXT_DIM() })
                 }
             };
 
-            let alpha = if enabled { 1.0 } else { 0.45 };
+            let alpha = match (enabled, crate::theme::est_clair()) {
+                (true, _) => 1.0,
+                // En clair, estomper deux fois (egui le fait déjà dans un `Ui`
+                // désactivé) ne laissait rien à lire.
+                (false, true) => if self.actif { 1.0 } else { 0.7 },
+                (false, false) => 0.45,
+            };
             let painter = ui.painter();
             painter.rect(
                 rect,
@@ -285,7 +297,7 @@ impl<'a> Bouton<'a> {
                 painter.rect_stroke(
                     rect.expand(2.0),
                     CornerRadius::same(rayon::L + 2),
-                    Stroke::new(1.5_f32, theme::ACCENT),
+                    Stroke::new(1.5_f32, theme::ACCENT()),
                     StrokeKind::Outside,
                 );
             }
@@ -344,9 +356,9 @@ impl<'a> Bouton<'a> {
             // peint : on n'estompe ici que le bouton désactivé lui-même.
             let alpha = if self.actif { 1.0 } else { 0.45 };
             let bg = if pressed {
-                theme::BG_ACTIVE
+                theme::BG_ACTIVE()
             } else if hovered {
-                theme::BG_HOVER
+                theme::BG_HOVER()
             } else if let Some(c) = self.couleur {
                 theme::translucide(c, 28)
             } else {
@@ -359,11 +371,11 @@ impl<'a> Bouton<'a> {
                 ui.painter().rect_stroke(
                     rect.expand(2.0),
                     CornerRadius::same(rayon::L + 2),
-                    Stroke::new(1.5_f32, theme::ACCENT),
+                    Stroke::new(1.5_f32, theme::ACCENT()),
                     StrokeKind::Outside,
                 );
             }
-            let fg = self.couleur.unwrap_or(if hovered { theme::TEXT } else { theme::TEXT_DIM }).gamma_multiply(alpha);
+            let fg = self.couleur.unwrap_or(if hovered { theme::TEXT() } else { theme::TEXT_DIM() }).gamma_multiply(alpha);
             if self.en_charge {
                 let temps = ui.input(|i| i.time);
                 spinner(ui.painter(), rect.center(), cote * 0.22, temps, fg);
@@ -419,7 +431,7 @@ pub fn paint_avatar(
             Stroke::new(1.0_f32, theme::translucide(color, 90)),
         );
     } else {
-        p.circle_filled(center, inner, theme::melanger(theme::BG_RAISED, color, 0.22));
+        p.circle_filled(center, inner, theme::melanger(theme::BG_RAISED(), color, 0.22));
         p.circle_stroke(
             center,
             inner - 0.5,
@@ -443,7 +455,7 @@ pub fn paint_avatar(
     // L'anneau vient en dernier : peint avant la photo, le détourage de
     // celle-ci le recouvrait, et seuls les monogrammes s'allumaient.
     if speaking {
-        p.circle_stroke(center, radius - 1.0, Stroke::new(2.0_f32, theme::SPEAK));
+        p.circle_stroke(center, radius - 1.0, Stroke::new(2.0_f32, theme::SPEAK()));
     }
 }
 
@@ -495,7 +507,7 @@ pub fn paint_server_badge(
     p.rect(
         square,
         radius,
-        theme::melanger(theme::BG_RAISED, color, 0.20),
+        theme::melanger(theme::BG_RAISED(), color, 0.20),
         Stroke::new(1.0_f32, theme::translucide(color, 110)),
         StrokeKind::Inside,
     );
@@ -562,7 +574,7 @@ pub struct Avatar<'a> {
 impl<'a> Avatar<'a> {
     /// `nom` donne l'initiale et la couleur ; `taille` est le diamètre.
     pub fn new(nom: &'a str, taille: f32) -> Self {
-        Self { nom, taille, parle: false, photo: None, fond: theme::BG_RAISED }
+        Self { nom, taille, parle: false, photo: None, fond: theme::BG_RAISED() }
     }
 
     /// L'anneau vert de qui est en train de parler.
@@ -608,7 +620,7 @@ pub fn meter(ui: &mut Ui, level: f32, size: Vec2, color: Color32) -> Response {
 
 pub fn paint_meter(p: &Painter, rect: Rect, level: f32, color: Color32) {
     let radius = CornerRadius::same((rect.height() / 2.0).round().clamp(0.0, 255.0) as u8);
-    p.rect_filled(rect, radius, theme::BG_DEEP);
+    p.rect_filled(rect, radius, crate::theme::creux());
     let level = level.clamp(0.0, 1.0);
     if level > 0.001 {
         let w = (rect.width() * level).max(rect.height());
@@ -635,7 +647,7 @@ pub fn meter_with_threshold(
                     egui::pos2(x, rect.top() - 2.0),
                     egui::pos2(x, rect.bottom() + 2.0),
                 ],
-                Stroke::new(1.5_f32, theme::WARN),
+                Stroke::new(1.5_f32, theme::WARN()),
             );
         }
     }
@@ -660,7 +672,7 @@ pub fn group_title(ui: &mut Ui, icon: Icon, text: &str) {
     ui.add_space(espace::XXS);
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(15.0), Sense::hover());
-        icons::draw(ui.painter(), rect, icon, theme::ACCENT);
+        icons::draw(ui.painter(), rect, icon, theme::ACCENT());
         ui.label(Texte::TitreSection.riche(ui, text));
     });
     ui.add_space(espace::S);
@@ -671,7 +683,7 @@ pub fn hairline(ui: &mut Ui) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
     ui.painter()
-        .rect_filled(rect, CornerRadius::ZERO, theme::BORDER_SOFT);
+        .rect_filled(rect, CornerRadius::ZERO, theme::BORDER_SOFT());
 }
 
 /// Petite étiquette au-dessus d'un champ de saisie.
@@ -738,7 +750,7 @@ fn peindre_bandeau(ui: &mut Ui, tone: Ton, text: &str, closable: bool) -> bool {
 pub fn rappel(ui: &mut Ui, texte_rappel: &str, bulle: &str) -> bool {
     let mut ferme = false;
     egui::Frame::NONE
-        .fill(theme::BG_RAISED)
+        .fill(theme::BG_RAISED())
         .corner_radius(CornerRadius::same(rayon::L))
         .inner_margin(marge::symetrique(espace::L, espace::XS))
         .show(ui, |ui| {
@@ -777,15 +789,15 @@ pub fn section(
     add: impl FnOnce(&mut Ui),
 ) {
     egui::Frame::NONE
-        .fill(theme::BG_RAISED)
-        .stroke(Stroke::new(1.0_f32, theme::BORDER_SOFT))
+        .fill(theme::BG_RAISED())
+        .stroke(Stroke::new(1.0_f32, theme::BORDER_SOFT()))
         .corner_radius(CornerRadius::same(rayon::XL))
         .inner_margin(marge::symetrique(espace::XL, espace::XL))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                icons::draw(ui.painter(), rect, icon, theme::ACCENT);
+                icons::draw(ui.painter(), rect, icon, theme::ACCENT());
                 ui.add_space(espace::XXS);
                 ui.label(Texte::TitreSection.riche(ui, titre));
             });
@@ -844,7 +856,7 @@ pub fn segmente<T: PartialEq + Copy>(ui: &mut Ui, valeur: &mut T, choix: &[(T, &
     let font = FontId::proportional(texte::COURANT);
     let textes: Vec<_> = choix
         .iter()
-        .map(|(_, l)| ui.fonts_mut(|f| f.layout_no_wrap((*l).to_owned(), font.clone(), theme::TEXT)))
+        .map(|(_, l)| ui.fonts_mut(|f| f.layout_no_wrap((*l).to_owned(), font.clone(), theme::TEXT())))
         .collect();
     let pad = 12.0;
     let tailles: Vec<f32> = textes.iter().map(|g| g.size().x + 2.0 * pad).collect();
@@ -868,7 +880,7 @@ pub fn segmente<T: PartialEq + Copy>(ui: &mut Ui, valeur: &mut T, choix: &[(T, &
     if !ui.is_rect_visible(rect) {
         return false;
     }
-    ui.painter().rect_filled(rect, CornerRadius::same(rayon::L), theme::BG_DEEP);
+    ui.painter().rect_filled(rect, CornerRadius::same(rayon::L), theme::BG_DEEP());
     let mut x = rect.left() + 3.0;
     for (i, ((v, _), galley)) in choix.iter().zip(textes).enumerate() {
         let seg = Rect::from_min_size(
@@ -888,14 +900,14 @@ pub fn segmente<T: PartialEq + Copy>(ui: &mut Ui, valeur: &mut T, choix: &[(T, &
             painter.rect(
                 seg,
                 CornerRadius::same(rayon::L),
-                theme::BG_ACTIVE,
-                Stroke::new(1.0_f32, theme::translucide(theme::ACCENT, 90)),
+                theme::BG_ACTIVE(),
+                Stroke::new(1.0_f32, theme::translucide(theme::ACCENT(), 90)),
                 StrokeKind::Inside,
             );
         } else if reponse.hovered() {
-            painter.rect_filled(seg, CornerRadius::same(rayon::L), theme::BG_HOVER);
+            painter.rect_filled(seg, CornerRadius::same(rayon::L), theme::BG_HOVER());
         }
-        let couleur = if actif { theme::TEXT } else { theme::TEXT_DIM };
+        let couleur = if actif { theme::TEXT() } else { theme::TEXT_DIM() };
         painter.galley_with_override_text_color(seg.center() - galley.size() / 2.0, galley, couleur);
     }
     change
@@ -910,7 +922,7 @@ pub fn pastilles<T: PartialEq + Copy>(ui: &mut Ui, valeur: &mut T, choix: &[(T, 
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(espace::S);
         for (v, libelle) in choix {
-            let galley = ui.fonts_mut(|f| f.layout_no_wrap((*libelle).to_owned(), font.clone(), theme::TEXT));
+            let galley = ui.fonts_mut(|f| f.layout_no_wrap((*libelle).to_owned(), font.clone(), theme::TEXT()));
             let (rect, reponse) =
                 ui.allocate_exact_size(Vec2::new(galley.size().x + 24.0, 28.0), Sense::click());
             if reponse.clicked() && *valeur != *v {
@@ -923,15 +935,15 @@ pub fn pastilles<T: PartialEq + Copy>(ui: &mut Ui, valeur: &mut T, choix: &[(T, 
                 painter.rect(
                     rect,
                     CornerRadius::same(rayon::L),
-                    theme::BG_ACTIVE,
-                    Stroke::new(1.0_f32, theme::translucide(theme::ACCENT, 90)),
+                    theme::BG_ACTIVE(),
+                    Stroke::new(1.0_f32, theme::translucide(theme::ACCENT(), 90)),
                     StrokeKind::Inside,
                 );
             } else {
-                let fond = if reponse.hovered() { theme::BG_HOVER } else { theme::BG_DEEP };
+                let fond = if reponse.hovered() { theme::BG_HOVER() } else { theme::BG_DEEP() };
                 painter.rect_filled(rect, CornerRadius::same(rayon::L), fond);
             }
-            let couleur = if actif { theme::TEXT } else { theme::TEXT_DIM };
+            let couleur = if actif { theme::TEXT() } else { theme::TEXT_DIM() };
             painter.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, couleur);
         }
     });
@@ -959,22 +971,22 @@ pub fn onglets<T: PartialEq + Copy>(ui: &mut Ui, valeur: &mut T, choix: &[(T, &s
 /// un bouton « + » au bout, ou un effet à chaque clic. Rend sa réponse.
 pub fn onglet(ui: &mut Ui, ouvert: bool, libelle: &str) -> Response {
     let galley =
-        ui.fonts_mut(|f| f.layout_no_wrap(libelle.to_owned(), FontId::proportional(texte::CORPS), theme::TEXT));
+        ui.fonts_mut(|f| f.layout_no_wrap(libelle.to_owned(), FontId::proportional(texte::CORPS), theme::TEXT()));
     let taille = Vec2::new(galley.size().x + 2.0 * espace::M, 30.0);
     let (rect, reponse) = ui.allocate_exact_size(taille, Sense::click());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         if reponse.hovered() && !ouvert {
-            painter.rect_filled(rect, CornerRadius::same(rayon::M), theme::BG_HOVER);
+            painter.rect_filled(rect, CornerRadius::same(rayon::M), theme::BG_HOVER());
         }
-        let couleur = if ouvert || reponse.hovered() { theme::TEXT } else { theme::TEXT_DIM };
+        let couleur = if ouvert || reponse.hovered() { theme::TEXT() } else { theme::TEXT_DIM() };
         painter.galley_with_override_text_color(rect.center() - galley.size() / 2.0, galley, couleur);
         if ouvert {
             let souligne = Rect::from_min_max(
                 egui::pos2(rect.left() + espace::S, rect.bottom() - 2.0),
                 egui::pos2(rect.right() - espace::S, rect.bottom()),
             );
-            painter.rect_filled(souligne, CornerRadius::same(1), theme::ACCENT);
+            painter.rect_filled(souligne, CornerRadius::same(1), theme::ACCENT());
         }
     }
     reponse.widget_info(|| {
@@ -1002,21 +1014,21 @@ pub fn interrupteur(ui: &mut Ui, on: &mut bool, libelle: &str) -> Response {
             if ui.is_rect_visible(rect) {
                 let t = ui.ctx().animate_bool_responsive(r.id, *on);
                 let rayon = rect.height() / 2.0;
-                let fond = theme::melanger(theme::BG_DEEP, theme::ACCENT, t);
+                let fond = theme::melanger(theme::BG_DEEP(), theme::ACCENT(), t);
                 let bord = if r.hovered() || texte.hovered() {
-                    theme::BORDER_STRONG
+                    theme::BORDER_STRONG()
                 } else {
-                    theme::BORDER
+                    theme::BORDER()
                 };
                 ui.painter().rect(
                     rect,
                     CornerRadius::same(rayon as u8),
                     fond,
-                    Stroke::new(1.0_f32, theme::melanger(bord, theme::ACCENT, t)),
+                    Stroke::new(1.0_f32, theme::melanger(bord, theme::ACCENT(), t)),
                     StrokeKind::Inside,
                 );
                 let x = egui::lerp((rect.left() + rayon)..=(rect.right() - rayon), t);
-                let bouton = if *on { theme::BG_DEEP } else { theme::TEXT_DIM };
+                let bouton = if *on { theme::BG_DEEP() } else { theme::TEXT_DIM() };
                 ui.painter().circle_filled(egui::pos2(x, rect.center().y), rayon - 4.0, bouton);
             }
             r
@@ -1031,16 +1043,20 @@ pub fn interrupteur(ui: &mut Ui, on: &mut bool, libelle: &str) -> Response {
 /// Carte : surface en relief pour regrouper des contrôles.
 pub fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     let response = egui::Frame::NONE
-        .fill(theme::BG_RAISED)
-        .stroke(Stroke::new(1.0_f32, theme::BORDER))
+        .fill(theme::BG_RAISED())
+        .stroke(Stroke::new(1.0_f32, theme::BORDER()))
         .corner_radius(CornerRadius::same(rayon::XL))
         .inner_margin(marge::egale(espace::XL))
-        .shadow(crate::jetons::ombre::DOUCE)
+        .shadow(crate::jetons::ombre::DOUCE())
         .show(ui, |ui| add(ui))
         .response;
 
     // Filet clair sur l'arête haute : la carte accroche la lumière et se
     // détache du fond sans avoir à forcer la bordure.
+    // En clair, elle est déjà blanche : rien à accrocher.
+    if crate::theme::est_clair() {
+        return;
+    }
     let rect = response.rect;
     ui.painter().line_segment(
         [
@@ -1100,7 +1116,7 @@ pub fn etiquette(ui: &mut Ui, mot: &str, fond: Color32) -> Response {
         .inner_margin(marge::symetrique(espace::XS, 1.0))
         .show(ui, |ui| {
             ui.add(
-                egui::Label::new(Texte::Minuscule.gras(ui, mot).color(theme::BG_DEEP))
+                egui::Label::new(Texte::Minuscule.gras(ui, mot).color(theme::BG_DEEP()))
                     .selectable(false),
             );
         })
@@ -1110,7 +1126,7 @@ pub fn etiquette(ui: &mut Ui, mot: &str, fond: Color32) -> Response {
 /// La même étiquette, peinte, pour les rangées dessinées au pinceau.
 /// `gauche` : le milieu de son bord gauche. Rend la place qu'elle a prise.
 pub fn peindre_etiquette(painter: &Painter, gauche: egui::Pos2, mot: &str, fond: Color32) -> Rect {
-    let galley = painter.layout_no_wrap(mot.to_owned(), FontId::proportional(texte::MINUSCULE), theme::BG_DEEP);
+    let galley = painter.layout_no_wrap(mot.to_owned(), FontId::proportional(texte::MINUSCULE), theme::BG_DEEP());
     let rect = Rect::from_min_size(
         egui::pos2(gauche.x, gauche.y - 7.0),
         Vec2::new(galley.size().x + 2.0 * espace::XS, 14.0),
@@ -1119,7 +1135,7 @@ pub fn peindre_etiquette(painter: &Painter, gauche: egui::Pos2, mot: &str, fond:
     painter.galley(
         egui::pos2(rect.left() + espace::XS, rect.center().y - galley.size().y / 2.0),
         galley,
-        theme::BG_DEEP,
+        theme::BG_DEEP(),
     );
     rect
 }
@@ -1193,7 +1209,7 @@ pub fn signal_badge(ui: &mut Ui, lit: u8, text: &str, color: Color32) -> Respons
             egui::pos2(rect.left(), rect.center().y - bars / 2.0),
             Vec2::splat(bars),
         );
-        icons::signal(painter, box_, lit, color, theme::BORDER);
+        icons::signal(painter, box_, lit, color, theme::BORDER());
         let y = rect.center().y - galley.size().y / 2.0;
         painter.galley(egui::pos2(rect.left() + bars + 4.0, y), galley, color);
     }
@@ -1216,7 +1232,7 @@ fn champ_dessine<'a>(text: &'a mut String, hint: &str, password: bool) -> egui::
         .password(password)
         .hint_text(hint)
         .margin(marge::symetrique(espace::L, espace::M))
-        .background_color(theme::BG_DEEP)
+        .background_color(theme::BG_DEEP())
         .desired_width(f32::INFINITY)
 }
 
@@ -1229,8 +1245,8 @@ fn champ_dessine<'a>(text: &'a mut String, hint: &str, password: bool) -> egui::
 /// aligner beaucoup.
 pub fn surface<R>(ui: &mut Ui, contenu: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
     egui::Frame::NONE
-        .fill(theme::BG_RAISED)
-        .stroke(Stroke::new(1.0_f32, theme::BORDER_SOFT))
+        .fill(theme::BG_RAISED())
+        .stroke(Stroke::new(1.0_f32, theme::BORDER_SOFT()))
         .corner_radius(CornerRadius::same(rayon::XL))
         .inner_margin(marge::egale(espace::L))
         .show(ui, contenu)
@@ -1263,11 +1279,11 @@ impl Ecart {
     /// à plat.
     pub fn couleur(&self) -> Color32 {
         if self.valeur.abs() < f32::EPSILON || !self.valeur.is_finite() {
-            theme::TEXT_FAINT
+            theme::TEXT_FAINT()
         } else if (self.valeur > 0.0) == self.hausse_bonne {
-            theme::ACCENT
+            theme::ACCENT()
         } else {
-            theme::DANGER
+            theme::DANGER()
         }
     }
 }
@@ -1291,7 +1307,7 @@ pub struct Kpi<'a> {
 
 impl<'a> Kpi<'a> {
     pub fn new(intitule: &'a str, valeur: impl Into<String>) -> Self {
-        Self { intitule, valeur: valeur.into(), couleur: theme::TEXT, ecart: None, precision: None, serie: &[], jauge: None }
+        Self { intitule, valeur: valeur.into(), couleur: theme::TEXT(), ecart: None, precision: None, serie: &[], jauge: None }
     }
 
     /// La couleur de la valeur (un rang, un résultat).
@@ -1333,17 +1349,17 @@ impl<'a> Kpi<'a> {
             return reponse;
         }
         let p = ui.painter_at(rect);
-        p.rect(rect, CornerRadius::same(rayon::XL), theme::BG_RAISED, Stroke::new(1.0_f32, theme::BORDER_SOFT), StrokeKind::Inside);
+        p.rect(rect, CornerRadius::same(rayon::XL), theme::BG_RAISED(), Stroke::new(1.0_f32, theme::BORDER_SOFT()), StrokeKind::Inside);
         let dedans = rect.shrink(espace::L);
         if let Some((part, repere, couleur)) = self.jauge {
             let fond = Rect::from_min_max(egui::pos2(dedans.left(), dedans.bottom() - 4.0), dedans.right_bottom());
-            p.rect_filled(fond, CornerRadius::same(2), theme::BG_ACTIVE);
+            p.rect_filled(fond, CornerRadius::same(2), theme::BG_ACTIVE());
             let part = if part.is_finite() { part.clamp(0.0, 1.0) } else { 0.0 };
             let plein = Rect::from_min_max(fond.min, egui::pos2(fond.left() + fond.width() * part, fond.bottom()));
             p.rect_filled(plein, CornerRadius::same(2), couleur);
             if let Some(r) = repere.filter(|r| r.is_finite()) {
                 let x = fond.left() + fond.width() * r.clamp(0.0, 1.0);
-                p.line_segment([egui::pos2(x, fond.top() - 3.0), egui::pos2(x, fond.bottom() + 3.0)], Stroke::new(2.0_f32, theme::TEXT));
+                p.line_segment([egui::pos2(x, fond.top() - 3.0), egui::pos2(x, fond.bottom() + 3.0)], Stroke::new(2.0_f32, theme::TEXT()));
             }
         } else if self.serie.len() >= 2 {
             // Sous l'écart et la précision, au ras de la tuile.
@@ -1354,7 +1370,7 @@ impl<'a> Kpi<'a> {
             Align2::LEFT_TOP,
             self.intitule.to_uppercase(),
             FontId::proportional(texte::MINUSCULE),
-            theme::TEXT_FAINT,
+            theme::TEXT_FAINT(),
         );
         let valeur = p.text(
             dedans.left_top() + Vec2::new(0.0, 15.0),
@@ -1382,7 +1398,7 @@ impl<'a> Kpi<'a> {
             x = r.right() + espace::S;
         }
         if let Some(precision) = self.precision {
-            p.text(egui::pos2(x, y), Align2::LEFT_TOP, precision, FontId::proportional(texte::PETIT), theme::TEXT_FAINT);
+            p.text(egui::pos2(x, y), Align2::LEFT_TOP, precision, FontId::proportional(texte::PETIT), theme::TEXT_FAINT());
         }
         reponse
     }
@@ -1407,7 +1423,7 @@ fn courbe_discrete(p: &Painter, rect: Rect, serie: &[f32]) {
         .filter(|(_, v)| v.is_finite())
         .map(|(i, v)| egui::pos2(rect.left() + rect.width() * i as f32 / n, rect.bottom() - rect.height() * (v - min) / etendue))
         .collect();
-    p.add(egui::Shape::line(points, Stroke::new(1.5_f32, theme::translucide(theme::ACCENT, 90))));
+    p.add(egui::Shape::line(points, Stroke::new(1.5_f32, theme::translucide(theme::ACCENT(), 90))));
 }
 
 /// Combien de colonnes de `largeur_min` tiennent dans `largeur`, avec

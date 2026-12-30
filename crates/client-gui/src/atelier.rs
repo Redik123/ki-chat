@@ -586,7 +586,7 @@ impl Atelier {
                 {
                     let ui = &mut haut_ui;
                     ui.spacing_mut().item_spacing.x = espace::S;
-                    ui::glyph(ui, Icon::Pencil, 16.0, TEXT_DIM);
+                    ui::glyph(ui, Icon::Pencil, 16.0, TEXT_DIM());
                     ui.label(Texte::Corps.riche_ton(ui, Ton::Discret, "Atelier"));
                     ui.label(Texte::Corps.gras(ui, &p.nom));
                     if let Some((texte, _)) = &info {
@@ -1461,14 +1461,14 @@ fn peindre_apercu(ui: &mut egui::Ui, p: &mut Projet, zone: Rect) {
             zone.center(),
             12.0,
             ui.input(|i| i.time),
-            TEXT_FAINT,
+            TEXT_FAINT(),
         );
         painter.text(
             zone.center() + Vec2::new(0.0, 28.0),
             egui::Align2::CENTER_CENTER,
             "ouverture du clip…",
             egui::FontId::proportional(texte::CORPS),
-            TEXT_FAINT,
+            TEXT_FAINT(),
         );
         return;
     };
@@ -1559,7 +1559,7 @@ fn peindre_apercu(ui: &mut egui::Ui, p: &mut Projet, zone: Rect) {
     painter.rect_stroke(
         dest,
         CornerRadius::same(rayon::S),
-        egui::Stroke::new(1.0_f32, theme::BORDER_STRONG),
+        egui::Stroke::new(1.0_f32, theme::BORDER_STRONG()),
         egui::StrokeKind::Outside,
     );
 
@@ -1671,7 +1671,7 @@ fn peindre_bande(ui: &mut egui::Ui, p: &mut Projet, zone: Rect) {
     }
 
     // Les vignettes.
-    painter.rect_filled(bande, CornerRadius::same(rayon::S), theme::BG_DEEP);
+    painter.rect_filled(bande, CornerRadius::same(rayon::S), theme::BG_DEEP());
     if !p.textures_vignettes.is_empty() {
         let n = p.textures_vignettes.len() as f32;
         let largeur = bande.width() / n;
@@ -1708,7 +1708,7 @@ fn peindre_bande(ui: &mut egui::Ui, p: &mut Projet, zone: Rect) {
     painter.rect_stroke(
         Rect::from_min_max(egui::pos2(xd, bande.top()), egui::pos2(xf, bande.bottom())),
         CornerRadius::ZERO,
-        egui::Stroke::new(2.0_f32, ACCENT),
+        egui::Stroke::new(2.0_f32, ACCENT()),
         egui::StrokeKind::Inside,
     );
     // La tête de lecture.
@@ -1740,7 +1740,7 @@ fn peindre_bande(ui: &mut egui::Ui, p: &mut Projet, zone: Rect) {
         painter.rect_filled(
             rect.shrink2(Vec2::new(4.0, 0.0)),
             CornerRadius::same(rayon::S),
-            if actif { Color32::WHITE } else { ACCENT },
+            if actif { Color32::WHITE } else { ACCENT() },
         );
     }
     if rd.dragged() {

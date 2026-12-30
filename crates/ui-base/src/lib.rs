@@ -2,6 +2,8 @@
 //!
 //! - [`couleur`] : la palette de ki-chat — fonds, traits, textes, accent,
 //!   alertes, les huit teintes des pseudos —, en [`Couleur`] sRGB 8 bits ;
+//! - [`theme`] : les palettes entières (Sombre, Clair, Noël, Nouvel an),
+//!   pour une appli qui en change à chaud ;
 //! - [`espace`], [`rayon`], [`texte`] : les échelles des espacements, des
 //!   rayons d'angle et des tailles de texte, en points.
 //!
@@ -12,6 +14,8 @@
 //! Les nouveaux écrans s'en tiennent à ces valeurs ; les anciens y viennent
 //! à mesure qu'on les reprend. Une valeur qui manque se discute ici, pas
 //! au coin d'un écran.
+
+pub mod theme;
 
 /// Une couleur sRGB, huit bits par canal, alpha non prémultiplié.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -78,6 +82,13 @@ impl Couleur {
     pub fn contraste(self, autre: Self) -> f32 {
         let (a, b) = (self.luminance(), autre.luminance());
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// La distance entre deux couleurs, de 0 (les mêmes) à 441 (noir et
+    /// blanc) : de quoi vérifier que deux teintes ne se confondent pas.
+    pub fn ecart(self, autre: Self) -> f32 {
+        let d = |x: u8, y: u8| (f32::from(x) - f32::from(y)).powi(2);
+        (d(self.r, autre.r) + d(self.g, autre.g) + d(self.b, autre.b)).sqrt()
     }
 
     /// Cette couleur telle qu'elle se lira sur `fond` : inchangée si son
@@ -187,8 +198,14 @@ pub mod couleur {
     /// Une palette fermée de huit teintes : les pseudos se lisent dans le fil
     /// de discussion, mieux vaut peu de couleurs mais franchement distinctes.
     pub fn pour_pseudo(nom: &str) -> Couleur {
+        PSEUDOS[rang_pseudo(nom)]
+    }
+
+    /// Le rang, dans [`PSEUDOS`] ou dans les teintes d'un autre thème, de la
+    /// couleur d'un pseudo.
+    pub fn rang_pseudo(nom: &str) -> usize {
         let h = nom.bytes().fold(0u32, |a, b| a.wrapping_mul(31).wrapping_add(u32::from(b)));
-        PSEUDOS[(h % PSEUDOS.len() as u32) as usize]
+        (h % PSEUDOS.len() as u32) as usize
     }
 }
 

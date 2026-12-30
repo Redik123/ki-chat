@@ -43,7 +43,7 @@ fn sources() -> Sources {
             membre("Marc", egui::Color32::from_rgb(120, 220, 160), false, "hors ligne"),
             membre("Anne-Marie", egui::Color32::from_rgb(250, 190, 90), true, "en ligne"),
             membre("Pandora", egui::Color32::from_rgb(200, 150, 255), true, "en vocal"),
-            membre("Un pseudo très long qui remplit", c::TEXT, true, "en ligne"),
+            membre("Un pseudo très long qui remplit", c::TEXT(), true, "en ligne"),
         ],
         commandes: vec![
             suggestions::POKE,
@@ -56,8 +56,12 @@ fn sources() -> Sources {
 }
 
 fn main() -> eframe::Result {
+    let mut fenetre = egui::ViewportBuilder::default().with_inner_size([720.0, 460.0]);
+    if std::env::var_os("BANC_CAPTURE").is_some() {
+        fenetre = ki_ui::banc::hors_ecran(fenetre);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([720.0, 460.0]),
+        viewport: fenetre,
         persist_window: false,
         ..Default::default()
     };
@@ -66,6 +70,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             ki_ui::style::installer(&cc.egui_ctx);
+            ki_ui::banc::poser_le_theme(&cc.egui_ctx);
             let capture = std::env::var_os("BANC_CAPTURE").map(std::path::PathBuf::from);
             let texte = if capture.is_some() { SCENES[0].to_string() } else { String::new() };
             Ok(Box::new(Banc {
@@ -155,10 +160,10 @@ impl eframe::App for Banc {
         let mut curseur = None;
         let mut focus = false;
         let mut ancre = egui::Rect::NOTHING;
-        egui::Panel::bottom("saisie").frame(egui::Frame::NONE.fill(c::BG_BASE).inner_margin(marge::egale(espace::L))).show(ui, |ui| {
+        egui::Panel::bottom("saisie").frame(egui::Frame::NONE.fill(c::BG_BASE()).inner_margin(marge::egale(espace::L))).show(ui, |ui| {
             let cadre = egui::Frame::NONE
-                .fill(c::BG_RAISED)
-                .stroke(egui::Stroke::new(1.0_f32, c::BORDER))
+                .fill(c::BG_RAISED())
+                .stroke(egui::Stroke::new(1.0_f32, c::BORDER()))
                 .corner_radius(egui::CornerRadius::same(rayon::XL))
                 .inner_margin(marge::symetrique(espace::M, espace::S))
                 .show(ui, |ui| {
@@ -178,7 +183,7 @@ impl eframe::App for Banc {
                 });
             ancre = cadre.response.rect;
         });
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(c::BG_BASE)).show(ui, |_ui| {});
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(c::BG_BASE())).show(ui, |_ui| {});
         self.suggestions.actualiser(&ctx, &self.texte, curseur, focus, sources);
         self.suggestions.retenir_le_focus(&ctx, id());
         if let Some(choix) = self.suggestions.panneau(&ctx, ancre) {

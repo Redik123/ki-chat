@@ -183,7 +183,7 @@ pub fn panneau(ui: &mut Ui) -> Option<String> {
                             Align2::LEFT_CENTER,
                             *titre,
                             FontId::proportional(texte::PETIT),
-                            couleur::TEXT_DIM,
+                            couleur::TEXT_DIM(),
                         );
                     }
                     Ligne::Emoji(rangee, teinter) => {
@@ -212,26 +212,26 @@ pub fn panneau(ui: &mut Ui) -> Option<String> {
     if let Some(e) = etat.survol {
         let vignette = egui::Rect::from_min_size(pied.min, Vec2::splat(pied.height()));
         if !crate::emoji::peindre_vignette(ui.painter(), vignette.shrink(2.0), e.as_str()) {
-            ui.painter().text(vignette.center(), Align2::CENTER_CENTER, e.as_str(), FontId::proportional(22.0), couleur::TEXT);
+            ui.painter().text(vignette.center(), Align2::CENTER_CENTER, e.as_str(), FontId::proportional(22.0), couleur::TEXT());
         }
         let x = vignette.right() + espace::S;
         let nom = ki_emoji_noms::nom(e);
         let code = e.shortcode().map(|s| format!("  :{s}:")).unwrap_or_default();
         let mut job = egui::text::LayoutJob::default();
-        job.append(nom, 0.0, egui::TextFormat::simple(FontId::proportional(texte::COURANT), couleur::TEXT));
-        job.append(&code, 0.0, egui::TextFormat::simple(FontId::proportional(texte::PETIT), couleur::TEXT_FAINT));
+        job.append(nom, 0.0, egui::TextFormat::simple(FontId::proportional(texte::COURANT), couleur::TEXT()));
+        job.append(&code, 0.0, egui::TextFormat::simple(FontId::proportional(texte::PETIT), couleur::TEXT_FAINT()));
         job.wrap.max_width = pied.right() - x;
         job.wrap.max_rows = 1;
         let galley = ui.painter().layout_job(job);
         let y = pied.center().y - galley.size().y / 2.0;
-        ui.painter().galley(egui::pos2(x, y), galley, couleur::TEXT);
+        ui.painter().galley(egui::pos2(x, y), galley, couleur::TEXT());
     } else {
         ui.painter().text(
             pied.left_center(),
             Align2::LEFT_CENTER,
             "Survole un emoji pour voir son nom",
             FontId::proportional(texte::PETIT),
-            couleur::TEXT_FAINT,
+            couleur::TEXT_FAINT(),
         );
     }
 
@@ -259,10 +259,10 @@ fn case(ui: &mut Ui, emoji: &str) -> egui::Response {
     let (rect, reponse) = ui.allocate_exact_size(Vec2::splat(CASE), Sense::click());
     if ui.is_rect_visible(rect) {
         if reponse.hovered() {
-            ui.painter().rect_filled(rect.shrink(1.0), CornerRadius::same(rayon::M), couleur::BG_HOVER);
+            ui.painter().rect_filled(rect.shrink(1.0), CornerRadius::same(rayon::M), couleur::BG_HOVER());
         }
         if !crate::emoji::peindre_vignette(ui.painter(), rect.shrink(6.0), emoji) {
-            ui.painter().text(rect.center(), Align2::CENTER_CENTER, emoji, FontId::proportional(22.0), couleur::TEXT);
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, emoji, FontId::proportional(22.0), couleur::TEXT());
         }
     }
     reponse

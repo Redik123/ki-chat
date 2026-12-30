@@ -22,6 +22,10 @@ const PLAFONDS: [(&str, usize); 8] = [
     ("ui.button(", 13),
 ];
 
+/// Les dessins : une image faite de formes a ses propres couleurs, les mêmes
+/// dans tous les thèmes. Leurs couleurs, et elles seules, ne comptent pas.
+const DESSINS: [&str; 1] = ["voeux_carte.rs"];
+
 /// Les occurrences de `motif` dans les sources du client, commentaires
 /// exclus.
 fn compter(dossier: &Path, motif: &str) -> usize {
@@ -30,6 +34,8 @@ fn compter(dossier: &Path, motif: &str) -> usize {
         let chemin = entree.path();
         if chemin.is_dir() {
             n += compter(&chemin, motif);
+        } else if motif.starts_with("Color32") && DESSINS.iter().any(|d| chemin.ends_with(d)) {
+            continue;
         } else if chemin.extension().is_some_and(|e| e == "rs") {
             let texte = std::fs::read_to_string(&chemin).unwrap();
             n += texte

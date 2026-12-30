@@ -66,7 +66,7 @@ impl KiApp {
         egui::Panel::bottom("voice_bar")
             .frame(
                 egui::Frame::NONE
-                    .fill(theme::BG_SIDE)
+                    .fill(theme::BG_SIDE())
                     .inner_margin(marge::symetrique(espace::L, espace::M)),
             )
             .show(ui, |ui| {
@@ -140,13 +140,13 @@ impl KiApp {
                     // --- Micro : gros bouton d'état ---
                     let in_voice = self.session.voice_channel.is_some();
                     let (icon, tint, state, state_color) = if !in_voice {
-                        (Icon::MicOff, None, "Hors vocal", TEXT_FAINT)
+                        (Icon::MicOff, None, "Hors vocal", TEXT_FAINT())
                     } else if self.vocal.muted {
-                        (Icon::MicOff, Some(DANGER), "Micro coupé", DANGER)
+                        (Icon::MicOff, Some(DANGER()), "Micro coupé", DANGER())
                     } else if self.vocal.transmitting {
-                        (Icon::Mic, Some(SPEAK), "En émission", SPEAK)
+                        (Icon::Mic, Some(SPEAK()), "En émission", SPEAK())
                     } else {
-                        (Icon::Mic, None, "Micro prêt", TEXT_DIM)
+                        (Icon::Mic, None, "Micro prêt", TEXT_DIM())
                     };
                     let tip = if !in_voice {
                         "Rejoins un salon vocal pour parler"
@@ -164,7 +164,7 @@ impl KiApp {
                     // --- Sourd : plus rien n'entre, et le micro est coupé ---
                     if in_voice {
                         let (icon, tint, tip) = if self.vocal.sourd {
-                            (Icon::HeadphonesOff, Some(DANGER), "Retrouver l'écoute")
+                            (Icon::HeadphonesOff, Some(DANGER()), "Retrouver l'écoute")
                         } else {
                             (Icon::Headphones, None, "Se rendre sourd (coupe aussi le micro)")
                         };
@@ -176,11 +176,11 @@ impl KiApp {
                     // démarrer) au repos, l'arrêt en direct — en vocal
                     // seulement.
                     let (s_icon, s_tint, s_tip) = if self.diffusion.live.is_some() {
-                        (Icon::Screen, Some(DANGER), "Tu diffuses ton écran — clic pour arrêter")
+                        (Icon::Screen, Some(DANGER()), "Tu diffuses ton écran — clic pour arrêter")
                     } else if self.diffusion.attente.is_some() {
-                        (Icon::Screen, Some(WARN), "Diffusion en cours de démarrage…")
+                        (Icon::Screen, Some(WARN()), "Diffusion en cours de démarrage…")
                     } else if self.diffusion.ouverte {
-                        (Icon::Screen, Some(ACCENT), "Diffuser mon écran au salon")
+                        (Icon::Screen, Some(ACCENT()), "Diffuser mon écran au salon")
                     } else {
                         (Icon::Screen, None, "Diffuser mon écran au salon")
                     };
@@ -215,7 +215,7 @@ impl KiApp {
 
                     // Sortir du vocal sans quitter le serveur.
                     if in_voice
-                        && ui::Bouton::icone_seule(Icon::Logout).cote(30.0).couleur(DANGER).bulle("Quitter le vocal").show(ui)
+                        && ui::Bouton::icone_seule(Icon::Logout).cote(30.0).couleur(DANGER()).bulle("Quitter le vocal").show(ui)
                             .clicked()
                     {
                         self.leave_voice();
@@ -228,7 +228,7 @@ impl KiApp {
                     if !compacte {
                         egui::ComboBox::from_id_salt("mic_mode")
                             .width(150.0)
-                            .selected_text(RichText::new(self.audio.mode.label()).color(TEXT))
+                            .selected_text(RichText::new(self.audio.mode.label()).color(TEXT()))
                             .show_ui(ui, |ui| {
                                 for mode in [MicMode::Open, MicMode::Ptt, MicMode::Vad] {
                                     ui.selectable_value(&mut self.audio.mode, mode, mode.label());
@@ -241,7 +241,7 @@ impl KiApp {
                     if self.audio.mode == MicMode::Ptt && !compacte {
                         egui::ComboBox::from_id_salt("ptt_key")
                             .width(110.0)
-                            .selected_text(RichText::new(self.audio.ptt_key.label()).color(TEXT))
+                            .selected_text(RichText::new(self.audio.ptt_key.label()).color(TEXT()))
                             .show_ui(ui, |ui| {
                                 for key in PttKey::ALL {
                                     ui.selectable_value(&mut self.audio.ptt_key, key, key.label());
@@ -334,9 +334,9 @@ impl KiApp {
                     if ui.is_rect_visible(rect) {
                         let p = ui.painter();
                         if r.hovered() {
-                            p.rect_filled(rect, egui::CornerRadius::same(rayon::L), theme::BG_HOVER);
+                            p.rect_filled(rect, egui::CornerRadius::same(rayon::L), theme::BG_HOVER());
                         }
-                        let couleur = if rec { DANGER } else { TEXT_FAINT };
+                        let couleur = if rec { DANGER() } else { TEXT_FAINT() };
                         let pulse = if rec { 0.75 + 0.25 * (ui.input(|i| i.time) * 3.0).sin().abs() as f32 } else { 1.0 };
                         p.circle_filled(egui::pos2(rect.left() + 13.0, rect.center().y), 5.0 * pulse, couleur);
                         if !minuscule {
@@ -390,7 +390,7 @@ impl KiApp {
                         };
                         if let Some(texte) = sanction {
                             ui.add_space(espace::S);
-                            ui::glyph(ui, Icon::MicOff, 13.0, WARN);
+                            ui::glyph(ui, Icon::MicOff, 13.0, WARN());
                             ui.label(Texte::Libelle.riche_ton(ui, Ton::Alerte, texte)).on_hover_text(
                                 "ce n'est pas ton matériel : quelqu'un l'a décidé côté serveur",
                             );
@@ -425,9 +425,9 @@ impl KiApp {
                         if niveau != Barre::TresEtroite {
                             let level = (s.mic_peak * 3.0).min(1.0);
                             let color = if self.vocal.transmitting {
-                                SPEAK
+                                SPEAK()
                             } else {
-                                theme::BG_ACTIVE
+                                theme::BG_ACTIVE()
                             };
                             ui::meter(ui, level, Vec2::new(96.0, 7.0), color)
                                 .on_hover_text("niveau du micro");
@@ -436,12 +436,12 @@ impl KiApp {
                             ui::stat_row(
                                 ui,
                                 &[
-                                    (Icon::ArrowUp, compact(s.packets_sent), TEXT_FAINT),
-                                    (Icon::ArrowDown, compact(s.packets_received), TEXT_FAINT),
+                                    (Icon::ArrowUp, compact(s.packets_sent), TEXT_FAINT()),
+                                    (Icon::ArrowDown, compact(s.packets_received), TEXT_FAINT()),
                                     (
                                         Icon::Close,
                                         compact(s.packets_lost),
-                                        if s.packets_lost > 0 { WARN } else { TEXT_FAINT },
+                                        if s.packets_lost > 0 { WARN() } else { TEXT_FAINT() },
                                     ),
                                 ],
                                 11.0,
@@ -453,19 +453,19 @@ impl KiApp {
                         match voice.ping {
                             Some(ping) => {
                                 let (lit, color) = if ping < 30 {
-                                    (4, SPEAK)
+                                    (4, SPEAK())
                                 } else if ping < 80 {
-                                    (3, ACCENT)
+                                    (3, ACCENT())
                                 } else if ping < 150 {
-                                    (2, WARN)
+                                    (2, WARN())
                                 } else {
-                                    (1, DANGER)
+                                    (1, DANGER())
                                 };
                                 ui::signal_badge(ui, lit, &format!("{ping} ms"), color)
                                     .on_hover_text("ping (RTT QUIC)");
                             }
                             None => {
-                                ui::signal_badge(ui, 0, "— ms", TEXT_FAINT);
+                                ui::signal_badge(ui, 0, "— ms", TEXT_FAINT());
                             }
                         }
                         // La droite entière seulement : c'est elle qu'on

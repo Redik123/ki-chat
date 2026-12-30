@@ -223,7 +223,7 @@ impl KiApp {
                     .width(160.0)
                     .selected_text(
                         RichText::new(nom_actuel.clone().unwrap_or_else(|| "— non enregistré —".into()))
-                            .color(TEXT),
+                            .color(TEXT()),
                     )
                     .show_ui(ui, |ui| {
                         let mut choisi = None;
@@ -359,11 +359,11 @@ impl KiApp {
             // douce garde un gain proche de 1 et disait « ouverte ».
             let g = stats.porte_gain.clamp(0.0, 1.0);
             let (couleur, texte) = if !actif {
-                (TEXT_FAINT, "vocal inactif")
+                (TEXT_FAINT(), "vocal inactif")
             } else if stats.porte_ouverte {
-                (SPEAK, "ouverte")
+                (SPEAK(), "ouverte")
             } else {
-                (TEXT_DIM, "fermée")
+                (TEXT_DIM(), "fermée")
             };
             aiguille(ui, if actif { g } else { 0.0 }, couleur, texte);
         }
@@ -464,7 +464,7 @@ impl KiApp {
                 },
             );
             let r = -stats.reduction_deesser_db.min(0.0);
-            aiguille(ui, (r / 20.0).min(1.0), WARN, &format!("−{r:.1} dB"));
+            aiguille(ui, (r / 20.0).min(1.0), WARN(), &format!("−{r:.1} dB"));
         }
 
         // --- 5. Compresseur ---
@@ -571,7 +571,7 @@ impl KiApp {
                 *apply = true;
             }
             let red = -stats.reduction_compresseur_db.min(0.0);
-            let couleur = if red > 12.0 { DANGER } else if red > 6.0 { WARN } else { ACCENT };
+            let couleur = if red > 12.0 { DANGER() } else if red > 6.0 { WARN() } else { ACCENT() };
             aiguille(ui, (red / 24.0).min(1.0), couleur, &format!("−{red:.1} dB"));
         }
 

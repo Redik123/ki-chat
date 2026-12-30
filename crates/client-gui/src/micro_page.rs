@@ -93,23 +93,23 @@ impl KiApp {
 
         let sature = self.vocal.alerte_saturation.is_some_and(|t| t.elapsed() < ALERTE_SATURATION);
         let (micro, ton_micro) = if !voice.engine_up {
-            ("vocal inactif".to_string(), TEXT_DIM)
+            ("vocal inactif".to_string(), TEXT_DIM())
         } else if sature {
-            ("il sature".into(), DANGER)
+            ("il sature".into(), DANGER())
         } else {
             match etat.entree.as_ref().filter(|_| etat.disponible) {
-                Some(v) => (format!("gain {:.0} %", v.scalaire * 100.0), TEXT_DIM),
-                None => ("prêt".into(), TEXT_DIM),
+                Some(v) => (format!("gain {:.0} %", v.scalaire * 100.0), TEXT_DIM()),
+                None => ("prêt".into(), TEXT_DIM()),
             }
         };
         let (parole, ton_parole) = if coupe {
-            ("micro coupé", WARN)
+            ("micro coupé", WARN())
         } else if self.session.voice_channel.is_none() {
-            ("pas en vocal", TEXT_DIM)
+            ("pas en vocal", TEXT_DIM())
         } else if part {
-            ("ouvert", SPEAK)
+            ("ouvert", SPEAK())
         } else {
-            ("fermé", TEXT_DIM)
+            ("fermé", TEXT_DIM())
         };
         let nettoyage = match self.audio.noise_mode {
             ki_voice::NOISE_OFF => "bruit laissé tel quel",
@@ -126,13 +126,13 @@ impl KiApp {
         let etapes = [
             etape(EtapeMicro::Micro, "Ton micro", micro, ton_micro, 40.0),
             etape(EtapeMicro::Parole, "Prise de parole", parole.into(), ton_parole, 66.0),
-            etape(EtapeMicro::Nettoyage, "Nettoyage", nettoyage.into(), TEXT_DIM, 78.0),
-            etape(EtapeMicro::Autres, "Les autres", autres, TEXT_DIM, 62.0),
+            etape(EtapeMicro::Nettoyage, "Nettoyage", nettoyage.into(), TEXT_DIM(), 78.0),
+            etape(EtapeMicro::Autres, "Les autres", autres, TEXT_DIM(), 62.0),
         ];
         let brins = [
-            Brin::vers_la_droite(0, INFO, if coupe { 0.0 } else { niveau }),
-            Brin::vers_la_droite(1, INFO, envoi),
-            Brin::vers_la_droite(2, INFO, envoi),
+            Brin::vers_la_droite(0, INFO(), if coupe { 0.0 } else { niveau }),
+            Brin::vers_la_droite(1, INFO(), envoi),
+            Brin::vers_la_droite(2, INFO(), envoi),
         ];
         let temps = ui.input(|i| i.time) as f32;
         let (mode, touche, bruit) = (self.audio.mode, self.audio.ptt_key.label(), self.audio.noise_mode);
@@ -231,13 +231,13 @@ impl KiApp {
         };
         let crete_db = en_db(crete);
         let (couleur, mot) = if !voice.engine_up {
-            (theme::BG_ACTIVE, "vocal inactif".to_string())
+            (theme::BG_ACTIVE(), "vocal inactif".to_string())
         } else if crete >= 0.985 || voice.stats.micro_sature {
-            (DANGER, "saturé".into())
+            (DANGER(), "saturé".into())
         } else if crete < 0.001 {
-            (SPEAK, "silence".into())
+            (SPEAK(), "silence".into())
         } else {
-            (if crete_db > CIBLE_DB { WARN } else { SPEAK }, format!("{crete_db:+.0} dB"))
+            (if crete_db > CIBLE_DB { WARN() } else { SPEAK() }, format!("{crete_db:+.0} dB"))
         };
         ui.horizontal(|ui| {
             let largeur = (ui.available_width() - 90.0).max(100.0);
@@ -404,7 +404,7 @@ impl KiApp {
             ui.label(Texte::Corps.riche(ui, "Touche"));
             egui::ComboBox::from_id_salt("reglages_ptt_key")
                 .width(160.0)
-                .selected_text(RichText::new(self.audio.ptt_key.label()).color(TEXT))
+                .selected_text(RichText::new(self.audio.ptt_key.label()).color(TEXT()))
                 .show_ui(ui, |ui| {
                     for key in PttKey::ALL {
                         ui.selectable_value(&mut self.audio.ptt_key, key, key.label());
@@ -485,8 +485,8 @@ impl KiApp {
         ui.horizontal(|ui| {
             let ouvert = voice.engine_up && stats.vad_ouvert;
             let largeur = (ui.available_width() - 60.0).max(100.0);
-            ui::meter_with_threshold(ui, jauge, Some(repere), Vec2::new(largeur, 8.0), if ouvert { SPEAK } else { TEXT_DIM });
-            let (mot, couleur) = if ouvert { ("ouvert", SPEAK) } else { ("fermé", TEXT_DIM) };
+            ui::meter_with_threshold(ui, jauge, Some(repere), Vec2::new(largeur, 8.0), if ouvert { SPEAK() } else { TEXT_DIM() });
+            let (mot, couleur) = if ouvert { ("ouvert", SPEAK()) } else { ("fermé", TEXT_DIM()) };
             ui.label(Texte::Aide.riche(ui, mot).color(couleur));
         });
         ui.add_space(espace::L);
@@ -749,7 +749,7 @@ pub(crate) fn choix_de_touche(ui: &mut egui::Ui, id: &str, nom: &str, choix: &mu
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             egui::ComboBox::from_id_salt(id)
                 .width(120.0)
-                .selected_text(RichText::new(choix.map(|k| k.label()).unwrap_or("aucune")).color(TEXT))
+                .selected_text(RichText::new(choix.map(|k| k.label()).unwrap_or("aucune")).color(TEXT()))
                 .show_ui(ui, |ui| {
                     ui.selectable_value(choix, None, "aucune");
                     for key in PttKey::ALL {
@@ -768,25 +768,25 @@ pub(crate) fn choix_de_touche(ui: &mut egui::Ui, id: &str, nom: &str, choix: &mu
 /// quand la carte sature ; barrée quand tu es coupé.
 fn dessiner_micro(p: &egui::Painter, c: Pos2, s: f32, niveau: f32, sature: bool, coupe: bool) {
     let pt = |x: f32, y: f32| c + Vec2::new(x, y) * s;
-    let couleur = if sature { DANGER } else { INFO };
+    let couleur = if sature { DANGER() } else { INFO() };
     // Le pied, puis l'étrier.
-    p.line_segment([pt(0.0, 36.0), pt(0.0, 58.0)], Stroke::new(5.0 * s, theme::BG_ACTIVE));
+    p.line_segment([pt(0.0, 36.0), pt(0.0, 58.0)], Stroke::new(5.0 * s, theme::BG_ACTIVE()));
     let base = Rect::from_center_size(pt(0.0, 61.0), Vec2::new(58.0, 9.0) * s);
-    p.rect_filled(base, CornerRadius::same((4.5 * s) as u8), theme::BG_ACTIVE);
+    p.rect_filled(base, CornerRadius::same((4.5 * s) as u8), theme::BG_ACTIVE());
     let etrier: Vec<Pos2> = (0..=24)
         .map(|i| {
             let a = std::f32::consts::PI * i as f32 / 24.0;
             pt(38.0 * a.cos(), 2.0 + 34.0 * a.sin())
         })
         .collect();
-    p.add(Shape::line(etrier, Stroke::new(4.0 * s, theme::BORDER_STRONG)));
+    p.add(Shape::line(etrier, Stroke::new(4.0 * s, theme::BORDER_STRONG())));
     // La capsule.
     let capsule = Rect::from_center_size(pt(0.0, -18.0), Vec2::new(54.0, 88.0) * s);
     let rond = CornerRadius::same((27.0 * s) as u8);
     if niveau > 0.03 && !coupe {
         ui::glow(p, capsule.center(), (62.0 + 26.0 * niveau) * s, theme::alpha(couleur, (30.0 + 70.0 * niveau) as u8));
     }
-    p.rect_filled(capsule, rond, theme::BG_ACTIVE);
+    p.rect_filled(capsule, rond, theme::BG_ACTIVE());
     if niveau > 0.02 && !coupe {
         let plein = Rect::from_min_max(Pos2::new(capsule.left(), capsule.bottom() - capsule.height() * niveau), capsule.max);
         p.with_clip_rect(plein.intersect(p.clip_rect())).rect_filled(capsule, rond, theme::alpha(couleur, 150));
@@ -795,14 +795,14 @@ fn dessiner_micro(p: &egui::Painter, c: Pos2, s: f32, niveau: f32, sature: bool,
     for i in 0..6 {
         let y = -48.0 + 9.0 * i as f32;
         let demi = if i == 0 { 13.0 } else { 18.0 };
-        p.line_segment([pt(-demi, y), pt(demi, y)], Stroke::new(2.0 * s, theme::alpha(theme::BG_DEEP, 190)));
+        p.line_segment([pt(-demi, y), pt(demi, y)], Stroke::new(2.0 * s, theme::alpha(theme::BG_DEEP(), 190)));
     }
-    p.rect_stroke(capsule, rond, Stroke::new(1.0_f32, theme::BORDER_STRONG), StrokeKind::Inside);
-    p.line_segment([pt(-27.0, 6.0), pt(27.0, 6.0)], Stroke::new(1.5 * s, theme::BORDER_STRONG));
-    p.circle_filled(pt(0.0, 15.0), 2.5 * s, if coupe { DANGER } else { couleur });
+    p.rect_stroke(capsule, rond, Stroke::new(1.0_f32, theme::BORDER_STRONG()), StrokeKind::Inside);
+    p.line_segment([pt(-27.0, 6.0), pt(27.0, 6.0)], Stroke::new(1.5 * s, theme::BORDER_STRONG()));
+    p.circle_filled(pt(0.0, 15.0), 2.5 * s, if coupe { DANGER() } else { couleur });
     if coupe {
-        p.line_segment([pt(-36.0, -58.0), pt(36.0, 24.0)], Stroke::new(8.0 * s, theme::BG_DEEP));
-        p.line_segment([pt(-36.0, -58.0), pt(36.0, 24.0)], Stroke::new(4.0 * s, DANGER));
+        p.line_segment([pt(-36.0, -58.0), pt(36.0, 24.0)], Stroke::new(8.0 * s, theme::BG_DEEP()));
+        p.line_segment([pt(-36.0, -58.0), pt(36.0, 24.0)], Stroke::new(4.0 * s, DANGER()));
     }
 }
 
@@ -810,18 +810,18 @@ fn dessiner_micro(p: &egui::Painter, c: Pos2, s: f32, niveau: f32, sature: bool,
 fn dessiner_touche(ui: &egui::Ui, c: Pos2, s: f32, face: Face, ouverte: bool) {
     let enfonce = ui.ctx().animate_bool_with_time(ui.scope_id().with("touche"), ouverte, 0.08);
     let p = ui.painter();
-    let couleur = if ouverte { SPEAK } else { TEXT_DIM };
+    let couleur = if ouverte { SPEAK() } else { TEXT_DIM() };
     if enfonce > 0.0 {
-        ui::glow(p, c, 96.0 * s, theme::alpha(SPEAK, (56.0 * enfonce) as u8));
+        ui::glow(p, c, 96.0 * s, theme::alpha(SPEAK(), (56.0 * enfonce) as u8));
     }
     let rond = |r: f32| CornerRadius::same((r * s) as u8);
     let socle = Rect::from_center_size(c + Vec2::new(0.0, 10.0) * s, Vec2::new(132.0, 100.0) * s);
-    p.rect_filled(socle, rond(18.0), theme::BG_HOVER);
+    p.rect_filled(socle, rond(18.0), theme::BG_HOVER());
     let haut = c + Vec2::new(0.0, -6.0 + 9.0 * enfonce) * s;
     let cote = Rect::from_center_size(haut + Vec2::new(0.0, 6.0) * s, Vec2::new(118.0, 92.0) * s);
-    p.rect(cote, rond(15.0), theme::BG_ACTIVE, Stroke::new(1.0_f32, theme::BORDER_STRONG), StrokeKind::Inside);
+    p.rect(cote, rond(15.0), theme::BG_ACTIVE(), Stroke::new(1.0_f32, theme::BORDER_STRONG()), StrokeKind::Inside);
     let dessus = Rect::from_center_size(haut, Vec2::new(98.0, 72.0) * s);
-    p.rect_filled(dessus, rond(11.0), theme::melanger(theme::BG_ACTIVE, Color32::WHITE, 0.06));
+    p.rect_filled(dessus, rond(11.0), theme::melanger(theme::BG_ACTIVE(), Color32::WHITE, 0.06));
     match face {
         Face::Touche(nom) => {
             let g = une_ligne(ui, nom, egui::FontId::proportional(17.0 * s), dessus.width() - 8.0);
@@ -846,12 +846,12 @@ fn dessiner_touche(ui: &egui::Ui, c: Pos2, s: f32, face: Face, ouverte: bool) {
 fn dessiner_filtre(p: &egui::Painter, c: Pos2, s: f32, bruit: u8, niveau: f32, temps: f32) {
     let pt = |x: f32, y: f32| c + Vec2::new(x, y) * s;
     let pied = [pt(-52.0, 44.0), pt(52.0, 44.0), pt(60.0, 58.0), pt(-60.0, 58.0)];
-    p.add(Shape::convex_polygon(coins_ronds(&pied, 5.0 * s), theme::BG_HOVER, Stroke::NONE));
+    p.add(Shape::convex_polygon(coins_ronds(&pied, 5.0 * s), theme::BG_HOVER(), Stroke::NONE));
     let boitier = Rect::from_center_size(pt(0.0, -4.0), Vec2::new(156.0, 100.0) * s);
     let rond = |r: f32| CornerRadius::same((r * s) as u8);
-    p.rect(boitier, rond(14.0), theme::BG_ACTIVE, Stroke::new(1.0_f32, theme::BORDER_STRONG), StrokeKind::Inside);
+    p.rect(boitier, rond(14.0), theme::BG_ACTIVE(), Stroke::new(1.0_f32, theme::BORDER_STRONG()), StrokeKind::Inside);
     let ecran = boitier.shrink(9.0 * s);
-    p.rect_filled(ecran, rond(8.0), theme::BG_DEEP);
+    p.rect_filled(ecran, rond(8.0), theme::BG_DEEP());
 
     let reste = match bruit {
         ki_voice::NOISE_OFF => 1.0,
@@ -873,9 +873,9 @@ fn dessiner_filtre(p: &egui::Painter, c: Pos2, s: f32, bruit: u8, niveau: f32, t
             })
             .collect()
     };
-    p.add(Shape::line(trace(0, 45, 1.0), Stroke::new(1.5_f32, TEXT_FAINT)));
-    p.add(Shape::line(trace(45, 90, reste), Stroke::new(2.0_f32, if reste < 1.0 { INFO } else { TEXT_FAINT })));
+    p.add(Shape::line(trace(0, 45, 1.0), Stroke::new(1.5_f32, TEXT_FAINT())));
+    p.add(Shape::line(trace(45, 90, reste), Stroke::new(2.0_f32, if reste < 1.0 { INFO() } else { TEXT_FAINT() })));
     let milieu = ecran.center().x;
-    let trait_ = if reste < 1.0 { theme::alpha(ACCENT, 170) } else { theme::BORDER_STRONG };
+    let trait_ = if reste < 1.0 { theme::alpha(ACCENT(), 170) } else { theme::BORDER_STRONG() };
     p.line_segment([Pos2::new(milieu, ecran.top()), Pos2::new(milieu, ecran.bottom())], Stroke::new(1.5_f32, trait_));
 }

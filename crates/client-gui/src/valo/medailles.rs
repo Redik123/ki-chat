@@ -182,20 +182,20 @@ pub(super) fn du_groupe(ui: &mut Ui, lignes: &[Ligne], noms: &Annuaire, cx: &Con
             Col::Une(m) => {
                 let n = c.fois(m);
                 if n == 0 {
-                    cellule(ui, TIRET, TEXT_FAINT);
+                    cellule(ui, TIRET, TEXT_FAINT());
                     return;
                 }
-                let couleur = if matches!(m, Medaille::Mvp | Medaille::Distinction) { theme::WARN } else { TEXT };
+                let couleur = if matches!(m, Medaille::Mvp | Medaille::Distinction) { theme::WARN() } else { TEXT() };
                 let reponse = ui.label(Texte::Aide.gras(ui, n.to_string()).color(couleur));
                 if let Some(compte) = c.md.cet_acte.iter().find(|x| x.medaille == m) {
                     reponse.on_hover_text(format!("{} ×{n} · record de l'acte : {}", m.nom(), m.valeur(compte.meilleur)));
                 }
             }
             Col::Toutes => {
-                cellule(ui, c.total().to_string(), TEXT_DIM);
+                cellule(ui, c.total().to_string(), TEXT_DIM());
             }
             Col::Lues => {
-                cellule(ui, crate::formats::il_y_a(c.md.maj), TEXT_FAINT);
+                cellule(ui, crate::formats::il_y_a(c.md.maj), TEXT_FAINT());
             }
         }
     });

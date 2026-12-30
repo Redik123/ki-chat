@@ -644,7 +644,8 @@ impl Overlay {
             .with_inner_size([largeur, hauteur])
             .with_position(pos);
         ctx.show_viewport_immediate(id, builder, move |ui, _classe| {
-            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            // Par-dessus un jeu, sur du noir : sombre quel que soit le thème.
+            let peindre = |ui: &mut egui::Ui| {
                 let rect = ui.max_rect();
                 let painter = ui.painter();
                 for (i, (nom, parle, photo)) in affichees.iter().enumerate() {
@@ -726,10 +727,13 @@ impl Overlay {
                         egui::Align2::CENTER_CENTER,
                         texte,
                         police.clone(),
-                        crate::theme::ACCENT,
+                        crate::theme::ACCENT(),
                     );
                 }
-            });
+            };
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| ki_ui::theme::toujours_sombre(|| peindre(ui)));
             if anime {
                 ui.ctx().request_repaint_after(Duration::from_millis(100));
             }
@@ -777,7 +781,7 @@ pub fn reglages_ui(ui: &mut egui::Ui, o: &mut Overlay) -> bool {
             ui.label(Texte::Libelle.riche(ui, "position"));
             egui::ComboBox::from_id_salt("overlay_coin")
                 .width(170.0)
-                .selected_text(RichText::new(o.coin.libelle()).color(TEXT))
+                .selected_text(RichText::new(o.coin.libelle()).color(TEXT()))
                 .show_ui(ui, |ui| {
                     for (c, _, l) in Coin::TOUS {
                         if ui.selectable_label(o.coin == c, l).clicked() {

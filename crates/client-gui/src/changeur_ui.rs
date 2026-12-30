@@ -382,7 +382,7 @@ impl KiApp {
                 Some(EtatEssai::Enregistre(avancement)) => {
                     ui.ctx().request_repaint_after(Duration::from_millis(50));
                     ui.horizontal(|ui| {
-                        ui::meter(ui, avancement, Vec2::new(150.0, 8.0), DANGER);
+                        ui::meter(ui, avancement, Vec2::new(150.0, 8.0), DANGER());
                         let reste = ((1.0 - avancement) * ESSAI_SECONDES as f32).ceil().max(1.0);
                         ui.label(Texte::Libelle.riche(ui, format!("parle normalement… {reste:.0} s")));
                     });

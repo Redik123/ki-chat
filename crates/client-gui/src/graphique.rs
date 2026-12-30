@@ -28,6 +28,11 @@ const SERIES: [Color32; markup::SERIES_MAX] = [
     Color32::from_rgb(0x90, 0x85, 0xe9),
 ];
 
+/// La couleur de la série `s`, foncée ce qu'il faut sur un thème clair.
+fn serie_en_couleur(s: usize) -> Color32 {
+    ki_ui::theme::adapter(SERIES[s])
+}
+
 /// Ce qu'un graphique prend au plus de large, et la hauteur de son tracé.
 const LARGEUR_MAX: f32 = 560.0;
 const HAUTEUR: f32 = 180.0;
@@ -45,7 +50,7 @@ pub(crate) fn dessiner(ui: &mut egui::Ui, g: &Graphique, cle: impl std::hash::Ha
     let id = egui::Id::unique(("graphique", cle));
     ui.add_space(espace::XS);
     let cadre = egui::Frame::NONE
-        .stroke(Stroke::new(1.0_f32, theme::BORDER))
+        .stroke(Stroke::new(1.0_f32, theme::BORDER()))
         .corner_radius(CornerRadius::same(rayon::M))
         .inner_margin(marge::symetrique(espace::M, espace::S))
         .show(ui, |ui| {
@@ -87,7 +92,7 @@ fn legende(ui: &mut egui::Ui, g: &Graphique) {
         for (s, serie) in g.series.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = espace::XS;
-                pastille(ui, g.genre, SERIES[s]);
+                pastille(ui, g.genre, serie_en_couleur(s));
                 ui.label(Texte::Aide.riche_ton(ui, Ton::Discret, &serie.nom));
             });
         }
@@ -172,10 +177,10 @@ fn trace(ui: &mut egui::Ui, g: &Graphique, largeur: f32) {
     let reperes: Vec<(f64, String)> = echelle.reperes().map(|v| (v, markup::nombre_lisible(v))).collect();
     let marge_gauche = reperes
         .iter()
-        .map(|(_, t)| ui.painter().layout_no_wrap(t.clone(), petit.clone(), TEXT_FAINT).size().x)
+        .map(|(_, t)| ui.painter().layout_no_wrap(t.clone(), petit.clone(), TEXT_FAINT()).size().x)
         .fold(0.0, f32::max)
         + espace::S;
-    let hauteur_etiquettes = ui.painter().layout_no_wrap("Ag".into(), petit.clone(), TEXT_FAINT).size().y + espace::XS;
+    let hauteur_etiquettes = ui.painter().layout_no_wrap("Ag".into(), petit.clone(), TEXT_FAINT()).size().y + espace::XS;
     let (rect, reponse) = ui.allocate_exact_size(Vec2::new(largeur, HAUTEUR + hauteur_etiquettes), Sense::hover());
     // Un demi-repère au-dessus : l'étiquette du plus haut ne se coupe pas.
     let zone = Rect::from_min_max(
@@ -187,9 +192,9 @@ fn trace(ui: &mut egui::Ui, g: &Graphique, largeur: f32) {
     // Les repères : discrets, la ligne du zéro un peu plus marquée.
     for (v, t) in &reperes {
         let y = echelle.y(*v, zone);
-        let trait_ = if *v == 0.0 { theme::BORDER_STRONG } else { theme::BORDER_SOFT };
+        let trait_ = if *v == 0.0 { theme::BORDER_STRONG() } else { theme::BORDER_SOFT() };
         p.line_segment([Pos2::new(zone.left(), y), Pos2::new(zone.right(), y)], Stroke::new(1.0, trait_));
-        p.text(Pos2::new(zone.left() - espace::S, y), egui::Align2::RIGHT_CENTER, t, petit.clone(), TEXT_FAINT);
+        p.text(Pos2::new(zone.left() - espace::S, y), egui::Align2::RIGHT_CENTER, t, petit.clone(), TEXT_FAINT());
     }
 
     let n = g.x.len();
@@ -200,16 +205,16 @@ fn trace(ui: &mut egui::Ui, g: &Graphique, largeur: f32) {
     let plus_large = g
         .x
         .iter()
-        .map(|e| ui.painter().layout_no_wrap(e.clone(), petit.clone(), TEXT_FAINT).size().x)
+        .map(|e| ui.painter().layout_no_wrap(e.clone(), petit.clone(), TEXT_FAINT()).size().x)
         .fold(0.0, f32::max);
     let saut = ((plus_large.min(120.0) + espace::S) / case).ceil().max(1.0) as usize;
     for i in (0..n).step_by(saut) {
         let place = case * saut as f32 - espace::XS;
-        let mut job = egui::text::LayoutJob::single_section(g.x[i].clone(), egui::TextFormat::simple(petit.clone(), TEXT_DIM));
+        let mut job = egui::text::LayoutJob::single_section(g.x[i].clone(), egui::TextFormat::simple(petit.clone(), TEXT_DIM()));
         job.wrap = egui::text::TextWrapping::truncate_at_width(place);
         let galet = ui.painter().layout_job(job);
         let pos = Pos2::new(centre(i) - galet.size().x / 2.0, zone.bottom() + espace::XS);
-        p.galley(pos.max(Pos2::new(rect.left(), pos.y)), galet, TEXT_DIM);
+        p.galley(pos.max(Pos2::new(rect.left(), pos.y)), galet, TEXT_DIM());
     }
 
     // La colonne sous la souris.
@@ -240,7 +245,7 @@ fn barres(p: &egui::Painter, g: &Graphique, echelle: Echelle, zone: Rect, case: 
         let gauche = zone.left() + case * i as f32 + (case - large) / 2.0;
         if survol == Some(i) {
             let fond = Rect::from_min_max(Pos2::new(zone.left() + case * i as f32, zone.top()), Pos2::new(zone.left() + case * (i + 1) as f32, zone.bottom()));
-            p.rect_filled(fond, CornerRadius::same(2), theme::BG_HOVER);
+            p.rect_filled(fond, CornerRadius::same(2), theme::BG_HOVER());
         }
         for (s, serie) in g.series.iter().enumerate() {
             let x = gauche + s as f32 * (barre + ECART);
@@ -256,7 +261,7 @@ fn barres(p: &egui::Painter, g: &Graphique, echelle: Echelle, zone: Rect, case: 
             } else {
                 CornerRadius { nw: 0, ne: 0, sw: bout, se: bout }
             };
-            p.rect_filled(Rect::from_min_max(Pos2::new(x, haut), Pos2::new(x + barre, bas)), coins, SERIES[s]);
+            p.rect_filled(Rect::from_min_max(Pos2::new(x, haut), Pos2::new(x + barre, bas)), coins, serie_en_couleur(s));
         }
     }
 }
@@ -266,18 +271,18 @@ fn barres(p: &egui::Painter, g: &Graphique, echelle: Echelle, zone: Rect, case: 
 /// repérer.
 fn courbes(p: &egui::Painter, g: &Graphique, echelle: Echelle, zone: Rect, centre: &dyn Fn(usize) -> f32, survol: Option<usize>) {
     if let Some(i) = survol {
-        p.line_segment([Pos2::new(centre(i), zone.top()), Pos2::new(centre(i), zone.bottom())], Stroke::new(1.0, theme::BORDER_STRONG));
+        p.line_segment([Pos2::new(centre(i), zone.top()), Pos2::new(centre(i), zone.bottom())], Stroke::new(1.0, theme::BORDER_STRONG()));
     }
     let avec_points = g.x.len() <= 24;
     for (s, serie) in g.series.iter().enumerate() {
         let points: Vec<Pos2> = serie.valeurs.iter().enumerate().map(|(i, v)| Pos2::new(centre(i), echelle.y(*v, zone))).collect();
-        p.add(egui::Shape::line(points.clone(), Stroke::new(2.0, SERIES[s])));
+        p.add(egui::Shape::line(points.clone(), Stroke::new(2.0, serie_en_couleur(s))));
         for (i, point) in points.iter().enumerate() {
             if avec_points || survol == Some(i) {
                 // Un anneau du fond autour du point : deux courbes qui se
                 // croisent gardent chacune le sien.
                 let rayon = if survol == Some(i) { 5.0 } else { 4.0 };
-                p.circle(*point, rayon, SERIES[s], Stroke::new(2.0, theme::BG_BASE));
+                p.circle(*point, rayon, serie_en_couleur(s), Stroke::new(2.0, theme::BG_BASE()));
             }
         }
     }
@@ -289,7 +294,7 @@ fn bulle(ui: &mut egui::Ui, g: &Graphique, i: usize) {
     for (s, serie) in g.series.iter().enumerate() {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = espace::XS;
-            pastille(ui, g.genre, SERIES[s]);
+            pastille(ui, g.genre, serie_en_couleur(s));
             let valeur = markup::nombre_lisible(serie.valeurs[i]);
             let valeur = if g.unite.is_empty() { valeur } else { format!("{valeur} {}", g.unite) };
             if serie.nom.is_empty() {

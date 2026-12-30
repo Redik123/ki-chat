@@ -32,7 +32,10 @@ const SPECTRE_HAUT: f32 = -6.0;
 /// La hauteur du graphe.
 const HAUTEUR: f32 = 240.0;
 /// Une couleur par bande : celles des séries de ki-ui.
-const COULEURS: [Color32; BANDES_MAX] = theme::SERIES;
+#[allow(non_snake_case)]
+fn COULEURS() -> [Color32; BANDES_MAX] {
+    theme::SERIES()
+}
 
 /// Le spectre : une FFT sur la fenêtre la plus récente, ramenée sur des
 /// points logarithmiques (la crête de chaque tranche), lissée à la descente
@@ -197,7 +200,7 @@ pub(crate) fn editeur(
             .unwrap_or("Personnalisé");
         egui::ComboBox::from_id_salt(ui.scope_id().with("prereglage"))
             .width(150.0)
-            .selected_text(RichText::new(actuel).color(TEXT))
+            .selected_text(RichText::new(actuel).color(TEXT()))
             .show_ui(ui, |ui| {
                 for (nom, fabrique) in prereglages {
                     if ui.selectable_label(*nom == actuel, *nom).clicked() {
@@ -301,7 +304,7 @@ pub(crate) fn editeur(
     }
     reponse.context_menu(|ui| {
         let Some(i) = etat.selection.filter(|&i| i < bandes.len()) else {
-            ui.label(RichText::new("Clic droit sur un point").color(TEXT_DIM));
+            ui.label(RichText::new("Clic droit sur un point").color(TEXT_DIM()));
             return;
         };
         for forme in Forme::TOUTES {
@@ -365,10 +368,10 @@ fn reglages_bande(ui: &mut egui::Ui, i: usize, b: &mut Bande, selection: &mut Op
     let mut retirer = false;
     ui.horizontal_wrapped(|ui| {
         let (pastille, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-        ui.painter().circle_filled(pastille.center(), 6.0, COULEURS[i % BANDES_MAX]);
+        ui.painter().circle_filled(pastille.center(), 6.0, COULEURS()[i % BANDES_MAX]);
         egui::ComboBox::from_id_salt(ui.scope_id().with(("forme", i)))
             .width(120.0)
-            .selected_text(RichText::new(b.forme.nom()).color(TEXT))
+            .selected_text(RichText::new(b.forme.nom()).color(TEXT()))
             .show_ui(ui, |ui| {
                 for forme in Forme::TOUTES {
                     if ui.selectable_label(b.forme == forme, forme.nom()).clicked() {
@@ -430,23 +433,23 @@ fn reglages_bande(ui: &mut egui::Ui, i: usize, b: &mut Bande, selection: &mut Op
 /// Le graphe : grille, spectre, courbe, points.
 fn dessiner(ui: &egui::Ui, axes: &Axes, rect: Rect, bandes: &[Bande], etat: &EditeurEq) {
     let p = ui.painter_at(rect);
-    p.rect_filled(rect, CornerRadius::same(rayon::XL), theme::BG_DEEP);
-    let grille = theme::alpha(Color32::WHITE, 14);
+    p.rect_filled(rect, CornerRadius::same(rayon::XL), theme::BG_DEEP());
+    let grille = ki_ui::theme::voile(14);
     let police = egui::FontId::proportional(texte::MINUSCULE);
     for f in [50.0, 100.0, 200.0, 500.0, 1_000.0, 2_000.0, 5_000.0, 10_000.0] {
         let x = axes.x(f);
         p.line_segment([Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())], Stroke::new(1.0_f32, grille));
-        p.text(Pos2::new(x + 3.0, rect.bottom() - 3.0), egui::Align2::LEFT_BOTTOM, frequence_texte(f), police.clone(), TEXT_FAINT);
+        p.text(Pos2::new(x + 3.0, rect.bottom() - 3.0), egui::Align2::LEFT_BOTTOM, frequence_texte(f), police.clone(), TEXT_FAINT());
     }
     for db in [-12.0f32, -6.0, 6.0, 12.0] {
         let y = axes.y(db);
         p.line_segment([Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)], Stroke::new(1.0_f32, grille));
-        p.text(Pos2::new(rect.left() + 4.0, y - 1.0), egui::Align2::LEFT_BOTTOM, format!("{db:+.0}"), police.clone(), TEXT_FAINT);
+        p.text(Pos2::new(rect.left() + 4.0, y - 1.0), egui::Align2::LEFT_BOTTOM, format!("{db:+.0}"), police.clone(), TEXT_FAINT());
     }
     let zero = axes.y(0.0);
     p.line_segment(
         [Pos2::new(rect.left(), zero), Pos2::new(rect.right(), zero)],
-        Stroke::new(1.0_f32, theme::alpha(Color32::WHITE, 40)),
+        Stroke::new(1.0_f32, ki_ui::theme::voile(40)),
     );
 
     // Le spectre de la voix, en fond.
@@ -458,10 +461,10 @@ fn dessiner(ui: &egui::Ui, axes: &Axes, rect: Rect, bandes: &[Bande], etat: &Edi
         .map(|(&f, &db)| Pos2::new(axes.x(f), axes.y_spectre(db)))
         .collect();
     let mut maillage = egui::Mesh::default();
-    let fond = theme::alpha(INFO, 34);
+    let fond = theme::alpha(INFO(), 34);
     for (i, &h) in haut.iter().enumerate() {
         maillage.colored_vertex(h, fond);
-        maillage.colored_vertex(Pos2::new(h.x, rect.bottom()), theme::alpha(INFO, 6));
+        maillage.colored_vertex(Pos2::new(h.x, rect.bottom()), theme::alpha(INFO(), 6));
         if i > 0 {
             let k = (2 * i) as u32;
             maillage.add_triangle(k - 2, k - 1, k);
@@ -469,7 +472,7 @@ fn dessiner(ui: &egui::Ui, axes: &Axes, rect: Rect, bandes: &[Bande], etat: &Edi
         }
     }
     p.add(Shape::mesh(maillage));
-    p.add(Shape::line(haut, Stroke::new(1.0_f32, theme::alpha(INFO, 110))));
+    p.add(Shape::line(haut, Stroke::new(1.0_f32, theme::alpha(INFO(), 110))));
 
     // La courbe de l'égaliseur, et l'aire entre elle et le zéro.
     let n = 220;
@@ -479,11 +482,11 @@ fn dessiner(ui: &egui::Ui, axes: &Axes, rect: Rect, bandes: &[Bande], etat: &Edi
             Pos2::new(x, axes.y(eq::reponse_db(bandes, axes.f(x))))
         })
         .collect();
-    let couleur_courbe = if etat.comparer { theme::alpha(ACCENT, 70) } else { ACCENT };
+    let couleur_courbe = if etat.comparer { theme::alpha(ACCENT(), 70) } else { ACCENT() };
     let mut aire = egui::Mesh::default();
     for (i, &c) in courbe.iter().enumerate() {
-        aire.colored_vertex(c, theme::alpha(ACCENT, if etat.comparer { 8 } else { 30 }));
-        aire.colored_vertex(Pos2::new(c.x, zero), theme::alpha(ACCENT, 4));
+        aire.colored_vertex(c, theme::alpha(ACCENT(), if etat.comparer { 8 } else { 30 }));
+        aire.colored_vertex(Pos2::new(c.x, zero), theme::alpha(ACCENT(), 4));
         if i > 0 {
             let k = (2 * i) as u32;
             aire.add_triangle(k - 2, k - 1, k);
@@ -501,13 +504,13 @@ fn dessiner(ui: &egui::Ui, axes: &Axes, rect: Rect, bandes: &[Bande], etat: &Edi
                 Pos2::new(x, axes.y(bandes[i].reponse_db(axes.f(x))))
             })
             .collect();
-        p.add(Shape::line(seule, Stroke::new(1.0_f32, theme::alpha(COULEURS[i % BANDES_MAX], 150))));
+        p.add(Shape::line(seule, Stroke::new(1.0_f32, theme::alpha(COULEURS()[i % BANDES_MAX], 150))));
     }
 
     // Les points.
     for (i, b) in bandes.iter().enumerate() {
         let c = point(axes, b);
-        let couleur = COULEURS[i % BANDES_MAX];
+        let couleur = COULEURS()[i % BANDES_MAX];
         let choisi = etat.selection == Some(i);
         let r = if choisi { 9.0 } else { 7.0 };
         if b.active {
@@ -516,14 +519,14 @@ fn dessiner(ui: &egui::Ui, axes: &Axes, rect: Rect, bandes: &[Bande], etat: &Edi
             p.circle_stroke(c, r, Stroke::new(1.5_f32, couleur));
         }
         if choisi {
-            p.circle_stroke(c, r + 3.0, Stroke::new(1.5_f32, Color32::WHITE));
+            p.circle_stroke(c, r + 3.0, Stroke::new(1.5_f32, ki_ui::theme::voile(255)));
         }
         p.text(
             c,
             egui::Align2::CENTER_CENTER,
             format!("{}", i + 1),
             egui::FontId::proportional(texte::MINUSCULE),
-            if b.active { theme::BG_DEEP } else { couleur },
+            if b.active { theme::BG_DEEP() } else { couleur },
         );
     }
     if etat.comparer {
@@ -532,7 +535,7 @@ fn dessiner(ui: &egui::Ui, axes: &Axes, rect: Rect, bandes: &[Bande], etat: &Edi
             egui::Align2::CENTER_TOP,
             "comparaison : égaliseur coupé",
             egui::FontId::proportional(texte::PETIT),
-            WARN,
+            WARN(),
         );
     }
 }

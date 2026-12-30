@@ -138,7 +138,9 @@ impl Fenetre {
             .with_icon(self.icone.clone());
         let etat = self.etat.clone();
         ctx.show_viewport_deferred(id(), builder, move |ui, _classe| {
-            etat.lock().unwrap().dessiner(ui);
+            // Une image sur du noir : la barre reste sombre, quel que soit
+            // le thème.
+            ki_ui::theme::ui_toujours_sombre(ui, |ui| etat.lock().unwrap().dessiner(ui));
         });
     }
 }
@@ -245,7 +247,7 @@ impl Etat {
                             egui::Align2::CENTER_CENTER,
                             "en attente de la première image…",
                             egui::FontId::proportional(texte::TITRE),
-                            TEXT_DIM,
+                            TEXT_DIM(),
                         );
                     }
                 }

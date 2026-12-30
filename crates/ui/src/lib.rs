@@ -27,12 +27,19 @@
 //! - [`typo`] : les rôles de texte (aide, libellé, corps, titres) et les
 //!   tons (neutre, discret, alerte, danger…), à la place d'une taille et
 //!   d'une couleur recomposées à chaque ligne.
-//! - [`style`] : l'allure d'ensemble (polices, palette, espacements, thème
-//!   sombre), installée en un appel.
+//! - [`style`] : l'allure d'ensemble (polices, palette, espacements),
+//!   installée en un appel.
+//! - [`theme`] : les couleurs du thème en cours, et de quoi en changer à
+//!   chaud (Sombre, Clair, Noël, Nouvel an).
+//! - [`mouvement`] : « Réduire les animations » — [`mouvement::reduit`],
+//!   à demander avant tout ce qui bouge pour faire joli.
+//! - [`banc`] : ce qu'il faut aux bancs d'images pour se photographier dans
+//!   n'importe quel thème, sans gêner.
 //!
 //! egui reste dessous : tout ce qui n'a pas besoin de ki-ui continue de
 //! s'écrire en egui ordinaire, et ki-ui s'y mêle sans rien imposer.
 
+pub mod banc;
 pub mod composants;
 pub mod emoji;
 pub mod fenetre;
@@ -40,9 +47,11 @@ pub mod flex;
 pub mod icones;
 pub mod jetons;
 pub mod liste;
+pub mod mouvement;
 pub mod selecteur_emoji;
 pub mod style;
 pub mod tableau;
+pub mod theme;
 pub mod toasts;
 pub mod typo;
 #[cfg(debug_assertions)]

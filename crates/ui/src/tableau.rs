@@ -227,7 +227,7 @@ impl<'a, C: Copy + PartialEq + Send + Sync + 'static> Tableau<'a, C> {
 
         // L'en-tête : les titres en capitales, la flèche du tri.
         let tete = Rect::from_min_size(rect.min, Vec2::new(largeur, Self::HAUTEUR_TETE));
-        ui.painter().line_segment([tete.left_bottom(), tete.right_bottom()], Stroke::new(1.0_f32, theme::BORDER_SOFT));
+        ui.painter().line_segment([tete.left_bottom(), tete.right_bottom()], Stroke::new(1.0_f32, theme::BORDER_SOFT()));
         for &(i, x, w) in &cases {
             let c = &self.colonnes[i];
             let case = Rect::from_min_size(egui::pos2(gauche + x, tete.top()), Vec2::new(w, Self::HAUTEUR_TETE));
@@ -248,7 +248,7 @@ impl<'a, C: Copy + PartialEq + Send + Sync + 'static> Tableau<'a, C> {
                 ui.data_mut(|d| d.insert_temp(self.id, nouveau));
             }
             let trie = tri.filter(|t| t.colonne == self.identifiants[i]);
-            let couleur = if trie.is_some() { theme::TEXT_DIM } else { theme::TEXT_FAINT };
+            let couleur = if trie.is_some() { theme::TEXT_DIM() } else { theme::TEXT_FAINT() };
             let (ancre, px) = if c.droite { (Align2::RIGHT_CENTER, case.right()) } else { (Align2::LEFT_CENTER, case.left()) };
             let titre = ui.painter().text(
                 egui::pos2(px, case.center().y),
@@ -281,11 +281,11 @@ impl<'a, C: Copy + PartialEq + Send + Sync + 'static> Tableau<'a, C> {
             }
             let reponse = ui.interact(bande, self.id.with(("ligne", ligne)), Sense::click());
             let fond = if self.surlignee == Some(ligne) {
-                theme::translucide(theme::ACCENT, 30)
+                theme::translucide(theme::ACCENT(), 30)
             } else if reponse.hovered() {
-                theme::BG_HOVER
+                theme::BG_HOVER()
             } else if ligne % 2 == 1 {
-                theme::translucide(Color32::WHITE, 5)
+                crate::theme::voile(5)
             } else {
                 Color32::TRANSPARENT
             };
