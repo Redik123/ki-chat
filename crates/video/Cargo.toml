@@ -26,7 +26,9 @@ bytemuck = "1"
 [target.'cfg(windows)'.dependencies]
 # Capture d'écran/fenêtre : Windows.Graphics.Capture (backend DXGI en secours).
 # API 2.x — les exemples web en 1.x (Settings à 5 paramètres) ne compilent pas.
-windows-capture = "2.0.1"
+# Figée en 2.0.x : la 2.1 est réécrite sur `windows` 0.101, il faudra monter les
+# deux ensemble et réessayer la capture sur de vrais jeux.
+windows-capture = "~2.0.1"
 # NVENC : nvEncodeAPI64.dll chargée au vol (elle vient avec le pilote), la
 # session vit sur un device Direct3D 11 de la carte NVIDIA. Même version
 # de `windows` que windows-capture, pour ne pas doubler le crate.
