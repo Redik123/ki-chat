@@ -26,12 +26,12 @@ const ECART: f32 = espace::L;
 /// Une tuile n'est jamais plus petite : au-delà, la grille défile.
 const TUILE_MIN: Vec2 = vec2(150.0, 124.0);
 /// Une tuile de la bande, sous les streams.
-const TUILE_BANDE: Vec2 = vec2(140.0, 112.0);
+const TUILE_BANDE: Vec2 = vec2(140.0, 122.0);
 /// À partir de là, un stream a la place de montrer son image.
 const TUILE_ECRAN: Vec2 = vec2(200.0, 176.0);
 /// Le rayon d'un avatar : les photos font 64 pixels, plus grand serait flou.
 const AVATAR_MIN: f32 = 20.0;
-const AVATAR_MAX: f32 = 70.0;
+const AVATAR_MAX: f32 = 80.0;
 /// Jusqu'où l'onde de la voix s'écarte de l'avatar, en part de son rayon.
 const ONDE: f32 = 0.62;
 /// La hauteur que prend le réglage du volume, au bas d'une tuile.
@@ -313,7 +313,7 @@ impl Scene {
         // La souris est sur la tuile, ou sur l'un de ses boutons.
         let survol = ui.rect_contains_pointer(rect);
         let coins = CornerRadius::same(rayon::XL);
-        ui.painter().rect_filled(rect, coins, if survol { c::BG_RAISED() } else { c::BG_BASE() });
+        ui.painter().rect_filled(rect, coins, fond_de_tuile(survol));
 
         let avatar = match &p.stream {
             Some(s) if rect.width() >= TUILE_ECRAN.x && rect.height() >= TUILE_ECRAN.y => {
@@ -344,17 +344,25 @@ impl Scene {
 // Les tuiles
 // ---------------------------------------------------------------------
 
+/// Plus claire que la page dans les thèmes sombres, blanche dans le clair :
+/// une carte posée dessus. Le survol la relève, ou l'enfonce.
+fn fond_de_tuile(survol: bool) -> Color32 {
+    if survol != ki_ui::theme::est_clair() {
+        c::BG_RAISED()
+    } else {
+        c::BG_BASE()
+    }
+}
+
 /// Un avatar au milieu, son nom dessous. Rend la place de l'avatar.
 fn tuile_simple(ui: &mut Ui, rect: Rect, p: &Personne, voix: Voix, survol: bool, seul: bool, sortie: &mut Sortie) -> Rect {
     let grande = rect.height() >= 220.0 && rect.width() >= 200.0;
     let largeur = rect.width() - 2.0 * espace::M;
     let (corps, petit) = if grande { (texte::GRAND, texte::CORPS) } else { (texte::CORPS, texte::PETIT) };
     let detail = Detail::de(p, seul);
-    let bas = match detail {
-        Detail::Rien => 0.0,
-        _ => petit + espace::S,
-    };
-    let textes = corps + espace::XS + bas;
+    // La ligne du bas a sa place même vide : d'une tuile à l'autre, les
+    // avatars ont la même taille et les noms s'alignent.
+    let textes = corps + espace::XS + petit + espace::S;
     // L'onde de la voix a sa place autour de l'avatar.
     let libre = rect.height() - textes - PIED - espace::S;
     let r = (libre / (2.0 + 2.0 * ONDE * 0.7)).min(rect.width() * 0.25).clamp(AVATAR_MIN, AVATAR_MAX);
@@ -366,7 +374,7 @@ fn tuile_simple(ui: &mut Ui, rect: Rect, p: &Personne, voix: Voix, survol: bool,
     if seul && grande {
         silhouettes(&peintre, centre, r, rect);
     }
-    avatar(&peintre, centre, r, p, voix, if survol { c::BG_RAISED() } else { c::BG_BASE() });
+    avatar(&peintre, centre, r, p, voix, fond_de_tuile(survol));
 
     let y = centre.y + r + ecart;
     let nom_y = y + corps * 0.6;
@@ -376,7 +384,8 @@ fn tuile_simple(ui: &mut Ui, rect: Rect, p: &Personne, voix: Voix, survol: bool,
 
     // En petit, le stream n'a pas la place d'une image : un bouton suffit.
     if let Some(s) = &p.stream {
-        if rect.width() >= TUILE_ECRAN.x {
+        // Les mots, si l'avatar leur laisse la place ; sinon le signe.
+        if rect.width() * 0.5 - r * 1.3 >= 100.0 {
             en_direct(ui, &peintre, rect.min + vec2(espace::M, espace::M), s.spectateurs);
         } else {
             let ou = Rect::from_min_size(rect.min + vec2(espace::M, espace::M), Vec2::splat(16.0));
@@ -459,13 +468,15 @@ fn tuile_qui_diffuse(
     // --- Qui ---
     let r = 16.0;
     let centre = pos2(ecran.left() + r * 1.45, ecran.bottom() + marge + LIGNE * 0.5);
-    avatar(&peintre, centre, r, p, voix, if survol { c::BG_RAISED() } else { c::BG_BASE() });
+    avatar(&peintre, centre, r, p, voix, fond_de_tuile(survol));
     let gauche = centre.x + r * 1.45 + espace::S;
     let largeur = ecran.right() - gauche - espace::XS;
-    nom_a_gauche(ui, &peintre, pos2(gauche, centre.y - 9.0), p, texte::CORPS, largeur);
+    let detail = Detail::de(p, false);
+    let seul = matches!(detail, Detail::Rien) && (p.moi || !(survol || volume_change(p)));
+    let y = if seul { centre.y } else { centre.y - 9.0 };
+    nom_a_gauche(ui, &peintre, pos2(gauche, y), p, texte::CORPS, largeur);
     // Le réglage du volume prend la ligne du jeu, le temps d'un survol.
     let ligne = Rect::from_min_size(pos2(gauche, centre.y), vec2(largeur.min(240.0), 20.0));
-    let detail = Detail::de(p, false);
     if !volume(ui, ligne, p, survol, matches!(detail, Detail::Rien), sortie) {
         detail.peindre(ui, &peintre, Ancre::Gauche(gauche), centre.y + 10.0, texte::PETIT, largeur);
     }
@@ -491,7 +502,10 @@ fn image_arrondie(p: &Painter, rect: Rect, rayon: u8, image: &egui::TextureHandl
 /// coupé. `fond` : la couleur de la tuile.
 fn avatar(p: &Painter, centre: Pos2, r: f32, qui: &Personne, voix: Voix, fond: Color32) {
     // Sa couleur éclaire la tuile, un peu plus fort quand il parle.
-    ui::glow(p, centre, r * 2.7, c::translucide(qui.couleur, (16.0 + 26.0 * voix.niveau) as u8));
+    // Deux halos l'un sur l'autre : le bord du grand ne se devine plus.
+    let lueur = 9.0 + 15.0 * voix.niveau;
+    ui::glow(p, centre, r * 3.4, c::translucide(qui.couleur, lueur as u8));
+    ui::glow(p, centre, r * 2.1, c::translucide(qui.couleur, lueur as u8));
     if voix.niveau > 0.0 {
         let ampleur = r * ONDE * voix.niveau;
         onde(p, centre, r, ampleur, voix.phase, c::translucide(c::SPEAK(), 70));
@@ -692,7 +706,7 @@ fn volume(ui: &mut Ui, rect: Rect, p: &Personne, survol: bool, au_repos: bool, s
     // Le clavier y arrive aussi, et un glisser peut sortir de la tuile.
     let tenu = ui.ctx().is_being_dragged(id) || ui.memory(|m| m.has_focus(id));
     let dit = format!("{:.0} %", p.volume * 100.0);
-    let change = (p.volume - 1.0).abs() > 0.004;
+    let change = volume_change(p);
     let teinte = if change { c::TEXT() } else { c::TEXT_DIM() };
     let icone = |centre: Pos2, couleur| icones::draw(ui.painter(), Rect::from_center_size(centre, Vec2::splat(14.0)), Icon::Volume, couleur);
     if !(survol || tenu) {
@@ -745,6 +759,10 @@ fn volume(ui: &mut Ui, rect: Rect, p: &Personne, survol: bool, au_repos: bool, s
     let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("son volume, pour toi seul — double-clic : 100 %");
     sortie.dessus = Some(r);
     true
+}
+
+fn volume_change(p: &Personne) -> bool {
+    (p.volume - 1.0).abs() > 0.004
 }
 
 /// Le volume sous la souris, à `part` de la piste : par pas de 1 %, et 100 %

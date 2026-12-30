@@ -155,7 +155,7 @@ fn scenes(ctx: &egui::Context) -> Vec<Cas> {
         cas("1-seul-demi", DEMI, vec![ana.clone()]),
         cas("1-seul-diffuse", LARGE, vec![diffuse(ana.clone(), None, 0)]),
         cas("2", LARGE, deux.clone()),
-        Cas { souris: sur(600.0, 400.0), ..cas("2-volume", LARGE, deux.clone()) },
+        Cas { souris: sur(500.0, 700.0), ..cas("2-volume", LARGE, deux.clone()) },
         cas("2-demi", DEMI, deux.clone()),
         cas("2-stream", LARGE, avec_streams(deux.clone())),
         cas("2-stream-demi", DEMI, avec_streams(deux)),
