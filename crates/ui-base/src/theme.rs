@@ -159,11 +159,12 @@ pub const CLAIR: Palette = Palette {
     ],
 };
 
-/// Noël : vert sapin, ce qui est choisi en rouge profond, l'accent doré.
+/// Noël : le fil sur du vert sapin, les colonnes en rouge profond, l'accent
+/// doré.
 pub const NOEL: Palette = Palette {
     clair: false,
     bg_deep: Couleur::rgb(0x0b, 0x14, 0x11),
-    bg_side: Couleur::rgb(0x10, 0x1c, 0x17),
+    bg_side: Couleur::rgb(0x24, 0x10, 0x16),
     bg_base: Couleur::rgb(0x14, 0x22, 0x1c),
     bg_raised: Couleur::rgb(0x1a, 0x2a, 0x23),
     bg_hover: Couleur::rgb(0x24, 0x38, 0x2f),
