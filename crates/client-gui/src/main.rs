@@ -2751,6 +2751,9 @@ impl KiApp {
     /// emparer dans l'intervalle, en mode exclusif, pour ne plus le rendre.
     fn disconnect(&mut self, error: Option<String>) {
         self.fermer_session(error);
+        // Le thème du serveur s'en va avec lui. Une simple coupure le garde :
+        // l'appli changerait de couleur à chaque hoquet du réseau.
+        self.session.theme_impose = None;
         self.link.arreter();
     }
 
@@ -2810,7 +2813,6 @@ impl KiApp {
         // et redira s'il tient les lus.
         self.session.non_lus.clear();
         self.session.serveur_gere_lus = false;
-        self.session.theme_impose = None;
         self.lu_a_envoyer = None;
         self.separateur_nouveaux = None;
         // Les pokes sont ceux d'un serveur, et le suivant ne connaît pas
