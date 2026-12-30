@@ -8,6 +8,8 @@
 //! Tout est en threads std : aucun runtime async requis, le moteur est
 //! indépendant du reste du client.
 
+/// Le premier mot entier, quand le micro s'ouvre à la voix.
+pub mod amorce;
 pub mod changeur;
 pub mod docteur;
 pub mod dynamique;
@@ -2155,6 +2157,10 @@ fn capture_loop(
     // d'avant la coupure rouvraient le micro ~200 ms sur rien.
     let mut decision = parole::Decision::new();
     let mut etait_actif = false;
+    // Le début du mot, que la décision arrive trop tard pour laisser passer :
+    // une amorce pour le salon, une pour le micro des jeux.
+    let mut amorce = amorce::Amorce::new();
+    let mut amorce_jeux = amorce::Amorce::new();
     // La proximité : le niveau brut de la trame face à celui de sa voix.
     let mut proximite = proximite::Proximite::new(*sh.proximite.lock().unwrap());
     let mut proximite_gen = sh.proximite_gen.load(Ordering::Relaxed);
@@ -2937,22 +2943,30 @@ fn capture_loop(
             // ki-chat, elle, ne le concerne pas : le jeu a la sienne. Rien
             // n'est déposé sans sortie qui le lise.
             if sh.micro_jeux_actif.load(Ordering::Relaxed) {
-                let silence = [0f32; FRAME_SAMPLES];
-                let pour_jeux = if threshold > 0.0 && !voix_recente {
-                    &silence
-                } else {
-                    match &changee {
-                        Some(c) if vers != changeur::VERS_KICHAT => c,
-                        _ => &frame,
-                    }
+                let mut pour_jeux = match changee {
+                    Some(c) if vers != changeur::VERS_KICHAT => c,
+                    _ => frame,
                 };
-                pousser_borne(&sh.micro_jeux_buf, pour_jeux, MICRO_JEUX_MAX);
+                if !amorce_jeux.trame(&mut pour_jeux, threshold <= 0.0 || voix_recente) {
+                    pour_jeux.fill(0.0);
+                }
+                pousser_borne(&sh.micro_jeux_buf, &pour_jeux, MICRO_JEUX_MAX);
+            } else {
+                amorce_jeux.vider();
             }
-            let micro = micro_ouvert(
-                armed,
-                sh.loopback.load(Ordering::Relaxed) || brute_essai.is_some(),
-                voix_recente,
-            );
+            let essai_prive = sh.loopback.load(Ordering::Relaxed) || brute_essai.is_some();
+            // Le retour local, plus bas, veut la trame du direct.
+            let direct = envoi;
+            let micro = if armed && !essai_prive {
+                // L'amorce peut avoir encore la fin d'un mot à donner quand la
+                // décision retombe.
+                amorce.trame(&mut envoi, micro_ouvert(armed, essai_prive, voix_recente))
+            } else {
+                // Coupé, touche relâchée, ou essai privé : ce qui se dit là
+                // ne partira jamais, même après.
+                amorce.vider();
+                false
+            };
             // Le soundboard : ce qui en attend part vers le salon, mixé à
             // la voix — ou seul, micro fermé : un micro que l'on n'a pas
             // ouvert ne part pas avec le son. Écrêté en douceur avec la
@@ -2991,7 +3005,7 @@ fn capture_loop(
                 });
                 // Le changeur s'entend dès qu'il est allumé, même réservé
                 // aux jeux : c'est ici qu'on essaie son personnage.
-                let ecoute = changee.unwrap_or(envoi);
+                let ecoute = changee.unwrap_or(direct);
                 let mut heard = [0f32; FRAME_SAMPLES];
                 mon.process(&ecoute, sh.bitrate.load(Ordering::Relaxed), &mut heard);
                 const LOOPBACK_CAP: usize = SAMPLE_RATE as usize / 4;

@@ -232,8 +232,6 @@ Le travail existe sur des branches locales, ni versées ni poussées :
 - **Le moteur vocal à la demande sur PC** (le micro n'est ouvert qu'en
   vocal) : fait sur la branche locale `claude/sweet-napier-a5e10f`
   (`7920b00`). Remettre la branche à jour sur `main`, recompiler et réessayer.
-- **La détection vocale coupe le premier mot** : pas de pré-roll
-  (`voice/src/parole.rs`).
 - **Ce qui attend encore sur le fil de l'interface** : le démarrage de la
   chaîne GPU des clips (`ClipGpu::demarrer`), la liste des périphériques
   au clic (`reglages_audio.rs`), `photos::load` et `photos::store`, le
