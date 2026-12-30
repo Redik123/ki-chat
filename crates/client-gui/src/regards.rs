@@ -16,13 +16,13 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use ki_protocol::{ClientMsg, Member};
-use ki_ui::jetons::espace;
+use ki_ui::jetons::{espace, marge, rayon};
 use ki_ui::typo::Texte;
 
 use crate::icons::Icon;
 use crate::mosaique::{self, Geste, Tuile};
 use crate::partage::{self, Cadence};
-use crate::theme::TEXT_DIM;
+use crate::theme::{self, TEXT_DIM};
 use crate::vignettes::{self, Vignettes};
 use crate::{regard_detache, ui, KiApp};
 
@@ -559,7 +559,18 @@ impl KiApp {
                 return;
             };
             ui.add_space(espace::M);
-            if let Some(volume) = volume_du_jeu(ui, f.volume, f.meme_machine) {
+            // Le fond de la scène a la couleur du rail : une carte dessous,
+            // que la moitié vide se voie.
+            let change = if echelle_max.is_infinite() {
+                let carte = egui::Frame::NONE.fill(theme::BG_RAISED()).corner_radius(rayon::M);
+                carte
+                    .inner_margin(marge::symetrique(espace::M, 0.0))
+                    .show(ui, |ui| ui.horizontal(|ui| volume_du_jeu(ui, f.volume, f.meme_machine)).inner)
+                    .inner
+            } else {
+                volume_du_jeu(ui, f.volume, f.meme_machine)
+            };
+            if let Some(volume) = change {
                 c.gestes.push(Geste::Volume(f.vue.id, volume));
             }
             let etat = f.vue.etat(false);
