@@ -12,7 +12,7 @@ use ki_ui::jetons::{espace, marge, rayon, texte};
 use ki_ui::liste::Liste;
 
 use crate::{
-    icons, images, jeux_fiche, jeux_ui, medias, porte_ui, prendre_echap, safe_name, theme, ui, visionneuse, KiApp,
+    icons, images, jeux_fiche, jeux_ui, medias, porte_ui, prendre_echap, safe_name, theme, ui, visionneuse, voeux_carte, KiApp,
     COMPTES_TUS_MAX, PIED_MARGE,
 };
 use crate::formats::{date_complete, day_key, day_label, format_time, shorten};
@@ -307,7 +307,10 @@ pub(crate) fn message_block(
                             action = MessageAction::RejoindreUnJeu { partie: carte.id, vocal };
                         }
                     }
-                    _ => message_body(ui, &msg.text, membres, moi, (msg.user_id, msg.ts)),
+                    _ => match ki_protocol::voeux::annee(msg.user_id, &msg.username, &msg.text) {
+                        Some(annee) => voeux_carte::dessiner(ui, annee, crate::valo::maintenant_ms().saturating_sub(msg.ts), false),
+                        None => message_body(ui, &msg.text, membres, moi, (msg.user_id, msg.ts)),
+                    },
                 }
                 if msg.edited {
                     ui.label(Texte::Minuscule.riche(ui, "(modifié)"));

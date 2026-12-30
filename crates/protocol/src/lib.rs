@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 pub mod markup;
 pub mod rendu_html;
+pub mod voeux;
 
 use serde::{Deserialize, Serialize};
 

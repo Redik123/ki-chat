@@ -90,6 +90,7 @@ mod valo_catalogue;
 mod valo;
 mod veille;
 mod visionneuse;
+mod voeux_carte;
 mod zone;
 mod valo_donnees;
 mod session;
