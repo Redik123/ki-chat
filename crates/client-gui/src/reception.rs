@@ -116,6 +116,9 @@ impl KiApp {
             | ServerMsg::JeuxBillet { .. }
             | ServerMsg::JeuxRefus { .. }
             | ServerMsg::JeuxInvitations { .. }
+            | ServerMsg::SoireePrevue { .. }
+            | ServerMsg::SoireeRappel { .. }
+            | ServerMsg::SoireeRefus { .. }
             | ServerMsg::MonJournal { .. }
             | ServerMsg::Soiree { .. }
             | ServerMsg::MatchsDuGroupe { .. }
@@ -202,6 +205,7 @@ impl KiApp {
                 prives,
                 streams_multiples,
                 depannage,
+                soirees_prevues,
                 protocole,
                 ..
             } => {
@@ -273,6 +277,8 @@ impl KiApp {
                 // Et pour l'aide à distance : le serveur RustDesk du groupe,
                 // s'il en a un.
                 self.aide.sur_bienvenue(depannage);
+                // Et pour les soirées prévues.
+                self.soirees.sur_bienvenue(soirees_prevues);
                 // Et pour nos comptes Riot, qu'il envoie juste après.
                 self.donnees_valo.serveur_comptes_joues = comptes_joues;
                 self.donnees_valo.mes_comptes.clear();
@@ -399,6 +405,7 @@ impl KiApp {
                 reply_to,
                 channel,
                 partie,
+                soiree,
             } => {
                 // Notre message est revenu : il est bien parti.
                 if Some(user_id) == self.session.my_id
@@ -463,6 +470,7 @@ impl KiApp {
                     reactions: Vec::new(),
                     edited: false,
                     partie,
+                    soiree,
                 }));
                 if self.session.messages.len() > 500 {
                     self.session.messages.remove(0);
@@ -910,6 +918,11 @@ impl KiApp {
             ServerMsg::JeuxInvitations { parties } => self.jeux.parties.recevoir_invitations(parties),
             ServerMsg::JeuxBillet { partie, billet } => self.recevoir_billet(partie, &billet),
             ServerMsg::JeuxRefus { message } => self.recevoir_refus_des_jeux(&message),
+            ServerMsg::SoireePrevue { soiree } => self.recevoir_soiree(*soiree),
+            ServerMsg::SoireeRappel { salon, message, jeu, quand, motif } => {
+                self.recevoir_rappel(salon, message, &jeu, quand, motif);
+            }
+            ServerMsg::SoireeRefus { message } => self.recevoir_refus_de_soiree(&message),
             ServerMsg::MonJournal { jours } => {
                 self.donnees_valo.mon_journal = Some(std::sync::Arc::new(jours));
             }

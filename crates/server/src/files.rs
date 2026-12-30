@@ -740,6 +740,7 @@ pub fn supprimer_admin(
                     None,
                     &ServerMsg::MessageDeleted { channel: p.channel, message: p.message },
                 );
+                crate::soirees::message_efface(state, p.message);
             }
         }
     }

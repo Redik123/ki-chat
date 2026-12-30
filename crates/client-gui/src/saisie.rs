@@ -159,6 +159,13 @@ impl KiApp {
                             }
                         });
                     }
+                    if self.peut_proposer_une_soiree() {
+                        f.ui(|ui| {
+                            if ui::Bouton::icone_seule(Icon::Calendrier).bulle("Proposer une soirée").show(ui).clicked() {
+                                self.proposer_une_soiree("");
+                            }
+                        });
+                    }
 
                     let filled = !self.input.trim().is_empty();
                     // Zone **multiligne**. Le protocole a toujours accepté les
@@ -221,7 +228,7 @@ impl KiApp {
                         {
                             let dernier = self.session
                                 .my_id
-                                .and_then(|me| self.session.messages.iter().rev().find(|m| m.user_id == me))
+                                .and_then(|me| self.session.messages.iter().rev().find(|m| m.user_id == me && m.soiree.is_none()))
                                 .cloned();
                             if let Some(m) = dernier {
                                 self.commencer_edition(&m);
@@ -418,6 +425,9 @@ impl KiApp {
         if self.serveur_cartes {
             commandes.push(suggestions::CARTES);
         }
+        if self.peut_proposer_une_soiree() {
+            commandes.push(suggestions::SOIREE);
+        }
         // Celles-ci ne demandent rien au serveur qu'il ne fasse déjà.
         commandes.extend([
             suggestions::CHERCHER,
@@ -443,6 +453,7 @@ impl KiApp {
             Ordre::Reprendre => (suggestions::REPRENDRE, "rien à reprendre, ou tu n'as pas le droit"),
             Ordre::Suivant => (suggestions::SUIVANT, "aucun morceau en cours, ou tu n'as pas le droit"),
             Ordre::Cartes => (suggestions::CARTES, "ce serveur ne gère pas les cartes"),
+            Ordre::Soiree(_) => (suggestions::SOIREE, "ce serveur ne gère pas les soirées"),
             Ordre::Chercher(_) => (suggestions::CHERCHER, "pas ici"),
             Ordre::Moi(_) => (suggestions::MOI, "pas ici"),
             Ordre::Muet => (suggestions::MUET, "pas ici"),
@@ -492,6 +503,7 @@ impl KiApp {
             Ordre::Reprendre => self.commander_musique(C::Lecture),
             Ordre::Suivant => self.commander_musique(C::Suivant),
             Ordre::Cartes => self.cartes.lock().unwrap().ouvert = true,
+            Ordre::Soiree(jeu) => self.proposer_une_soiree(jeu),
             Ordre::Chercher(mots) => {
                 // Comme Entrée dans le champ du haut : la fenêtre des
                 // résultats s'ouvre, la requête part. Sans mots, elle

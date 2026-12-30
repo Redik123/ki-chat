@@ -889,6 +889,9 @@ pub struct AppState {
     pub tactique: crate::tactique::Tactiques,
     /// Les parties de jeu, une par salon vocal, et le relais qui les porte.
     pub jeux: crate::jeux::Jeux,
+    /// Les soirées prévues : qui est venu, qui prévenir. Leur état, lui, vit
+    /// avec leur message, dans l'historique.
+    pub soirees: crate::soirees::Soirees,
     /// Les jetons des hachages Argon2id : voir [`ARGON2_SIMULTANES`].
     pub argon2: Arc<tokio::sync::Semaphore>,
     /// Les comptes expulsés il y a peu, tenus dehors jusqu'à l'échéance.
@@ -927,6 +930,7 @@ impl AppState {
         let history = History::open(data_dir, &text_channels)?;
         let accounts = Accounts::open(data_dir)?;
         let meta = ServerMeta::open(data_dir)?;
+        let soirees = crate::soirees::Soirees::open(data_dir, &history, now_millis());
         let audit = crate::audit::Audit::open(data_dir)?;
         Ok(Self {
             token,
@@ -963,6 +967,7 @@ impl AppState {
             cartes: Default::default(),
             tactique: Default::default(),
             jeux: Default::default(),
+            soirees,
             argon2: Arc::new(tokio::sync::Semaphore::new(ARGON2_SIMULTANES)),
             expulsions: Mutex::new(HashMap::new()),
             envois_http: Arc::new(tokio::sync::Semaphore::new(
@@ -1514,6 +1519,7 @@ impl AppState {
                 reply_to: rec.reply_to.clone(),
                 channel,
                 partie: rec.partie.clone(),
+                soiree: rec.soiree.clone(),
             },
         );
         // L'auteur d'un message est par construction dans le salon (il y
@@ -1787,6 +1793,7 @@ impl AppState {
             reactions: Vec::new(),
             edited: false,
             partie: None,
+            soiree: None,
         };
         self.history.append(channel, &rec);
         self.diffuser_message(channel, &rec);
@@ -2240,6 +2247,7 @@ mod tests {
             prives: true,
             streams_multiples: true,
             depannage: Some(ki_protocol::ConfigDepannage { hote: "h".repeat(253), cle: "=".repeat(100) }),
+            soirees_prevues: true,
             protocole: ki_protocol::PROTOCOLE,
         };
         assert!(encode(&welcome).is_some(), "le Welcome dépasse MAX_LINE");

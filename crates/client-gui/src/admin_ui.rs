@@ -299,6 +299,8 @@ const LIBELLES_AUDIT: &[(&str, &str)] = &[
     ("channel.hd", "salon HD"),
     ("voice.move", "déplacé en vocal"),
     ("message.delete", "message supprimé"),
+    ("soiree.edit", "soirée changée"),
+    ("soiree.cancel", "soirée annulée"),
     ("server.info", "identité du serveur"),
     ("server.adresse_web", "adresse web du serveur"),
     ("server.fil_valorant", "fil VALORANT"),

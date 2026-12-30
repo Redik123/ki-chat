@@ -609,6 +609,8 @@ async fn handle_connection(
         streams_multiples: true,
         // Et le serveur RustDesk du groupe, s'il en a un.
         depannage: state.aide.config(),
+        // Et les soirées prévues.
+        soirees_prevues: true,
         // Sa version du protocole : un client en retard le dira.
         protocole: ki_protocol::PROTOCOLE,
     });
@@ -816,6 +818,7 @@ fn classe_de(msg: &ClientMsg) -> Classe {
         | ClientMsg::Musique { .. }
         | ClientMsg::Cartes { .. }
         | ClientMsg::Jeux { .. }
+        | ClientMsg::SoireePrevue { .. }
         | ClientMsg::DeleteMessage { .. }
         | ClientMsg::Join { .. }
         | ClientMsg::Leave => Classe::Diffusion,
@@ -1740,6 +1743,7 @@ fn handle_msg(
                 reactions: Vec::new(),
                 edited: false,
                 partie: None,
+                soiree: None,
             };
             state.history.append(channel, &rec);
             // Aux lecteurs le message, aux autres voyants un `Nouveau` :
@@ -1855,6 +1859,7 @@ fn handle_msg(
             );
             // C'était peut-être une invitation à une partie.
             crate::jeux::message_efface(state, channel, message);
+            crate::soirees::message_efface(state, message);
         }
         ClientMsg::EditMessage { message, text } => {
             // Réécrire, c'est écrire : sans ce droit, un membre privé de
@@ -2059,6 +2064,10 @@ fn handle_msg(
                 u.journal_oui = oui;
                 oui || u.choix_budget.take()
             };
+            // Ses parties quittent aussi les résumés des soirées passées.
+            if !oui {
+                crate::soirees::oublier_les_parties_de(state, user_id);
+            }
             if !oui && permis {
                 let state = state.clone();
                 tokio::task::spawn_blocking(move || state.valorant.effacer_journal(user_id));
@@ -2274,6 +2283,11 @@ fn handle_msg(
                 let _ = tx.send(ServerMsg::JeuxRefus { message: message.into() });
             }
         },
+        ClientMsg::SoireePrevue { action } => {
+            if let Err(message) = crate::soirees::agir(state, user_id, action) {
+                let _ = tx.send(ServerMsg::SoireeRefus { message: message.into() });
+            }
+        }
         ClientMsg::Musique { commande } => {
             use ki_protocol::CommandeMusique as C;
             // Piloter demande la permission ; chercher et ajouter en fin de

@@ -87,6 +87,7 @@ mod relance;
 mod reseau;
 mod roles;
 mod salle;
+mod soirees;
 mod sauvegarde;
 mod state;
 mod store;
@@ -261,6 +262,8 @@ async fn main() -> anyhow::Result<()> {
     // qui ne revient pas.
     tokio::spawn(cartes::boucle(state.clone()));
     tokio::spawn(jeux::boucle(state.clone()));
+    // Les soirées prévues : les rappels, qui est venu, et leur résumé.
+    tokio::spawn(soirees::boucle(state.clone()));
     // Bonne année, à minuit le 1er janvier.
     tokio::spawn(voeux::boucle(state.clone()));
     // Le débit réseau du tableau de bord : un petit fichier du noyau relu
@@ -702,6 +705,7 @@ async fn quitter(state: &Arc<AppState>, code: i32) -> ! {
         s.history.attendre_ecritures(std::time::Duration::from_secs(3));
         s.audit.attendre_ecritures(std::time::Duration::from_secs(1));
         s.lus.ecrire_si_sale();
+        s.soirees.ecrire(state::now_millis(), true);
     });
     if tokio::time::timeout(std::time::Duration::from_secs(5), ecrit).await.is_err() {
         tracing::error!("arrêt : les écritures en attente n'ont pas fini à temps");
