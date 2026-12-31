@@ -73,7 +73,9 @@ impl Apparence {
         self.impose = theme_impose(impose);
         // Relu quand on revient : c'est ailleurs qu'on l'aura changé.
         if self.pose.is_none() || (devant && !self.devant) {
-            self.systeme_reduit = animations_coupees_par_windows();
+            // Pas dans les tests : la réponse vaut pour tout le programme, et
+            // elle change d'une machine à l'autre.
+            self.systeme_reduit = !cfg!(test) && animations_coupees_par_windows();
         }
         self.devant = devant;
         let voulu = (self.en_cours(), self.accent, self.reduire || self.systeme_reduit);

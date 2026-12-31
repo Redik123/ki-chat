@@ -2,21 +2,12 @@
 //! boucles simples sur des tableaux contigus, compilées une seconde fois
 //! pour AVX2 + FMA et choisies à l'exécution.
 
-use std::sync::OnceLock;
-
-/// AVX2 et FMA présents ?
+/// AVX2 et FMA présents ? La question ne se pose que sur x86-64.
+#[cfg(target_arch = "x86_64")]
 #[inline]
 fn avx2() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        static LA: OnceLock<bool> = OnceLock::new();
-        *LA.get_or_init(|| is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"))
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        static LA: OnceLock<bool> = OnceLock::new();
-        *LA.get_or_init(|| false)
-    }
+    static LA: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LA.get_or_init(|| is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma"))
 }
 
 /// Déclare une fonction et sa version AVX2 : même corps, deux jeux
